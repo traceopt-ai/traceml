@@ -12,7 +12,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from enum import Enum
 from threading import RLock
-from typing import Optional
+from typing import Callable, Optional
 
 
 class TraceMLRecordingStatus(Enum):
@@ -156,6 +156,8 @@ class TraceMLRecordingState:
 
 _DEFAULT_TRACE_SESSION_STATE = TraceSessionState()
 _DEFAULT_TRACE_RECORDING_STATE = TraceMLRecordingState()
+# Set by the running runtime; wakes its sampler loop to drain step queues.
+_STEP_QUEUE_DRAIN_WAKE: Optional[Callable[[], None]] = None
 
 
 def get_trace_session_state() -> TraceSessionState:
@@ -202,6 +204,28 @@ def mark_trace_recording_drained() -> TraceMLRecordingStatus:
     return _DEFAULT_TRACE_RECORDING_STATE.mark_drained()
 
 
+def set_step_queue_drain_wake(wake: Optional[Callable[[], None]]) -> None:
+    """Register the runtime callable that drains the step queues early."""
+    global _STEP_QUEUE_DRAIN_WAKE
+    _STEP_QUEUE_DRAIN_WAKE = wake
+
+
+def request_step_queue_drain() -> None:
+    """
+    Ask the runtime to drain the step queues before its interval tick.
+
+    Called on the training thread when a step queue passes its high-water
+    mark. Does nothing without a running runtime, and never raises.
+    """
+    wake = _STEP_QUEUE_DRAIN_WAKE
+    if wake is None:
+        return
+    try:
+        wake()
+    except Exception:  # noqa: BLE001 - never fail a training step
+        pass
+
+
 __all__ = [
     "TraceMLRecordingState",
     "TraceMLRecordingStatus",
@@ -211,6 +235,8 @@ __all__ = [
     "get_trace_session_state",
     "mark_trace_recording_drained",
     "mark_trace_step_flushed",
+    "request_step_queue_drain",
     "reset_trace_session_state",
+    "set_step_queue_drain_wake",
     "should_record_trace_events",
 ]

@@ -21,7 +21,10 @@ from typing import Optional, TypeVar
 
 import torch
 
-from traceml_ai.runtime.state import should_record_trace_events
+from traceml_ai.runtime.state import (
+    request_step_queue_drain,
+    should_record_trace_events,
+)
 from traceml_ai.utils.cuda_event_pool import return_cuda_event
 
 
@@ -162,8 +165,13 @@ class StepCapture:
         return True
 
 
-_STEP_TIME_QUEUE: Queue[StepTimeBatch] = Queue(maxsize=2048)
-_STEP_MEMORY_QUEUE: Queue[StepMemoryEvent] = Queue(maxsize=2048)
+_STEP_QUEUE_MAXSIZE = 2048
+# At this depth the publisher wakes the runtime to drain the step queues
+# before its interval tick, so a fast rank does not fill them and drop
+# steps. The other half of the queue absorbs steps until the drain runs.
+_STEP_QUEUE_HIGH_WATER = _STEP_QUEUE_MAXSIZE // 2
+_STEP_TIME_QUEUE: Queue[StepTimeBatch] = Queue(maxsize=_STEP_QUEUE_MAXSIZE)
+_STEP_MEMORY_QUEUE: Queue[StepMemoryEvent] = Queue(maxsize=_STEP_QUEUE_MAXSIZE)
 _ACTIVE_STEP_CAPTURE = StepCapture()
 _T = TypeVar("_T")
 
@@ -182,6 +190,12 @@ def _drain_queue(queue: Queue[_T]) -> list[_T]:
         if item is not None:
             items.append(item)
     return items
+
+
+def _request_drain_past_high_water(queue: Queue[_T]) -> None:
+    """Ask for an early drain once ``queue`` reaches its high-water mark."""
+    if queue.qsize() >= _STEP_QUEUE_HIGH_WATER:
+        request_step_queue_drain()
 
 
 def begin_step_capture() -> StepCapture:
@@ -228,7 +242,10 @@ def abort_step_capture(capture: StepCapture) -> bool:
 
 
 def publish_step_time_batch(batch: StepTimeBatch) -> None:
-    """Enqueue without blocking; retain the existing drop-on-full policy."""
+    """Enqueue without blocking; drain early at the high-water mark.
+
+    A batch that still finds the queue full is dropped.
+    """
     try:
         _STEP_TIME_QUEUE.put_nowait(batch)
     except Full:
@@ -236,6 +253,7 @@ def publish_step_time_batch(batch: StepTimeBatch) -> None:
             f"[TraceML:Timing] Step queue full, dropping step batch {batch.step}",
             file=sys.stderr,
         )
+    _request_drain_past_high_water(_STEP_TIME_QUEUE)
 
 
 def drain_step_time_batches() -> list[StepTimeBatch]:
@@ -248,7 +266,10 @@ def drain_step_time_batches() -> list[StepTimeBatch]:
 
 
 def publish_step_memory_event(event: StepMemoryEvent) -> None:
-    """Enqueue without blocking; retain the existing drop-on-full policy."""
+    """Enqueue without blocking; drain early at the high-water mark.
+
+    An event that still finds the queue full is dropped.
+    """
     try:
         _STEP_MEMORY_QUEUE.put_nowait(event)
     except Full:
@@ -257,6 +278,7 @@ def publish_step_memory_event(event: StepMemoryEvent) -> None:
             f"{event.step} on {event.device}",
             file=sys.stderr,
         )
+    _request_drain_past_high_water(_STEP_MEMORY_QUEUE)
 
 
 def drain_step_memory_events() -> list[StepMemoryEvent]:
