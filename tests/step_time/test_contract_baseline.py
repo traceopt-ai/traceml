@@ -388,19 +388,22 @@ def test_canonical_window_matches_golden(
 
 
 @pytest.mark.parametrize(
-    ("expected_ranks", "observed_ranks", "steps"),
+    ("expected_ranks", "observed_ranks", "steps", "reference_rank"),
     [
-        ((0, 1), (), 0),  # Empty window
-        ((7,), (7,), 1),  # Measured single rank during warmup
-        ((7,), (7,), 3),  # A single observed rank never forms a pair
-        ((0, 1), (0, 1), 1),  # Distributed warmup skips pair selection
-        ((0, 1), (0,), 3),  # Only one distributed rank reported
+        ((0, 1), (), 0, 0),  # Empty window
+        ((7,), (7,), 1, 7),  # Measured single rank during warmup
+        ((7,), (7,), 3, 7),  # A single observed rank never forms a pair
+        ((0, 1), (0, 1), 1, 0),  # Distributed warmup skips pair selection
+        ((0, 1), (0,), 3, 0),  # Only rank 0 reported
+        ((0, 1), (1,), 1, 1),  # Only rank 1 reported, during warmup
+        ((0, 1), (1,), 3, 1),  # Only rank 1 reported
     ],
 )
-def test_reference_rank_defaults_to_zero_without_a_comparison(
+def test_reference_rank_falls_back_to_lowest_observed_rank(
     expected_ranks: tuple[int, ...],
     observed_ranks: tuple[int, ...],
     steps: int,
+    reference_rank: int,
 ) -> None:
     events = summary_step_events(input_wait_gpu=5.0, steps=steps)
     window = window_from_events(
@@ -410,7 +413,9 @@ def test_reference_rank_defaults_to_zero_without_a_comparison(
     )
 
     result = diagnose_step_time_window(window, policy=LIVE_STEP_TIME_POLICY)
-    assert result.reference_rank == 0
+    assert result.reference_rank == reference_rank
+    if observed_ranks:
+        assert window.rank(reference_rank) is not None
 
 
 def test_cli_dashboard_summary_diagnosis_parity(

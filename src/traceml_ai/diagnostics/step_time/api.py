@@ -23,6 +23,7 @@ from ..common import (
 )
 from .context import (
     build_step_time_context,
+    fallback_reference_rank,
     metric_total,
     metric_worst_rank,
     non_negative_finite,
@@ -233,7 +234,10 @@ def diagnose_step_time_window(
             action="Check upstream aggregation.",
             steps_used=0,
         )
-        return DiagnosticResult(primary=primary, reference_rank=0)
+        return DiagnosticResult(
+            primary=primary,
+            reference_rank=fallback_reference_rank(window),
+        )
 
     by_key = {metric.metric: metric for metric in metrics}
     step_metric = by_key.get("step_time")
@@ -278,7 +282,10 @@ def diagnose_step_time_window(
             action="Wait for the first complete window.",
             steps_used=0,
         )
-        return DiagnosticResult(primary=primary, reference_rank=0)
+        return DiagnosticResult(
+            primary=primary,
+            reference_rank=fallback_reference_rank(window),
+        )
 
     coverage = window.coverage
     single_rank = (coverage.world_size <= 1) or (coverage.ranks_present <= 1)
@@ -295,7 +302,10 @@ def diagnose_step_time_window(
             steps_used=steps_used,
             worst_rank=overall_worst_rank,
         )
-        return DiagnosticResult(primary=primary, reference_rank=0)
+        return DiagnosticResult(
+            primary=primary,
+            reference_rank=fallback_reference_rank(window),
+        )
 
     if steps_used < thresholds.min_steps_for_warning_diag:
         result = build_step_warmup_diagnosis(
@@ -304,7 +314,7 @@ def diagnose_step_time_window(
         )
         return DiagnosticResult(
             primary=replace(result.primary, worst_rank=overall_worst_rank),
-            reference_rank=result.reference_rank,
+            reference_rank=fallback_reference_rank(window),
         )
 
     context = build_step_time_context(

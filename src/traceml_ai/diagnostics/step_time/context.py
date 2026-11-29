@@ -88,7 +88,7 @@ class StepTimeAnalysisContext:
     largest_compute: Optional[str]
     rank_straggler: Optional[_RankStragglerEvidence]
     # Upper-middle rank by Backward time (Forward + Backward for FSDP),
-    # or rank 0 when there is no usable comparison.
+    # or the lowest observed rank when there is no usable comparison.
     reference_rank: int
     missing_signals: tuple[str, ...] = ()
     signal_coverage: tuple[tuple[str, str], ...] = ()
@@ -195,6 +195,12 @@ def _measured(facts: StepTimeRankFacts, metric: str) -> bool:
     return facts.average.value(metric) is not None
 
 
+def fallback_reference_rank(window: StepTimeWindow) -> int:
+    """Return the lowest observed rank, or 0 when no rank reported."""
+    observed = [facts.global_rank for facts in window.rank_facts]
+    return min(observed) if observed else 0
+
+
 def _build_rank_straggler_evidence(
     window: StepTimeWindow,
     *,
@@ -209,7 +215,7 @@ def _build_rank_straggler_evidence(
         if (facts := window.rank(rank)) is not None
     )
     if len(eligible) <= 1:
-        return None, len(eligible), 0
+        return None, len(eligible), fallback_reference_rank(window)
 
     fsdp = training_strategy == "fsdp"
     pair = _rank_straggler_pair(
@@ -227,14 +233,14 @@ def _build_rank_straggler_evidence(
         )
     )
     if pair is None:
-        return None, len(eligible), 0
+        return None, len(eligible), fallback_reference_rank(window)
 
     by_rank = {facts.global_rank: facts for facts in eligible}
     culprit = by_rank[pair.culprit_rank]
     victim = by_rank[pair.victim_rank]
     step_time = _rank_value(victim, "step_time")
     if step_time <= 0.0:
-        return None, len(eligible), 0
+        return None, len(eligible), fallback_reference_rank(window)
     score = pair.cost_ms / step_time
     if score < non_negative_finite(score_threshold):
         # The same rank represents the window even when no finding is emitted.
@@ -537,6 +543,7 @@ def build_step_time_context(
 __all__ = [
     "StepTimeAnalysisContext",
     "build_step_time_context",
+    "fallback_reference_rank",
     "largest_compute_phase",
     "metric_skew",
     "metric_total",
