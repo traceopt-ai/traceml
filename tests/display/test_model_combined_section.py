@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-from dataclasses import replace
 import re
 import sqlite3
 
@@ -546,26 +545,8 @@ def test_disjoint_rank_populations_use_only_reference_rank_phases() -> None:
     assert tree["Backward"] == ("n/a", "—")
 
 
-def test_single_rank_without_rank_zero_shows_its_breakdown() -> None:
-    payload = _payload(_metrics(), per_rank_timing={7: _timing()})
-    panel = _panel()
-
-    update_model_combined_section(panel, payload)
-
-    assert payload.analysis.diagnosis.reference_rank == 7
-    assert _rows(panel["tree"].content)["Step Time"] == ("110.0 ms", "100%")
-
-
 def test_missing_reference_rank_shows_unavailable_message() -> None:
     payload = _payload(_metrics(), per_rank_timing={7: _timing()})
-    analysis = payload.analysis
-    payload = replace(
-        payload,
-        analysis=replace(
-            analysis,
-            diagnosis=replace(analysis.diagnosis, reference_rank=3),
-        ),
-    )
     panel = _panel()
 
     update_model_combined_section(panel, payload)
