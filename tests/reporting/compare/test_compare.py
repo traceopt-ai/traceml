@@ -849,6 +849,22 @@ def test_compare_gb_rows_hold_and_label_gibibytes() -> None:
     assert " GB" not in text
 
 
+def test_compare_gb_row_deltas_show_changes_below_a_tenth_gib() -> None:
+    lhs = _payload_with_sections()
+    rhs = _payload_with_sections()
+    lhs["process"]["global"]["average"]["ram_bytes"] = 400.0 * 1024.0**2
+    rhs["process"]["global"]["average"]["ram_bytes"] = 446.0 * 1024.0**2
+    rhs["system"]["global"]["average"]["ram_bytes"] = (
+        4.0 * BYTES_PER_GB - 51.2 * 1024.0**2
+    )
+
+    text = build_compare_text(_build_compare(lhs, rhs))
+
+    assert "+46.0 MiB (+11.5%)" in text
+    assert "-51.2 MiB (-1.2%)" in text
+    assert "0.0 GiB" not in text
+
+
 def test_step_memory_compare_carries_only_measured_metrics() -> None:
     compare_payload = _build_compare(
         _payload_with_sections(), _payload_with_sections()
