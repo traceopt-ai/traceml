@@ -22,6 +22,7 @@ from traceml_ai.runtime.state import (
     configure_trace_recording,
     get_trace_recording_state,
     mark_trace_recording_drained,
+    set_step_queue_drain_wake,
 )
 from traceml_ai.samplers.base_sampler import BaseSampler
 from traceml_ai.telemetry.control import build_rank_finished_payload
@@ -81,6 +82,10 @@ class TraceMLRuntime:
         # Ends the sampler loop's wait before its interval is over. stop()
         # sets it too, so the loop still notices a stop at once.
         self._wake_event = threading.Event()
+        # Why the loop was woken: a flush needs a full tick, while a step
+        # queue past its high-water mark needs only the queue samplers.
+        self._full_tick_requested = threading.Event()
+        self._step_drain_requested = threading.Event()
         # Numbers loop ticks and records the last one that published and the
         # last one that raised, so a flush can wait for a tick that began
         # after its request and learn how it ended.
@@ -251,10 +256,47 @@ class TraceMLRuntime:
                     self._last_failed_tick = tick_id
                 self._tick_cond.notify_all()
 
+    def _request_step_drain(self) -> None:
+        """Wake the loop to drain the step queues; called by training."""
+        if not self._step_drain_requested.is_set():
+            self._step_drain_requested.set()
+            self._wake_event.set()
+
     def _wait_for_next_tick(self) -> None:
-        """Wait one sampler interval, or less when woken by flush or stop."""
-        self._wake_event.wait(float(self._settings.sampler_interval_sec))
+        """
+        Wait one sampler interval, or less when woken by flush or stop.
+
+        A step queue past its high-water mark wakes the loop early too. That
+        wake ticks only the queue-backed samplers and the wait goes on, so
+        the other samplers keep their interval and the tick count a flush
+        waits on is unchanged.
+        """
+        deadline = time.monotonic() + float(
+            self._settings.sampler_interval_sec
+        )
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0 or not self._wake_event.wait(remaining):
+                break
+            self._wake_event.clear()
+            if self._stop_event.is_set() or self._full_tick_requested.is_set():
+                break
+            if not self._step_drain_requested.is_set():
+                # Every wake carries a reason. None is left when the last
+                # full tick already served it, so keep the interval.
+                continue
+            self._step_drain_requested.clear()
+            _safe(
+                self._logger,
+                "step queue drain failed",
+                lambda: self._tick(self._recording_drain_samplers()),
+            )
+        # The full tick that follows serves every request made so far. A
+        # drain request that lands between these clears is posted again by
+        # the next step past the mark, because its flag reads clear.
         self._wake_event.clear()
+        self._full_tick_requested.clear()
+        self._step_drain_requested.clear()
 
     def _sampler_loop(self) -> None:
         """Sampler loop (all ranks)."""
@@ -292,6 +334,7 @@ class TraceMLRuntime:
         """Start the exporter, then the sampler thread."""
         # Exporter must be running before samplers start enqueuing batches.
         self._exporter.start()
+        set_step_queue_drain_wake(self._request_step_drain)
 
         try:
             self._sampler_thread.start()
@@ -348,6 +391,7 @@ class TraceMLRuntime:
             deadline = time.monotonic() + max(0.0, float(timeout_sec))
             with self._tick_cond:
                 target = self._ticks_started + 1
+            self._full_tick_requested.set()
             self._wake_event.set()
             with self._tick_cond:
                 while self._last_published_tick < target:
@@ -390,6 +434,7 @@ class TraceMLRuntime:
         """
         self._stop_event.set()
         self._wake_event.set()
+        set_step_queue_drain_wake(None)
 
         # stop sampler; its stop drain may use up to _STOP_DRAIN_MAX_SEC
         self._sampler_thread.join(
