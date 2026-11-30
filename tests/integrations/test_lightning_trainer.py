@@ -651,7 +651,7 @@ def test_lightning_trainer_manual_optimization_times_each_optimizer_step(L):
     assert _counts(batches, STEP) == [1, 1]
 
 
-def test_lightning_trainer_warns_when_owed_streams_would_be_dark(L, caplog):
+def test_lightning_trainer_warns_when_owed_streams_would_be_dark(L, capsys):
     import traceml_ai as traceml
 
     # Manual mode installs no automatic patches, so the two patch-gated
@@ -660,12 +660,11 @@ def test_lightning_trainer_warns_when_owed_streams_would_be_dark(L, caplog):
     train, _ = _loaders()
     model = _module_class(L)()
 
-    with caplog.at_level(logging.WARNING):
-        _trainer(L, [traceml_lightning.TraceMLCallback()], max_steps=1).fit(
-            model, train_dataloaders=train
-        )
+    _trainer(L, [traceml_lightning.TraceMLCallback()], max_steps=1).fit(
+        model, train_dataloaders=train
+    )
 
-    messages = [r.getMessage() for r in caplog.records]
+    messages = capsys.readouterr().err.splitlines()
     assert any(
         "dataloader_fetch" in m and "h2d" in m for m in messages
     ), messages

@@ -67,6 +67,7 @@ from traceml_ai.instrumentation.step_events import (  # noqa: E402
     drain_step_time_batches,
 )
 from traceml_ai.integrations import huggingface as hf  # noqa: E402
+from traceml_ai.loggers.error_log import setup_error_logger  # noqa: E402
 from traceml_ai.runtime.state import reset_trace_session_state  # noqa: E402
 from traceml_ai.sdk.instrumentation import trace_step  # noqa: E402
 from tests.step_time.factories import (  # noqa: E402
@@ -343,16 +344,15 @@ def test_non_training_input_scope_installation_is_idempotent() -> None:
 
 def test_missing_get_batch_samples_warns_once_and_skips_installation(
     monkeypatch,
-    caplog,
+    capsys,
 ) -> None:
     monkeypatch.setattr(hf, "_WARNED_CAPABILITIES", set())
     monkeypatch.delattr(Trainer, "get_batch_samples")
 
-    with caplog.at_level(logging.WARNING, logger=hf.__name__):
-        hf._install_training_batch_timing()
-        hf._install_training_batch_timing()
+    hf._install_training_batch_timing()
+    hf._install_training_batch_timing()
 
-    messages = [record.getMessage() for record in caplog.records]
+    messages = capsys.readouterr().err.splitlines()
     unsupported = [
         message
         for message in messages
@@ -364,7 +364,7 @@ def test_missing_get_batch_samples_warns_once_and_skips_installation(
 
 
 def test_custom_batch_collection_override_warns_once(
-    monkeypatch, caplog
+    monkeypatch, capsys
 ) -> None:
     monkeypatch.setattr(hf, "_WARNED_CAPABILITIES", set())
 
@@ -373,11 +373,10 @@ def test_custom_batch_collection_override_warns_once(
             return []
 
     trainer = CustomTrainer()
-    with caplog.at_level(logging.WARNING, logger=hf.__name__):
-        hf._warn_if_training_batch_timing_is_bypassed(trainer)
-        hf._warn_if_training_batch_timing_is_bypassed(trainer)
+    hf._warn_if_training_batch_timing_is_bypassed(trainer)
+    hf._warn_if_training_batch_timing_is_bypassed(trainer)
 
-    messages = [record.getMessage() for record in caplog.records]
+    messages = capsys.readouterr().err.splitlines()
     bypassed = [
         message
         for message in messages
@@ -434,8 +433,26 @@ def test_batch_collection_warning_failure_cannot_abort_training(
     assert "overrides get_batch_samples" in stderr
 
 
+def test_capability_warning_survives_the_rank_error_logger(
+    monkeypatch, capsys, tmp_path
+) -> None:
+    """init() mutes the traceml_ai logger below ERROR; warnings still show."""
+    monkeypatch.setattr(hf, "_WARNED_CAPABILITIES", set())
+    setup_error_logger("rank", session_root=tmp_path)
+
+    class CustomTrainer:
+        def get_batch_samples(self):
+            return []
+
+    hf._warn_if_training_batch_timing_is_bypassed(CustomTrainer())
+
+    stderr = capsys.readouterr().err
+    assert "[TraceML]" in stderr
+    assert "overrides get_batch_samples" in stderr
+
+
 def test_installed_batch_collection_hook_does_not_warn(
-    monkeypatch, caplog
+    monkeypatch, capsys
 ) -> None:
     monkeypatch.setattr(hf, "_WARNED_CAPABILITIES", set())
     hf._install_training_batch_timing()
@@ -444,10 +461,9 @@ def test_installed_batch_collection_hook_does_not_warn(
         pass
 
     trainer = object.__new__(InheritedTrainer)
-    with caplog.at_level(logging.WARNING, logger=hf.__name__):
-        hf._warn_if_training_batch_timing_is_bypassed(trainer)
+    hf._warn_if_training_batch_timing_is_bypassed(trainer)
 
-    messages = " ".join(record.getMessage() for record in caplog.records)
+    messages = capsys.readouterr().err
     assert (
         "cannot guarantee training Input Wait or pre-step H2D timing"
         not in messages
