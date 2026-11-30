@@ -10,10 +10,8 @@ class). Warn, never raise (fail-open: instrumentation must never break training)
 yet installs no patches, so we inspect the config *flags*, not init-ness.
 """
 
-import logging
 import os
-
-logger = logging.getLogger(__name__)
+import sys
 
 # Logical stream -> the init-config flag that must be True to capture it.
 # (step_time is emitted directly by trace_step. optimizer is mode-gated:
@@ -53,12 +51,13 @@ def warn_if_missing_streams(
                 missing.append(stream)
 
         if missing:
-            logger.warning(
-                "[TraceML] %s is active but these telemetry streams will NOT be "
-                "captured: %s. %s",
-                integration,
-                ", ".join(missing),
-                advice,
+            # stderr, not the traceml_ai logger: init() sets that logger to
+            # ERROR without propagation, which would drop this warning.
+            print(
+                f"[TraceML] {integration} is active but these telemetry "
+                f"streams will NOT be captured: {', '.join(missing)}. "
+                f"{advice}",
+                file=sys.stderr,
             )
     except Exception:
         # Capability check is best-effort; it must never break training.

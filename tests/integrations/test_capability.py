@@ -1,8 +1,7 @@
 """Unit tests for the fail-loud capability assertion (warn, never raise)."""
 
-import logging
-
 from traceml_ai.integrations._capability import warn_if_missing_streams
+from traceml_ai.loggers.error_log import setup_error_logger
 from traceml_ai.sdk.initial import TraceMLInitConfig
 
 HF_REQUIRES = {"dataloader_fetch", "forward", "backward", "h2d"}
@@ -18,29 +17,35 @@ def _cfg(mode: str, **patches) -> TraceMLInitConfig:
     )
 
 
-def _messages(caplog) -> str:
-    return " ".join(r.getMessage() for r in caplog.records)
-
-
-def test_warns_when_not_initialized(monkeypatch, caplog):
+def test_warns_when_not_initialized(monkeypatch, capsys):
     monkeypatch.setattr("traceml_ai.sdk.initial.get_init_config", lambda: None)
-    with caplog.at_level(logging.WARNING):
-        warn_if_missing_streams("HF", HF_REQUIRES)
-    assert "dataloader_fetch" in _messages(caplog)
+    warn_if_missing_streams("HF", HF_REQUIRES)
+    assert "dataloader_fetch" in capsys.readouterr().err
 
 
-def test_warns_in_manual_mode_names_all_dark_streams(monkeypatch, caplog):
+def test_warns_in_manual_mode_names_all_dark_streams(monkeypatch, capsys):
     monkeypatch.setattr(
         "traceml_ai.sdk.initial.get_init_config", lambda: _cfg("manual")
     )
-    with caplog.at_level(logging.WARNING):
-        warn_if_missing_streams("HF", HF_REQUIRES)
-    msg = _messages(caplog)
+    warn_if_missing_streams("HF", HF_REQUIRES)
+    msg = capsys.readouterr().err
+    assert msg.startswith("[TraceML] HF is active")
     for stream in ("dataloader_fetch", "forward", "backward", "h2d"):
         assert stream in msg, f"{stream} not named in warning: {msg!r}"
 
 
-def test_silent_in_auto_mode(monkeypatch, caplog):
+def test_warning_survives_the_rank_error_logger(monkeypatch, capsys, tmp_path):
+    # init() builds the rank runtime, which sets the traceml_ai logger to
+    # ERROR without propagation. The warning must still reach the user.
+    setup_error_logger("rank", session_root=tmp_path)
+    monkeypatch.setattr(
+        "traceml_ai.sdk.initial.get_init_config", lambda: _cfg("manual")
+    )
+    warn_if_missing_streams("HF", HF_REQUIRES)
+    assert "will NOT be captured" in capsys.readouterr().err
+
+
+def test_silent_in_auto_mode(monkeypatch, capsys):
     monkeypatch.setattr(
         "traceml_ai.sdk.initial.get_init_config",
         lambda: _cfg(
@@ -51,27 +56,24 @@ def test_silent_in_auto_mode(monkeypatch, caplog):
             patch_h2d=True,
         ),
     )
-    with caplog.at_level(logging.WARNING):
-        warn_if_missing_streams("HF", HF_REQUIRES)
-    assert "will NOT be captured" not in _messages(caplog)
+    warn_if_missing_streams("HF", HF_REQUIRES)
+    assert capsys.readouterr().err == ""
 
 
-def test_disabled_env_is_silent(monkeypatch, caplog):
+def test_disabled_env_is_silent(monkeypatch, capsys):
     monkeypatch.setenv("TRACEML_DISABLED", "1")
     monkeypatch.setattr("traceml_ai.sdk.initial.get_init_config", lambda: None)
-    with caplog.at_level(logging.WARNING):
-        warn_if_missing_streams("HF", HF_REQUIRES)
-    assert _messages(caplog) == ""
+    warn_if_missing_streams("HF", HF_REQUIRES)
+    assert capsys.readouterr().err == ""
 
 
-def test_never_raises_on_partial_config(monkeypatch, caplog):
+def test_never_raises_on_partial_config(monkeypatch, capsys):
     # selective mode with only dataloader on: forward/backward/h2d are dark.
     monkeypatch.setattr(
         "traceml_ai.sdk.initial.get_init_config",
         lambda: _cfg("selective", patch_dataloader=True),
     )
-    with caplog.at_level(logging.WARNING):
-        warn_if_missing_streams("HF", HF_REQUIRES)
-    msg = _messages(caplog)
+    warn_if_missing_streams("HF", HF_REQUIRES)
+    msg = capsys.readouterr().err
     assert "dataloader_fetch" not in msg  # captured
     assert "forward" in msg and "backward" in msg and "h2d" in msg  # dark

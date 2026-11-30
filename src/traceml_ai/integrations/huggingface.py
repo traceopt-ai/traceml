@@ -139,7 +139,6 @@ def _prepare_auto_callback(trainer) -> None:
             "TraceMLTrainerCallback() to the Trainer for step records, "
             "or use mode='auto' for full automatic timing.",
             config.mode,
-            stderr=True,
         )
         return
 
@@ -191,29 +190,15 @@ def _log_hf_error(message: str, exc: Exception) -> None:
         pass
 
 
-def _warn_hf_once(key: str, message: str, *args, stderr: bool = False) -> None:
-    """Emit one integration warning without affecting Trainer control flow.
+def _warn_hf_once(key: str, message: str, *args) -> None:
+    """Emit one integration warning on stderr without affecting training.
 
-    Logging handlers are application-owned and may raise from ``emit``. Use
-    stderr for configuration conflicts that must be visible at launch; use the
-    normal logger for capability warnings. Neither path may interrupt training.
+    The ``traceml_ai`` logger is set to ERROR without propagation once
+    ``init()`` builds the runtime, so a WARNING there would be dropped.
     """
     if key in _WARNED_CAPABILITIES:
         return
     _WARNED_CAPABILITIES.add(key)
-    if stderr:
-        try:
-            rendered = message % args if args else message
-            print(f"[TraceML] {rendered}", file=sys.stderr)
-        except Exception:
-            pass
-        return
-    try:
-        logger.warning("[TraceML] " + message, *args)
-        return
-    except Exception:
-        pass
-
     try:
         rendered = message % args if args else message
         print(f"[TraceML] {rendered}", file=sys.stderr)
