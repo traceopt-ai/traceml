@@ -360,8 +360,13 @@ def build_context_section(
     *,
     show_layers: bool = False,
     sampler_interval_s: Optional[float] = None,
+    framed: bool = True,
 ) -> Dict[str, Any]:
-    """Lay out the strip; returns the widgets ``update_context_section`` fills."""
+    """Lay out the strip; returns the widgets ``update_context_section`` fills.
+
+    ``framed=False`` leaves out the strip's own frame and padding so a page
+    can place it inside a panel it owns.
+    """
     cards: Dict[str, Any] = {
         "live_threshold_s": live_threshold_s(sampler_interval_s),
         "identity": dict(identity),
@@ -369,8 +374,8 @@ def build_context_section(
     }
     with (
         ui.element("div")
-        .classes("glass reveal w-full")
-        .style("padding:14px 22px; min-width:0;")
+        .classes("glass reveal w-full" if framed else "w-full")
+        .style("padding:14px 22px; min-width:0;" if framed else "min-width:0;")
     ):
         # Row 1: brand, the labelled run or session name, and Data status.
         with (

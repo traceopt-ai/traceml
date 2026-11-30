@@ -9,6 +9,13 @@ which carry the full historical notes for versions predating this file.
 
 ## [0.5.2] - Unreleased
 
+- Run information and Diagnostics share one dashboard panel. Run
+  information takes the full width; Diagnostics sits under it, behind a
+  divider, with the Step time and Step memory summaries in two equal
+  columns that stack on a narrow screen. A single entry fills the width,
+  and each row is only as tall as its content, so neither part is stretched
+  to the other's height.
+
 - The dashboard's run header is compact and labelled: `Run:` (or `Session:`
   for a watch session, `Unnamed run` for a generated id), `Data:` Waiting,
   Updating or Delayed, and an `Execution:` line such as

@@ -58,17 +58,17 @@ def define_pages(cls):
                 "gap:16px; padding:22px 26px; max-width:1380px; margin:0 auto;"
             )
         ):
-            # Row 1: run information | Diagnostics, equal columns that stack
-            # (in that order) once the page is too narrow for both. Whether
-            # Diagnostics shows follows the profile, not whether data has
-            # arrived: a watch session has no step loop, so run information
-            # keeps the whole row.
+            # Row 1: one panel the page frames. Run information takes the
+            # full width; Diagnostics sits under it, behind a divider, its
+            # entries in up to two columns. Whether Diagnostics shows follows
+            # the profile, not whether data has arrived: a watch session has
+            # no step loop, so run information is the whole panel.
             with (
-                ui.row()
-                .classes("w-full items-stretch")
-                .style("gap:16px; flex-wrap:wrap;")
+                ui.element("div")
+                .classes("glass reveal w-full tml-runpanel")
+                .style("min-width:0;")
             ):
-                with _cell("1 1 0"):
+                with ui.element("div").classes("tml-runpanel-part"):
                     strip = build_context_section(
                         identity,
                         cls.register_staleness_label,
@@ -76,10 +76,13 @@ def define_pages(cls):
                         sampler_interval_s=getattr(
                             cls._settings, "sampler_interval_sec", None
                         ),
+                        framed=False,
                     )
                 if "model_diagnostics" in shown:
-                    with _cell("1 1 0"):
-                        diag_cards = build_model_diagnostics_section()
+                    with ui.element("div").classes("tml-runpanel-part"):
+                        diag_cards = build_model_diagnostics_section(
+                            framed=False
+                        )
                         cls.subscribe_layout(
                             MODEL_DIAGNOSTICS_LAYOUT,
                             diag_cards,

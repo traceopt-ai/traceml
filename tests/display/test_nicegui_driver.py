@@ -168,7 +168,8 @@ def test_define_pages_registers_without_error() -> None:
 
 def _render_main_page(monkeypatch: pytest.MonkeyPatch, profile: str):
     """Build the dashboard page for ``profile`` and record, per section, the
-    row it landed in, in build order, plus each layout subscription."""
+    row it landed in, in build order, plus each layout subscription, and the
+    row element and keyword arguments each section was built with."""
     from nicegui import ui
 
     from traceml_ai.aggregator.display_drivers.nicegui_sections import pages
@@ -180,11 +181,14 @@ def _render_main_page(monkeypatch: pytest.MonkeyPatch, profile: str):
     monkeypatch.setattr(pages.ui, "add_head_html", lambda _html: None)
 
     placed: list[tuple[str, int]] = []
+    built: dict = {}
 
     def recording(name, build):
         def wrapper(*args, **kwargs):
             cell = ui.context.slot.parent
-            placed.append((name, id(cell.parent_slot.parent)))
+            row = cell.parent_slot.parent
+            placed.append((name, id(row)))
+            built[name] = (row, kwargs)
             return build(*args, **kwargs)
 
         return wrapper
@@ -213,7 +217,7 @@ def _render_main_page(monkeypatch: pytest.MonkeyPatch, profile: str):
     pages.define_pages(driver)
     with ui.column():
         page_funcs[-1]()
-    return placed, subscribed
+    return placed, subscribed, built
 
 
 @pytest.mark.parametrize("profile", ("run", "deep"))
@@ -222,13 +226,13 @@ def test_diagnostics_shares_the_top_row_with_run_information(
 ) -> None:
     from traceml_ai.aggregator.display_drivers.nicegui_sections import pages
 
-    placed, subscribed = _render_main_page(monkeypatch, profile)
+    placed, subscribed, _built = _render_main_page(monkeypatch, profile)
     names = [name for name, _row in placed]
     rows = dict(placed)
 
-    # Run information, then Diagnostics, in one row: left and right on a
-    # wide page, stacked in that order on a narrow one. Diagnostics is built
-    # once, and no longer beside Step Memory.
+    # Run information, then Diagnostics, in one panel: run information on
+    # top, Diagnostics under it. Diagnostics is built once, and no longer
+    # beside Step Memory.
     assert names[:2] == ["context", "model_diagnostics"]
     assert names.count("model_diagnostics") == 1
     assert rows["context"] == rows["model_diagnostics"]
@@ -244,13 +248,38 @@ def test_diagnostics_shares_the_top_row_with_run_information(
 def test_watch_keeps_run_information_alone_in_the_top_row(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    placed, subscribed = _render_main_page(monkeypatch, "watch")
+    placed, subscribed, _built = _render_main_page(monkeypatch, "watch")
     names = [name for name, _row in placed]
     rows = dict(placed)
 
     assert "model_diagnostics" not in names
     assert MODEL_DIAGNOSTICS_LAYOUT not in subscribed
     assert sum(row == rows["context"] for _n, row in placed) == 1
+
+
+@pytest.mark.parametrize("profile", ("run", "deep", "watch"))
+def test_page_frames_run_information_and_diagnostics_in_one_panel(
+    monkeypatch: pytest.MonkeyPatch, profile: str
+) -> None:
+    """The page owns the frame: run information and Diagnostics are built
+    without frames of their own, inside one framed panel, with no second
+    frame beside them."""
+    placed, _subscribed, built = _render_main_page(monkeypatch, profile)
+    panel, context_kwargs = built["context"]
+
+    assert {"glass", "tml-runpanel"} <= set(panel.classes)
+    assert context_kwargs.get("framed") is False
+    if profile == "watch":
+        assert "model_diagnostics" not in built
+    else:
+        diag_panel, diag_kwargs = built["model_diagnostics"]
+        assert diag_panel is panel
+        assert diag_kwargs.get("framed") is False
+    # Only the panel's two parts sit in it, run information first.
+    parts = list(panel.default_slot.children)
+    assert len(parts) == (1 if profile == "watch" else 2)
+    assert all("tml-runpanel-part" in part.classes for part in parts)
+    assert not any("glass" in part.classes for part in parts)
 
 
 def test_dashboard_sections_build_without_error() -> None:

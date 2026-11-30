@@ -58,13 +58,23 @@ def _overall_sev(severity: Any) -> str:
 
 
 def build_model_diagnostics_section(
-    *, title: str = "Diagnostics"
+    *, title: str = "Diagnostics", framed: bool = True
 ) -> Dict[str, Any]:
-    card = ui.element("div").classes("glass reveal")
-    card.style(
-        "padding:18px 20px; width:100%; height:100%; "
-        "display:flex; flex-direction:column; overflow-y:auto; overflow-x:hidden;"
-    )
+    """Lay out the rail; returns the widgets the update fills.
+
+    ``framed=False`` leaves out the card's own frame so a page can place the
+    rail inside a panel it owns. The entries then sit in a grid of up to two
+    equal columns, each as tall as its content.
+    """
+    if framed:
+        card = ui.element("div").classes("glass reveal")
+        card.style(
+            "padding:18px 20px; width:100%; height:100%; display:flex; "
+            "flex-direction:column; overflow-y:auto; overflow-x:hidden;"
+        )
+    else:
+        card = ui.element("div").classes("w-full")
+        card.style("display:flex; flex-direction:column; min-width:0;")
     with card:
         with (
             ui.row()
@@ -74,7 +84,9 @@ def build_model_diagnostics_section(
             ui.label(title).classes("ctitle")
             ui.element("div").style("flex:1;")
             overall = ui.label("").classes("sevpill")
-        body = ui.html("", sanitize=False).classes("w-full")
+        body = ui.html("", sanitize=False).classes(
+            "w-full" if framed else "w-full tml-diaggrid"
+        )
         hint = ui.label("Waiting for diagnostics").style(
             "font-family:var(--mono); font-size:11px; color:var(--muted); "
             "font-style:italic; padding-top:6px;"

@@ -1127,3 +1127,81 @@ def test_diagnostics_updates_reflect_payload_changes_for_step_memory() -> None:
     assert "Step memory" in panel["body"].content
     assert "MEMORY-CREEP" in panel["body"].content
     assert panel["body"].content.count("class='diagrow'") == 2
+
+
+def _build_diagnostics(**kwargs):
+    from nicegui import ui
+
+    from traceml_ai.aggregator.display_drivers.nicegui_sections import (
+        model_diagnostics_section as mds,
+    )
+
+    with ui.element("div") as parent:
+        panel = mds.build_model_diagnostics_section(**kwargs)
+    return parent.default_slot.children[0], panel
+
+
+def test_diagnostics_rail_keeps_its_own_frame_by_default() -> None:
+    card, panel = _build_diagnostics()
+
+    assert "glass" in card.classes
+    assert "tml-diaggrid" not in panel["body"].classes
+
+
+def test_unframed_diagnostics_rail_lays_entries_in_the_grid() -> None:
+    from traceml_ai.aggregator.display_drivers.nicegui_sections import (
+        model_diagnostics_section as mds,
+    )
+
+    card, panel = _build_diagnostics(framed=False)
+    assert "glass" not in card.classes
+    assert "tml-diaggrid" in panel["body"].classes
+
+    step_time = {
+        "source": "step_time",
+        "severity": "warn",
+        "status": "INPUT-BOUND",
+        "reason": "Input wait is 80.0% of the typical CPU Step Time.",
+        "action": "Increase workers, prefetch, or storage throughput.",
+    }
+    step_memory = {
+        "source": "step_memory",
+        "severity": "info",
+        "kind": "BALANCED",
+        "status": "BALANCED",
+        "reason": "Allocated memory is flat across the window.",
+    }
+    cpu_only = {"source": "step_memory", "kind": "NO_GPU", "status": "NO GPU"}
+    rows = [
+        ({"overall_severity": "warn", "items": [step_time, step_memory]}, 2),
+        ({"overall_severity": "warn", "items": [step_time, cpu_only]}, 1),
+        ({"items": []}, 0),
+    ]
+    answers = []
+    for payload, _expected in rows:
+        mds.update_model_diagnostics_section(panel, payload)
+        answers.append(panel["body"].content.count("class='diagrow'"))
+
+    # The same update fills the grid: one entry per visible item, with the
+    # CPU-only Step memory row still hidden.
+    assert answers == [expected for _payload, expected in rows]
+    assert panel["hint"].text == "Waiting for diagnostics"
+
+
+def test_diagnostics_grid_has_two_columns_one_when_alone_or_narrow() -> None:
+    from traceml_ai.aggregator.display_drivers.nicegui_sections import theme
+
+    css = theme.head_html()
+
+    assert (
+        ".tml-diaggrid{display:grid; "
+        "grid-template-columns:repeat(2,minmax(0,1fr));"
+    ) in css
+    assert ".tml-diaggrid > .diagrow:only-child{grid-column:1 / -1;}" in css
+    assert (
+        "@media (max-width:720px){.tml-diaggrid"
+        "{grid-template-columns:minmax(0,1fr);}}"
+    ) in css
+    assert (
+        ".tml-diaggrid > .diagrow{min-width:0; overflow-wrap:anywhere;}" in css
+    )
