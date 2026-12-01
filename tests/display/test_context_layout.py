@@ -258,3 +258,24 @@ def test_long_run_name_is_clipped_and_kept_whole() -> None:
     assert style.get("text-overflow") == "ellipsis"
     assert style.get("overflow") == "hidden"
     assert cards["run_name"].text == name
+
+
+def test_unframed_strip_leaves_the_frame_to_the_page() -> None:
+    from nicegui import ui
+
+    from traceml_ai.aggregator.display_drivers.nicegui_sections.context_section import (  # noqa: E501
+        build_context_section,
+    )
+
+    identity = {"profile": "run", "run_name": "bert-baseline"}
+    frames = []
+    for framed in (True, False):
+        with ui.element("div") as parent:
+            cards = build_context_section(
+                identity, lambda _proxy: None, framed=framed
+            )
+        frames.append("glass" in parent.default_slot.children[0].classes)
+        # The same widgets come back either way, so the update is unchanged.
+        assert cards["run_name"].text == "bert-baseline"
+
+    assert frames == [True, False]
