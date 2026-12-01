@@ -12,6 +12,10 @@ which carry the full historical notes for versions predating this file.
   `scaler.scale(loss).backward()`, `batch["x"].to(device)` or
   `loss.detach().item()`.
 
+- `traceml compare` now scales Process RSS and System RAM deltas like the
+  Peak reserved delta, so a small change reads as `+45.6 MiB (+11.6%)`
+  instead of `+0.0 GiB (+11.6%)`.
+
 ## [0.5.2] - Unreleased
 
 - Fixed home-directory expansion in `logs_dir` values supplied through YAML,

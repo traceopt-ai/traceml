@@ -20,6 +20,7 @@ from traceml_ai.utils.formatting import fmt_mem_new
 
 COMPARE_WIDTH = 88
 COMPARE_INNER_WIDTH = COMPARE_WIDTH - 4
+BYTES_PER_GIB = 1024.0**3
 
 TEXT_METRIC_ORDER_BY_SECTION: Dict[str, tuple[str, ...]] = {
     "step_time": (
@@ -98,17 +99,16 @@ def _format_delta(metric: Dict[str, Any]) -> str:
     delta_unit = metric.get("delta_unit")
     pct = _as_float(metric.get("pct_change"))
 
-    if unit == "bytes":
-        sign = "+" if delta > 0 else ""
-        base = f"{sign}{fmt_mem_new(delta)}"
+    if unit in {"bytes", "gb"}:
+        delta_bytes = delta * BYTES_PER_GIB if unit == "gb" else delta
+        sign = "+" if delta_bytes > 0 else ""
+        base = f"{sign}{fmt_mem_new(delta_bytes)}"
     elif unit == "ms":
         base = f"{delta:+.1f} ms"
     elif delta_unit == "percentage_point":
         base = f"{delta:+.1f} pp"
     elif unit == "percent":
         base = f"{delta:+.1f}%"
-    elif unit == "gb":
-        base = f"{delta:+.1f} GiB"
     else:
         base = f"{delta:+.1f}"
 
