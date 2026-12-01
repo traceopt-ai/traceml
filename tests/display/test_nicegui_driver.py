@@ -279,7 +279,11 @@ def test_page_frames_run_information_and_diagnostics_in_one_panel(
     parts = list(panel.default_slot.children)
     assert len(parts) == (1 if profile == "watch" else 2)
     assert all("tml-runpanel-part" in part.classes for part in parts)
-    assert not any("glass" in part.classes for part in parts)
+    roots = [part.default_slot.children[0] for part in parts]
+    assert not any("glass" in root.classes for root in roots)
+    names = [name for name, _row in placed]
+    if profile != "watch":
+        assert names.index("context") < names.index("model_diagnostics")
 
 
 def test_dashboard_sections_build_without_error() -> None:

@@ -103,6 +103,15 @@ def _is_visible_item(item: Dict[str, Any]) -> bool:
     )
 
 
+def _set_hint(panel: Dict[str, Any], text: str) -> None:
+    """Set the hint, hiding it when empty so its padding adds no gap."""
+    hint = panel["hint"]
+    hint.text = text
+    set_visibility = getattr(hint, "set_visibility", None)
+    if set_visibility is not None:
+        set_visibility(bool(text))
+
+
 def update_model_diagnostics_section(
     panel: Dict[str, Any], payload: Any
 ) -> None:
@@ -111,14 +120,14 @@ def update_model_diagnostics_section(
         if not items:
             panel["overall"].text = "NO DATA"
             panel["body"].content = ""
-            panel["hint"].text = "Waiting for diagnostics"
+            _set_hint(panel, "Waiting for diagnostics")
             neutral = theme.SEV["neutral"]
             panel["overall"].style(
                 f"background:{_tint(neutral)}; color:{neutral}; "
                 f"border:1px solid {_tint(neutral, 0.28)};"
             )
             return
-        panel["hint"].text = ""
+        _set_hint(panel, "")
 
         sev = _overall_sev(_overall(payload))
         col = theme.SEV.get(sev, theme.SEV["neutral"])

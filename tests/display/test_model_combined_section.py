@@ -1178,14 +1178,18 @@ def test_unframed_diagnostics_rail_lays_entries_in_the_grid() -> None:
         ({"items": []}, 0),
     ]
     answers = []
+    hint_shown = []
     for payload, _expected in rows:
         mds.update_model_diagnostics_section(panel, payload)
         answers.append(panel["body"].content.count("class='diagrow'"))
+        hint_shown.append(panel["hint"].visible)
 
     # The same update fills the grid: one entry per visible item, with the
     # CPU-only Step memory row still hidden.
     assert answers == [expected for _payload, expected in rows]
     assert panel["hint"].text == "Waiting for diagnostics"
+    # The empty hint keeps its padding, so it is hidden while entries show.
+    assert hint_shown == [False, False, True]
 
 
 def test_diagnostics_grid_has_two_columns_one_when_alone_or_narrow() -> None:

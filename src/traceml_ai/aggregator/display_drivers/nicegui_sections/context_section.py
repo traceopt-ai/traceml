@@ -327,7 +327,7 @@ class StaleProxy:
 _MONO = "font-family:var(--mono);"
 
 # One line, clipped with an ellipsis; the full value stays reachable in a
-# tooltip. The strip shares its row with Diagnostics, so nothing may widen it.
+# tooltip. The strip shares its panel with Diagnostics, so nothing may widen it.
 _CLIP = (
     "white-space:nowrap; overflow:hidden; text-overflow:ellipsis; "
     "min-width:0; max-width:100%;"
