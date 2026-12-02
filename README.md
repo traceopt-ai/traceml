@@ -364,6 +364,22 @@ docker run --rm -p 127.0.0.1:8765:8765 traceml-demo \
 Open <http://localhost:8765> while the run is still active. `--epochs` sets
 how long the demo runs; raise it for more time.
 
+On an NVIDIA host, build the GPU image to see the H2D, GPU memory and per-rank
+sections filled in. It needs an NVIDIA driver and the
+[NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html).
+The CPU image above stays the default for a first try.
+
+```bash
+docker build -f Dockerfile.gpu -t traceml-demo-gpu .
+docker run --rm --gpus all traceml-demo-gpu
+```
+
+For several GPUs on one host, run the DDP straggler demo:
+
+```bash
+docker run --rm --gpus all traceml-demo-gpu   traceml run examples/distributed/ddp_rank_straggler_demo.py --nproc-per-node=2 --mode=summary --args --scenario input-straggler
+```
+
 TraceML can also export a self-contained HTML report. To send the diagnosis
 to W&B or MLflow, see [Experiment trackers](#experiment-trackers). For every
 option, see the

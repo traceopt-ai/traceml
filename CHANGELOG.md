@@ -7,6 +7,9 @@ which carry the full historical notes for versions predating this file.
 
 ## [Unreleased]
 
+- Added `Dockerfile.gpu`, a CUDA variant of the demo image for hosts with the
+  NVIDIA Container Toolkit. The README shows how to build and run it.
+
 - `code_manifest.json` now detects `backward()`, `.to(...)`, `.item()`,
   `.cpu()` and `.numpy()` when they are called on an expression, such as
   `scaler.scale(loss).backward()`, `batch["x"].to(device)` or
