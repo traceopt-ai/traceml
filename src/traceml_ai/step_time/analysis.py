@@ -85,9 +85,14 @@ class _Cohorts(NamedTuple):
 
 
 class _RankAvailability(NamedTuple):
-    """Window-complete selected and aggregate signal availability."""
+    """Window-complete selected and aggregate signal availability.
+
+    ``selected`` follows the window clock. ``cpu_selected`` applies the same
+    rule to the host clock, which a GPU window also carries per step.
+    """
 
     selected: frozenset[str]
+    cpu_selected: frozenset[str]
     cpu_aggregate: frozenset[str]
     gpu_aggregate: frozenset[str]
 
@@ -138,17 +143,34 @@ class StepTimeAnalyzer:
                 ),
             )
 
-        # Phase 2: one clock and one availability decision per rank/metric.
+        # Phase 2: one clock and one availability decision per rank/metric
+        # on each clock the window carries.
         observed_ranks = tuple(sorted(steps_by_rank))
         clock = _select_clock(row_index, observed_ranks, steps)
+        selected = {
+            rank: _rank_availability(
+                row_index,
+                rank,
+                steps,
+                clock=clock,
+                metrics=SELECTED_METRICS,
+            )
+            for rank in observed_ranks
+        }
         availability = {
             rank: _RankAvailability(
-                selected=_rank_availability(
-                    row_index,
-                    rank,
-                    steps,
-                    clock=clock,
-                    metrics=SELECTED_METRICS,
+                selected=selected[rank],
+                # On a CPU window the host clock is the window clock.
+                cpu_selected=(
+                    selected[rank]
+                    if clock == "cpu"
+                    else _rank_availability(
+                        row_index,
+                        rank,
+                        steps,
+                        clock="cpu",
+                        metrics=SELECTED_METRICS,
+                    )
                 ),
                 cpu_aggregate=_rank_availability(
                     row_index,
@@ -354,13 +376,11 @@ def _build_rank_facts(
     clock: DiagnosisClock,
 ) -> StepTimeRankFacts:
     step_facts = tuple(
-        StepTimeStepFacts(
-            step=int(step),
-            values=_build_step_values(
-                row_index[(int(rank), int(step))],
-                availability=availability,
-                clock=clock,
-            ),
+        _build_step_facts(
+            row_index[(int(rank), int(step))],
+            int(step),
+            availability=availability,
+            clock=clock,
         )
         for step in steps
     )
@@ -371,12 +391,49 @@ def _build_rank_facts(
     )
 
 
+def _build_step_facts(
+    row: StepTimeSourceRow,
+    step: int,
+    *,
+    availability: _RankAvailability,
+    clock: DiagnosisClock,
+) -> StepTimeStepFacts:
+    """Return one step on the window clock and on each clock it carries.
+
+    A CPU window has no complete GPU clock, so it carries the host clock
+    only. A GPU window also derives the host clock's values under the same
+    availability and occurrence rules.
+    """
+    values = _build_step_values(row, availability=availability, clock=clock)
+    if clock == "cpu":
+        return StepTimeStepFacts(step=step, values=values, cpu=values)
+    # An event the GPU clock timed on this step occurred, so a missing host
+    # time is unavailable on the host view, never a measured zero.
+    cpu = _build_step_values(
+        row,
+        availability=availability._replace(selected=availability.cpu_selected),
+        clock="cpu",
+        zero_fill=frozenset(
+            metric
+            for metric in OCCURRENCE_METRICS
+            if _clock_value(row, metric, clock="gpu") is None
+        ),
+    )
+    return StepTimeStepFacts(step=step, values=values, cpu=cpu, gpu=values)
+
+
 def _build_step_values(
     row: StepTimeSourceRow,
     *,
     availability: _RankAvailability,
     clock: DiagnosisClock,
+    zero_fill: frozenset[str] = OCCURRENCE_METRICS,
 ) -> StepTimeValues:
+    """Return one step's values with the phase fields on ``clock``.
+
+    ``zero_fill`` limits which occurrence metrics an absent value may turn
+    into a measured zero; by default every occurrence metric may.
+    """
     selected = {
         metric: (
             _clock_value(row, metric, clock=clock)
@@ -386,7 +443,11 @@ def _build_step_values(
         for metric in SELECTED_METRICS
     }
     for metric in OCCURRENCE_METRICS:
-        if metric in availability.selected and selected[metric] is None:
+        if (
+            metric in zero_fill
+            and metric in availability.selected
+            and selected[metric] is None
+        ):
             selected[metric] = 0.0
 
     input_wait = selected[INPUT_WAIT_KEY]
