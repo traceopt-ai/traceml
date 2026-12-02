@@ -844,9 +844,29 @@ def test_compare_gb_rows_hold_and_label_gibibytes() -> None:
     # The fixture stores 2 GiB of process RSS and 4 GiB of host RAM.
     assert process["rss_avg_gb"]["lhs"] == 2.0
     assert system["ram_avg_gb"]["lhs"] == 4.0
-    assert "2.0 GiB" in text
-    assert "4.0 GiB" in text
+    assert "2.00 GiB" in text
+    assert "4.00 GiB" in text
     assert " GB" not in text
+
+
+def test_compare_gb_rows_show_mib_below_one_gib_and_gib_above() -> None:
+    lhs = _payload_with_sections()
+    lhs["process"]["global"]["average"]["ram_bytes"] = 105.0 * 1024.0 * 1024.0
+    lhs["system"]["global"]["average"]["ram_bytes"] = 200.0 * 1024.0 * 1024.0
+
+    rhs = _payload_with_sections()
+    rhs["process"]["global"]["average"]["ram_bytes"] = 136.0 * 1024.0 * 1024.0
+    rhs["system"]["global"]["average"]["ram_bytes"] = 1.5 * BYTES_PER_GB
+
+    compare_payload = _build_compare(lhs, rhs)
+    text = build_compare_text(compare_payload)
+
+    assert "105 MiB" in text
+    assert "136 MiB" in text
+    assert "200 MiB" in text
+    assert "1.50 GiB" in text
+    assert compare_payload["sections"]["process"]["metrics"]["rss_avg_gb"]["unit"] == "gb"
+    assert compare_payload["sections"]["system"]["metrics"]["ram_avg_gb"]["unit"] == "gb"
 
 
 def test_step_memory_compare_carries_only_measured_metrics() -> None:
