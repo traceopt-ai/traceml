@@ -16,6 +16,11 @@ which carry the full historical notes for versions predating this file.
   Peak reserved delta, so a small change reads as `+45.6 MiB (+11.6%)`
   instead of `+0.0 GiB (+11.6%)`.
 
+- `traceml compare` now scales Process RSS and System RAM A/B values with
+  `fmt_mem_new`, so sub-GiB footprints display in MiB (e.g. `105 MiB` vs
+  `136 MiB`) instead of rounding both columns to `0.1 GiB`, while values of
+  1 GiB and above stay in GiB.
+
 ## [0.5.2] - Unreleased
 
 - Fixed home-directory expansion in `logs_dir` values supplied through YAML,

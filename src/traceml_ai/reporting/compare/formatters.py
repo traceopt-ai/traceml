@@ -79,7 +79,7 @@ def _format_value(value: Any, unit: Optional[str]) -> str:
     if unit == "percent":
         return f"{float(value):.1f}%"
     if unit == "gb":
-        return f"{float(value):.1f} GiB"
+        return fmt_mem_new(float(value) * BYTES_PER_GIB)
     if unit == "bytes":
         return fmt_mem_new(float(value))
     return str(value)
