@@ -1,17 +1,32 @@
 FROM nvidia/cuda:12.4.1-runtime-ubuntu22.04
 
-# Ubuntu 22.04 ships Python 3.10, which matches the CPU image.
+# Ubuntu 22.04 ships Python 3.10, which matches the CPU image. Its packaged
+# pip (22.0.2) installs this project as a nameless "UNKNOWN" package without
+# its extras, so upgrade pip before installing anything.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends python3 python3-pip \
-    && rm -rf /var/lib/apt/lists/*
+    && rm -rf /var/lib/apt/lists/* \
+    && python3 -m pip install --no-cache-dir --upgrade pip
 
 WORKDIR /app
 
 COPY . .
 
-# The cu124 index makes pip pick the CUDA build of torch that matches the base image.
+# setuptools-scm reads the package version from git metadata, which the
+# build context leaves out (.dockerignore excludes .git). Without a version
+# the install fails. The default matches the package's own fallback; pass
+# --build-arg TRACEML_VERSION=<release> to label the image with a real one.
+ARG TRACEML_VERSION=0.0.0+unknown
+
+# Install the CUDA 12.4 build of torch first, from the cu124 index alone.
+# With --extra-index-url, pip takes the highest version from either index,
+# and PyPI's newest torch is a CUDA 13 build that needs driver 580 or newer.
+# The project install then finds torch>=2.5.0 already satisfied.
 RUN python3 -m pip install --no-cache-dir --timeout 120 \
-        --extra-index-url https://download.pytorch.org/whl/cu124 \
+        --index-url https://download.pytorch.org/whl/cu124 \
+        "torch==2.6.0" "torchvision==0.21.0" \
+    && SETUPTOOLS_SCM_PRETEND_VERSION_FOR_TRACEML_AI="$TRACEML_VERSION" \
+        python3 -m pip install --no-cache-dir --timeout 120 \
         ".[torch,dashboard]" \
     && rm -rf build src/traceml_ai.egg-info
 
