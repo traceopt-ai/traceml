@@ -844,9 +844,32 @@ def test_compare_gb_rows_hold_and_label_gibibytes() -> None:
     # The fixture stores 2 GiB of process RSS and 4 GiB of host RAM.
     assert process["rss_avg_gb"]["lhs"] == 2.0
     assert system["ram_avg_gb"]["lhs"] == 4.0
-    assert "2.0 GiB" in text
-    assert "4.0 GiB" in text
+    assert "2.00 GiB" in text
+    assert "4.00 GiB" in text
     assert " GB" not in text
+
+
+def test_compare_gb_row_values_scale_under_one_gib_to_mib() -> None:
+    lhs = _payload_with_sections()
+    rhs = _payload_with_sections()
+    mib = 1024.0**2
+    lhs["process"]["global"]["average"]["ram_bytes"] = 105.0 * mib
+    rhs["process"]["global"]["average"]["ram_bytes"] = 136.0 * mib
+    lhs["system"]["global"]["average"]["ram_bytes"] = 512.0 * mib
+    rhs["system"]["global"]["average"]["ram_bytes"] = 2.0 * BYTES_PER_GB
+
+    payload = _build_compare(lhs, rhs)
+    text = build_compare_text(payload)
+
+    process = payload["sections"]["process"]["metrics"]
+    system = payload["sections"]["system"]["metrics"]
+    assert process["rss_avg_gb"]["lhs"] == pytest.approx(105.0 / 1024.0)
+    assert system["ram_avg_gb"]["rhs"] == pytest.approx(2.0)
+    assert "105 MiB" in text
+    assert "136 MiB" in text
+    assert "512 MiB" in text
+    assert "2.00 GiB" in text
+    assert "0.1 GiB" not in text
 
 
 def test_compare_gb_row_deltas_show_changes_below_a_tenth_gib() -> None:
