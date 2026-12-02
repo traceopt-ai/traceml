@@ -67,8 +67,19 @@ needs a local CUDA setup.
 Choose a current task from the live, unassigned
 [`good first issue`](https://github.com/traceopt-ai/traceml/issues?q=is%3Aissue%20is%3Aopen%20no%3Aassignee%20label%3A%22good%20first%20issue%22)
 or [`help wanted`](https://github.com/traceopt-ai/traceml/issues?q=is%3Aissue%20is%3Aopen%20no%3Aassignee%20label%3A%22help%20wanted%22)
-lists. Please comment on the matching issue before starting, or open a short
-issue first if one does not exist yet.
+lists. Please comment on the matching issue to claim it before starting, or
+open a short issue first if one does not exist yet. If someone has already
+claimed the issue, pick another one, since only one pull request per issue
+can be merged.
+
+---
+
+## Which branch to target
+
+Open pull requests against the newest `version_*` branch, currently
+`version_0.5.3`. That is where work for the next release lands. `main` only
+receives release merges and CI or dependency updates, so a pull request
+against `main` will be asked to change its base.
 
 ---
 
@@ -106,9 +117,11 @@ and run the feature-local `tests/step_time/` suite.
 - Run basic training loops to verify no regressions
 - Performance-sensitive changes should include a short explanation
 
-CodeRabbit reviews every pull request automatically and leaves inline comments.
-Treat it like a first-pass reviewer: worth reading, not a blocker. A maintainer
-still reviews and merges every PR.
+CodeRabbit reviews pull requests against `main` automatically and leaves inline
+comments. On a `version_*` branch it skips the automatic review; comment
+`@coderabbitai review` on the pull request to request one. Treat it like a
+first-pass reviewer: worth reading, not a blocker. A maintainer still reviews
+and merges every PR.
 
 ---
 

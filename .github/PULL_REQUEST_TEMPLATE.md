@@ -1,3 +1,5 @@
+<!-- Base branch: the newest version_* branch (currently version_0.5.3), not main. See CONTRIBUTING.md. -->
+
 ## What changed
 
 <!-- Briefly describe the user-visible change. -->
