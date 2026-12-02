@@ -217,6 +217,39 @@ def test_a_genuine_zero_reading_is_reported_as_zero(system_db):
     assert "N/A" not in text
 
 
+def test_a_placeholder_gpu_node_is_not_averaged_into_the_cluster(system_db):
+    """An all-zero GPU row on one node is a failed read, not an idle node.
+
+    Older traces wrote the placeholder instead of NULL. Without the skip,
+    node-1 contributed 0% util and 0 C, so it won the "worst util" rollup
+    and the cluster median fell to 40%.
+    """
+    path = system_db(
+        ticks=5,
+        hostnames=("node-0", "node-1"),
+        gpus=lambda seq: [gpu(0, util=80.0)],
+    )
+    conn = sqlite3.connect(path)
+    try:
+        conn.execute(
+            "UPDATE system_gpu_samples SET util = 0, mem_used_bytes = 0, "
+            "mem_total_bytes = 0, temperature_c = 0, power_usage_w = 0, "
+            "power_limit_w = 0 WHERE hostname = 'node-1'"
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    out = SystemCLIComputer(path).compute()
+
+    assert out["view"] == "cluster"
+    assert out["metrics"]["gpu_util"]["median"] == 80.0
+    assert out["metrics"]["gpu_util"]["worst_node"] == "n0"
+    assert out["metrics"]["gpu_temp"]["median"] == 45.0
+    assert out["metrics"]["gpu_mem"]["median"] == 6.3 / 16.1 * 100.0
+    assert out["gpu_available"] is True
+
+
 def test_a_database_with_no_samples_is_not_an_idle_host(tmp_path):
     """Before the first sample lands there is nothing to report.
 

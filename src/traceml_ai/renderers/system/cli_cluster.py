@@ -14,6 +14,7 @@ from dataclasses import asdict, dataclass
 from statistics import median
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
+from .common import gpu_reported
 from .repository import SystemRepository
 
 CLI_CLUSTER_COVERAGE_RATIO = 0.90
@@ -223,6 +224,8 @@ class SystemCLIClusterBuilder:
         gpu_headrooms: List[float] = []
 
         for gpu in gpu_rows:
+            if not gpu_reported(gpu):
+                continue
             util = self._optional_float(gpu["util"])
             mem_used = self._optional_float(gpu["mem_used_bytes"])
             mem_total = self._optional_float(gpu["mem_total_bytes"])
