@@ -844,8 +844,8 @@ def test_compare_gb_rows_hold_and_label_gibibytes() -> None:
     # The fixture stores 2 GiB of process RSS and 4 GiB of host RAM.
     assert process["rss_avg_gb"]["lhs"] == 2.0
     assert system["ram_avg_gb"]["lhs"] == 4.0
-    assert "2.0 GiB" in text
-    assert "4.0 GiB" in text
+    assert "2.00 GiB" in text
+    assert "4.00 GiB" in text
     assert " GB" not in text
 
 
@@ -863,6 +863,23 @@ def test_compare_gb_row_deltas_show_changes_below_a_tenth_gib() -> None:
     assert "+46.0 MiB (+11.5%)" in text
     assert "-51.2 MiB (-1.2%)" in text
     assert "0.0 GiB" not in text
+
+
+def test_compare_gb_rows_show_sub_gib_columns_in_mib() -> None:
+    lhs = _payload_with_sections()
+    rhs = _payload_with_sections()
+    # 105 MiB against 136 MiB. At one decimal of a GiB both columns printed
+    # `0.1 GiB`, so the row read as no change while the Delta column showed
+    # the 31 MiB move.
+    lhs["process"]["global"]["average"]["ram_bytes"] = 105.0 * 1024.0**2
+    rhs["process"]["global"]["average"]["ram_bytes"] = 136.0 * 1024.0**2
+
+    text = build_compare_text(_build_compare(lhs, rhs))
+
+    row = next(line for line in text.splitlines() if "Process RSS avg" in line)
+    assert "105 MiB" in row
+    assert "136 MiB" in row
+    assert "0.1 GiB" not in text
 
 
 def test_step_memory_compare_carries_only_measured_metrics() -> None:

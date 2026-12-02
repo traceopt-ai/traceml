@@ -79,7 +79,13 @@ def _format_value(value: Any, unit: Optional[str]) -> str:
     if unit == "percent":
         return f"{float(value):.1f}%"
     if unit == "gb":
-        return f"{float(value):.1f} GiB"
+        # These metrics carry GiB, and a tenth of one is 102 MiB, so at a
+        # single decimal two runs 31 MiB apart printed the same `0.1 GiB` in
+        # both columns while the Delta column - scaled since #698 - reported
+        # the change. Handing bytes to fmt_mem_new lets the value pick its own
+        # unit, exactly as the Delta column and every other memory figure here
+        # already do.
+        return fmt_mem_new(float(value) * BYTES_PER_GIB)
     if unit == "bytes":
         return fmt_mem_new(float(value))
     return str(value)
