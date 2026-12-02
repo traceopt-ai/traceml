@@ -1681,6 +1681,14 @@ def run_serve(args: argparse.Namespace) -> None:
 
     _require_dashboard_dependencies(settings.mode)
 
+    if args.enable_logging:
+        print(
+            "[TraceML] --enable-logging has no effect on `traceml serve`: "
+            "raw logs are written by the training processes. Set "
+            "TRACEML_ENABLE_LOGGING=1 in their environment.",
+            file=sys.stderr,
+        )
+
     from traceml_ai.aggregator.aggregator_main import run_aggregator
 
     raise SystemExit(run_aggregator(settings))

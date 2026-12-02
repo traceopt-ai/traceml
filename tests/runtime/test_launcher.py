@@ -526,6 +526,26 @@ def test_serve_checks_resolved_dashboard_mode_before_start(
     assert not (tmp_path / "configured-logs").exists()
 
 
+@pytest.mark.parametrize("flag", [[], ["--enable-logging"]])
+def test_serve_enable_logging_prints_no_effect_notice(
+    flag, monkeypatch, tmp_path, capsys
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("TRACEML_UI_MODE", raising=False)
+    monkeypatch.delenv("TRACEML_MODE", raising=False)
+    monkeypatch.setattr(
+        "traceml_ai.aggregator.aggregator_main.run_aggregator",
+        Mock(return_value=0),
+    )
+    from traceml_ai.launcher.commands import run_serve
+
+    with pytest.raises(SystemExit):
+        run_serve(build_parser().parse_args(["serve", *flag]))
+
+    err = capsys.readouterr().err
+    assert ("--enable-logging has no effect" in err) is bool(flag)
+
+
 def test_serve_does_not_watch_for_a_launcher(monkeypatch, tmp_path) -> None:
     # `traceml serve` outlives training scripts: stdin EOF must not stop it.
     monkeypatch.chdir(tmp_path)
