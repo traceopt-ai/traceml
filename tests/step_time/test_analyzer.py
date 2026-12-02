@@ -460,6 +460,138 @@ def test_occurrence_phases_keep_their_rule_without_input_wait() -> None:
     assert steps[1].values.h2d_ms == 0.0
 
 
+# Host-clock and CUDA-event durations per metric. The GPU residual clamps to
+# zero while the host residual does not, so host values are no rescaled copy.
+_DUAL = {
+    "input_wait": (12.0, 5.0),
+    "h2d": (3.0, 5.0),
+    "forward": (20.0, 30.0),
+    "backward": (25.0, 45.0),
+    "optimizer_step": (8.0, 10.0),
+    "traced_step_time": (90.0, 85.0),
+}
+
+
+def _dual_row(
+    source_id: int,
+    rank: int,
+    step: int,
+    values: Mapping[str, tuple[Optional[float], Optional[float]]],
+) -> StepTimeSourceRow:
+    return StepTimeSourceRow(
+        source_id=source_id,
+        global_rank=rank,
+        step=step,
+        metrics={
+            metric: StepTimeClockValues(cpu_ms=cpu, gpu_ms=gpu)
+            for metric, (cpu, gpu) in values.items()
+        },
+    )
+
+
+def test_gpu_window_carries_both_clocks_per_step() -> None:
+    rows = []
+    for rank in (0, 1):
+        for step in (1, 2):
+            rows.append(_dual_row(len(rows) + 1, rank, step, _DUAL))
+    window = StepTimeAnalyzer().analyze(
+        StepTimeRepositorySnapshot(rows=tuple(rows), global_ranks=(0, 1)),
+        window_size=2,
+    )
+
+    assert window.clock == "gpu"
+    for facts in window.rank_facts:
+        assert len(facts.steps) == 2
+        for step in facts.steps:
+            assert step.gpu == step.values
+            assert step.values.residual_ms == 0.0
+            cpu = step.cpu
+            assert cpu is not None
+            assert cpu.input_wait_ms == 12.0
+            assert cpu.h2d_ms == 3.0
+            assert cpu.forward_ms == 20.0
+            assert cpu.backward_ms == 25.0
+            assert cpu.optimizer_step_ms == 8.0
+            assert cpu.traced_step_time_ms == 90.0
+            assert cpu.compute_ms == 53.0
+            assert cpu.residual_ms == 34.0
+            assert cpu.step_time_ms == 102.0
+            # Clock-qualified aggregates read the same on every view.
+            assert cpu.step_time_cpu_ms == step.values.step_time_cpu_ms
+            assert cpu.step_time_gpu_ms == step.values.step_time_gpu_ms
+
+    # Averages stay on the window clock.
+    assert window.rank(0).average.residual_ms == 0.0
+    assert window.rank(0).average.step_time_ms == 90.0
+
+
+def test_cpu_window_carries_only_the_host_clock_per_step() -> None:
+    window = StepTimeAnalyzer().analyze(
+        _snapshot({0: _COMPLETE, 1: _COMPLETE}, gpu=False),
+        window_size=2,
+    )
+
+    assert window.clock == "cpu"
+    for facts in window.rank_facts:
+        assert len(facts.steps) == 2
+        for step in facts.steps:
+            assert step.cpu == step.values
+            assert step.gpu is None
+
+
+def test_one_row_without_gpu_time_leaves_no_step_a_gpu_view() -> None:
+    rows = []
+    for rank in (0, 1):
+        for step in (1, 2):
+            values = dict(_DUAL)
+            if (rank, step) == (1, 2):
+                values["forward"] = (20.0, None)
+            rows.append(_dual_row(len(rows) + 1, rank, step, values))
+    window = StepTimeAnalyzer().analyze(
+        StepTimeRepositorySnapshot(rows=tuple(rows), global_ranks=(0, 1)),
+        window_size=2,
+    )
+
+    assert window.clock == "cpu"
+    for facts in window.rank_facts:
+        for step in facts.steps:
+            assert step.gpu is None
+            assert step.cpu == step.values
+            assert step.cpu.residual_ms == 34.0
+
+
+def test_occurrence_zero_fill_applies_on_each_clock() -> None:
+    # H2D and the optimizer occur on step 1 only. Rank 1 measured H2D on
+    # the GPU clock alone, so its host H2D stays unavailable, never zero.
+    rows = []
+    for rank in (0, 1):
+        for step in (1, 2):
+            values = dict(_DUAL)
+            if rank == 1:
+                values["h2d"] = (None, 5.0)
+            if step == 2:
+                del values["h2d"]
+                del values["optimizer_step"]
+            rows.append(_dual_row(len(rows) + 1, rank, step, values))
+    window = StepTimeAnalyzer().analyze(
+        StepTimeRepositorySnapshot(rows=tuple(rows), global_ranks=(0, 1)),
+        window_size=2,
+    )
+
+    assert window.clock == "gpu"
+    first, second = window.rank(0).steps
+    assert (first.cpu.h2d_ms, second.cpu.h2d_ms) == (3.0, 0.0)
+    assert (first.gpu.h2d_ms, second.gpu.h2d_ms) == (5.0, 0.0)
+    assert second.cpu.optimizer_step_ms == 0.0
+    assert second.gpu.optimizer_step_ms == 0.0
+    assert second.cpu.compute_ms == 45.0
+    assert second.gpu.compute_ms == 75.0
+
+    gpu_only_h2d = window.rank(1).steps
+    assert [step.cpu.h2d_ms for step in gpu_only_h2d] == [None, None]
+    assert [step.gpu.h2d_ms for step in gpu_only_h2d] == [5.0, 0.0]
+
+
 @pytest.mark.parametrize(
     ("profiles", "median", "representative", "worst"),
     [

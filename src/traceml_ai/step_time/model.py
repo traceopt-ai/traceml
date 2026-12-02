@@ -150,10 +150,19 @@ class StepTimeValues:
 
 @dataclass(frozen=True, slots=True)
 class StepTimeStepFacts:
-    """Canonical selected-clock facts for one aligned training step."""
+    """Canonical facts for one aligned training step.
+
+    ``values`` use the clock selected for the window. ``cpu`` and ``gpu``
+    hold the same step computed entirely on one clock, with the same
+    derived values and occurrence rule. A GPU window carries both; a CPU
+    window carries ``cpu`` only, because its GPU clock is incomplete.
+    ``None`` means the window does not carry that clock.
+    """
 
     step: int
     values: StepTimeValues
+    cpu: Optional[StepTimeValues] = None
+    gpu: Optional[StepTimeValues] = None
 
 
 @dataclass(frozen=True, slots=True)

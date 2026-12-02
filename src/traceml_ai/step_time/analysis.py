@@ -77,9 +77,14 @@ class _Cohorts(NamedTuple):
 
 
 class _RankAvailability(NamedTuple):
-    """Window-complete selected and aggregate signal availability."""
+    """Window-complete selected and aggregate signal availability.
+
+    ``selected`` follows the window clock. ``cpu_selected`` applies the same
+    rule to the host clock, which a GPU window also carries per step.
+    """
 
     selected: frozenset[str]
+    cpu_selected: frozenset[str]
     cpu_aggregate: frozenset[str]
     gpu_aggregate: frozenset[str]
 
@@ -130,7 +135,8 @@ class StepTimeAnalyzer:
                 ),
             )
 
-        # Phase 2: one clock and one availability decision per rank/metric.
+        # Phase 2: one clock and one availability decision per rank/metric
+        # on each clock the window carries.
         observed_ranks = tuple(sorted(steps_by_rank))
         clock = _select_clock(row_index, observed_ranks, steps)
         availability = {
@@ -140,6 +146,13 @@ class StepTimeAnalyzer:
                     rank,
                     steps,
                     clock=clock,
+                    metrics=SELECTED_METRICS,
+                ),
+                cpu_selected=_rank_availability(
+                    row_index,
+                    rank,
+                    steps,
+                    clock="cpu",
                     metrics=SELECTED_METRICS,
                 ),
                 cpu_aggregate=_rank_availability(
@@ -340,13 +353,11 @@ def _build_rank_facts(
     clock: DiagnosisClock,
 ) -> StepTimeRankFacts:
     step_facts = tuple(
-        StepTimeStepFacts(
-            step=int(step),
-            values=_build_step_values(
-                row_index[(int(rank), int(step))],
-                availability=availability,
-                clock=clock,
-            ),
+        _build_step_facts(
+            row_index[(int(rank), int(step))],
+            int(step),
+            availability=availability,
+            clock=clock,
         )
         for step in steps
     )
@@ -355,6 +366,30 @@ def _build_rank_facts(
         steps=step_facts,
         average=_average_values(step_facts),
     )
+
+
+def _build_step_facts(
+    row: StepTimeSourceRow,
+    step: int,
+    *,
+    availability: _RankAvailability,
+    clock: DiagnosisClock,
+) -> StepTimeStepFacts:
+    """Return one step on the window clock and on each clock it carries.
+
+    A CPU window has no complete GPU clock, so it carries the host clock
+    only. A GPU window also derives the host clock's values under the same
+    availability and occurrence rules.
+    """
+    values = _build_step_values(row, availability=availability, clock=clock)
+    if clock == "cpu":
+        return StepTimeStepFacts(step=step, values=values, cpu=values)
+    cpu = _build_step_values(
+        row,
+        availability=availability._replace(selected=availability.cpu_selected),
+        clock="cpu",
+    )
+    return StepTimeStepFacts(step=step, values=values, cpu=cpu, gpu=values)
 
 
 def _build_step_values(
