@@ -176,10 +176,16 @@ pip install "traceml-ai[dashboard]"
 traceml run train.py --mode=dashboard
 ```
 
-The browser dashboard provides timing breakdowns, memory trends, resource
-cards, and a diagnostics rail. Start with the diagnosis, then inspect the
-corresponding chart or table. Multi-node runs default to summary mode; use
-telemetry mode to export measurements without local analysis.
+The browser dashboard places Diagnostics below the run information in the
+top panel, followed by timing breakdowns, memory trends, and resource cards.
+Start with the diagnosis, then inspect the corresponding chart or table.
+
+In multi-rank runs, `Phase breakdown · Reference rank N` shows the diagnosis's
+reference rank for the current live window. Its phases belong to that rank;
+the final report selects a representative rank over its own analysis window.
+
+Multi-node runs default to summary mode; use telemetry mode to export
+measurements without local analysis.
 
 `traceml watch` provides system and process visibility without training-step
 measurements or a performance verdict. To diagnose step timing, use `run`
@@ -605,28 +611,34 @@ What to do next:
 
 In the CLI step summary, the important columns are:
 
+- `Step Time`
 - `IW` / `Input Wait`
 - `H2D`
 - `Forward`
 - `Backward`
 - `Optimizer`
-- `Step Time`
-- `Traced Step Time`
 - `Residual`
 
-Important rows:
+`K` is the number of aligned completed steps in the current window.
+Each rank's measurements are averaged over those steps before ranks are
+compared. Important rows:
 
-### `Median`
+### `Average (K steps)`
 
-- the typical rank in the current window
+- the per-step average when only one rank has data
 
-### `Worst`
+### `Median avg (K steps)` {#median}
 
-- the slowest or heaviest rank in the current window
+- the median of the measured ranks' averages for each column
+
+### `Worst avg (K steps)` {#worst}
+
+- the largest rank average for each column; different columns can have
+  different worst ranks
 
 ### `Worst Rank`
 
-- which rank produced the worst value
+- which rank produced that column's largest average
 
 ### `Skew (%)`
 

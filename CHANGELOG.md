@@ -7,7 +7,7 @@ which carry the full historical notes for versions predating this file.
 
 ## [Unreleased]
 
-## [0.5.2] - Unreleased
+## [0.5.2] - 2026-12-03
 
 - Run information and Diagnostics share one panel at the top of the
   dashboard, so findings and next steps show without scrolling. Run

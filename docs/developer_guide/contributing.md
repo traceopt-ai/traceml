@@ -55,11 +55,6 @@ def trace_step(model: nn.Module):
     ------
     None
         Context-manager protocol; no value yielded.
-
-    Raises
-    ------
-    RuntimeError
-        If called outside of a training loop context.
     """
 ```
 
@@ -96,6 +91,10 @@ If a code change affects user-facing behavior, update the relevant doc in the sa
 
 - **Preview locally:** `mkdocs serve`, then open http://127.0.0.1:8000
 - **Before pushing:** `mkdocs build --strict` must succeed. The pre-push hook enforces this.
+
+The Docs workflow builds and deploys the published site after each push to
+`main`. Pull requests validate without publishing. To rebuild without a new
+commit, run **Docs** from GitHub Actions with `main` selected.
 
 ## Cross-referencing
 

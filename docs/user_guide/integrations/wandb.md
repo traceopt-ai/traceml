@@ -108,13 +108,15 @@ WANDB_MODE=offline traceml run examples/wandb_report_minimal.py --args --steps 2
   `traceml/step_time/step_time_ms` and `traceml/step_time/input_wait_ms` are
   written to the run summary. They appear as columns in the runs table, so
   you can sort and filter runs by the verdict and the two timings. A field
-  TraceML did not measure is left out rather than written as zero. The two
-  timings are single values, so they get no chart in the workspace.
+  TraceML did not measure is left out rather than written as zero. The helper
+  hides the two numeric fields from automatic workspace charts; existing
+  custom panels are unchanged.
 
 ## How the helper behaves
 
-- It never creates, configures or finishes a run. It reads no credentials
-  and never calls `wandb.init()` or `wandb.login()`.
+- It never creates or finishes a run, reads credentials, or calls
+  `wandb.init()` or `wandb.login()`. It sets `hidden=True` through
+  `run.define_metric()` for the numeric summary fields.
 - It warns instead of raising. A missing `wandb` install, a missing run, a
   failed summary request, a payload it cannot render or a failed write
   prints one `[TraceML] W&B:` line to stderr and returns `False`.
