@@ -328,7 +328,7 @@ In telemetry mode, an `open` failure prevents the aggregator from accepting
 workers, so training does not start under the default launcher policy. In
 other modes, and for `write`, `flush`, or `close` failures after startup, the
 worker logs the failure, stops using the exporter, and records the loss in
-`finalization_warning.json`.
+the run's `aggregator/finalization_warning.json`.
 
 Set the `exporter` setting to `module:factory` to use one.
 The value works in each place `jsonl` does.
@@ -356,8 +356,8 @@ The failures are an import error, a missing attribute, an exception or `SystemEx
 Each one is treated like an exporter whose `open` raised.
 The worker logs it once with the `[TraceML]` prefix, naming the value and the failure.
 In telemetry mode this is a startup failure. In other modes the run continues,
-`final_summary.json` is unchanged, and `finalization_warning.json` records the
-loss. Its `export` block has `exporter_failed` set to `true`, and
+`final_summary.json` is unchanged, and `aggregator/finalization_warning.json`
+records the loss. Its `export` block has `exporter_failed` set to `true`, and
 `failed_records` equals the records admitted.
 TraceML does not check the returned object up front.
 If it lacks `open`, telemetry mode fails during startup. If it lacks another

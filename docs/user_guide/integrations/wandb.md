@@ -207,7 +207,8 @@ At the end of the run each run's summary gets three counts:
 `traceml/export_dropped_batches` and `traceml/export_skipped_records`
 (records without a rank or step, or from a rank that has no run: outside
 the run's world size, or at or above the 1024-run limit).
-The full loss report stays local in `finalization_warning.json`.
+The full loss report stays local in the run's
+`aggregator/finalization_warning.json`.
 A written record means one handed to the W&B SDK.
 
 The timestamp and the three counts get no chart in the workspace. The
@@ -227,8 +228,8 @@ and the run manifest records `telemetry_reason: exporter_startup_failed`.
 
 In `summary`, `cli` and `dashboard` modes export is optional, like every
 exporter: a startup failure prints one line, training runs without export,
-and `finalization_warning.json` records the loss. `traceml serve` follows
-its own `--mode` the same way.
+and `aggregator/finalization_warning.json` records the loss. `traceml serve`
+follows its own `--mode` the same way.
 
 The aggregator's W&B lines, including `[TraceML] W&B group: <url>`, go to
 the terminal in every mode except `cli`, where the live display owns the
@@ -243,7 +244,7 @@ without W&B access, use the `jsonl` exporter.
 In `telemetry` mode each run's `finish()` gets up to 30 seconds at shutdown,
 and the runs finish in parallel. A finish on a normal network takes about
 2 seconds. The aggregator waits for the outcome before it writes
-`finalization_warning.json`, so a finish that times out or fails is
+`aggregator/finalization_warning.json`, so a finish that times out or fails is
 recorded there as `exporter_failed`. The end-of-run deadline still bounds the
 wait (`--finalize-timeout-sec`). On Ctrl+C the launcher gives the aggregator
 5 seconds, and with Ray `TraceMLRayConfig(stop_timeout_sec=...)` must cover the
