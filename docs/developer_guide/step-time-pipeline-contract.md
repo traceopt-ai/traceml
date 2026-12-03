@@ -413,8 +413,8 @@ scaler overflow. These CPU checks do not establish CUDA timing accuracy.
 | Surface | Loads | Diagnoses | Presents |
 |---|---|---|---|
 | Live CLI | One `LiveStepTimeSession` refresh | Diagnosis is precomputed once by the live pipeline | Pure Rich diagnosis and metric table |
-| Dashboard hero | Shared result | None; the verdict is in the diagnostics rail | Step Time summary and one rank's phase tree |
-| Dashboard diagnostics rail | Same result | Precomputed diagnosis | Finding and evidence |
+| Dashboard hero | Shared result | None; the verdict is in Diagnostics | Step Time summary and the diagnosis reference rank's phase tree |
+| Dashboard Diagnostics | Same result | Precomputed diagnosis | Finding and evidence below run information in the top panel |
 | Final summary | One repository snapshot with identity and progress | Summary policy | Stable JSON projection and text card |
 
 Built-in live and summary policies currently use the same thresholds. Their

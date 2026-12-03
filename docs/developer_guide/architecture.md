@@ -2,7 +2,9 @@
 
 ![TraceML architecture overview](../assets/Architecture_excali_b.png)
 
-TraceML runs as three cooperating processes during a training job. The CLI spawns an **aggregator** server and one or more **training** ranks via `torchrun`. Training ranks run user code in-process with TraceML hooks attached; telemetry is shipped over TCP to the aggregator, which renders the unified view.
+The CLI starts an **aggregator** server and one or more **training** ranks via
+`torchrun`. Training ranks run user code with TraceML hooks attached and send
+telemetry over TCP to the aggregator for local analysis or export.
 
 ## Telemetry data flow
 
@@ -14,13 +16,17 @@ flowchart LR
     end
     Sender -->|length-prefixed msgpack| TCP([TCP])
     subgraph "Aggregator process"
-        TCP --> H[SQLite history]
+        TCP --> H[SQLite history, when enabled]
+        TCP --> E[Export worker, when enabled]
         H --> R[Renderer]
         R --> UI[CLI / NiceGUI driver]
     end
 ```
 
-Samplers maintain an incremental append counter per rank per table. The sender ships only new rows. The aggregator writes canonical telemetry into SQLite-backed history, and renderers pull read-only views from that history.
+Samplers maintain an incremental append counter per rank per table. The sender
+ships only new rows. With history enabled, the aggregator stores canonical
+telemetry in SQLite, and renderers read from that history. Telemetry mode
+disables SQLite history, local analysis, and summaries; it requires an exporter.
 
 Every raw telemetry stream stores source time as integer Unix nanoseconds in
 `timestamp_unix_ns`. System GPU rows share their parent sample's source time,
@@ -41,7 +47,7 @@ aggregator processes an envelope, for liveness.
 | Database | `src/traceml_ai/database/` | Bounded in-memory tables and SQLite-backed history |
 | Transport | `src/traceml_ai/transport/` | TCP client/server transport |
 | Step Time domain | `src/traceml_ai/step_time/` | Shared contracts and set-based SQLite source repository |
-| Renderers | `src/traceml_ai/renderers/` | Transform stored data into Rich/Plotly output |
+| Renderers | `src/traceml_ai/renderers/` | Transform stored data into Rich output and dashboard data |
 | Display drivers | `src/traceml_ai/aggregator/display_drivers/` | CLI vs NiceGUI output medium |
 | Public API | `src/traceml_ai/api.py` | Top-level instrumentation entry points |
 | Integrations | `src/traceml_ai/integrations/` | Hugging Face, Lightning, and Ray adapters |
@@ -58,7 +64,7 @@ not import SQLite, diagnosis, reporting, or UI code.
 
 ## Design principles
 
-- **Fail-open** — training must never crash because telemetry broke. Sampler/transport errors are logged, execution continues.
+- **Fail-open** — sampler and transport errors are logged while training continues. Startup can fail under a strict policy or when telemetry mode's required exporter cannot open.
 - **Bounded overhead** — every new sampler justifies its overhead. Deque-based bounded tables evict oldest records at fixed `maxlen`.
 - **Process isolation** — no shared memory. TCP + env vars only.
 - **Out-of-process UI** — aggregator crashes don't crash training.
@@ -76,19 +82,23 @@ The load-bearing calls that shape the system, with the rationale and the main al
 | Bounded in-memory deque tables for the live view, SQLite (WAL) for history | Cap per-rank memory yet keep a queryable history; renderers read from SQLite (rejected: unbounded in-memory retention) | Oldest in-memory rows evict at `maxlen`; SQLite retention advances only through the minimum Step Time/Step Memory step that is aligned across all ranks and older than `history_retention` |
 | Rule-based diagnosis: stateless per-window thresholds, min-step damping, no hysteresis | Verdicts must be explainable, deterministic, and cheap, with no training data required (rejected: a learned/ML classifier) | Thresholds are hand-tuned and documented; verdicts are named (`INPUT_BOUND`, `COMPUTE_STRAGGLER`, `CREEP_CONFIRMED`, and so on) |
 | Report residual time as a derived bucket: `residual = max(0, Traced Step Time - h2d - forward - backward - optimizer)` | No portable, in-process, cross-backend hook for collective/NCCL time exists today (rejected: backend-specific collective instrumentation) | Residual time can absorb legitimate non-collective gaps; explicit collective timing is on the roadmap and flagged in the user docs |
-| Lazy imports for UI and integrations | `import traceml_ai` should stay fast and avoid importing torch, NiceGUI, Plotly, or framework stacks until a feature needs them (rejected: eager imports of the UI/integration stack) | Summary is the default display mode. NiceGUI stays behind the `dashboard` extra, while framework stacks stay behind their extras or integration-specific installs |
+| Lazy imports for UI and integrations | `import traceml_ai` should stay fast and avoid importing torch, NiceGUI, or framework stacks until a feature needs them (rejected: eager imports of the UI/integration stack) | Summary is the default display mode. NiceGUI stays behind the `dashboard` extra, while framework stacks stay behind their extras or integration-specific installs |
 
 ## Quality requirements
 
 | Quality attribute | Requirement | How it is met |
 |---|---|---|
-| Safety (non-intrusion) | Instrumentation must never crash training and must never swallow a user exception | Every sampler and transport path is fail-open: errors log to stderr with a `[TraceML]` prefix and execution continues; the runtime degrades to a `NoOpRuntime` if boot fails |
-| Low overhead | Lightweight enough to leave on for a full production run | Non-blocking CUDA timing (no `synchronize()`), bounded deque tables, one roughly 1 Hz sampler thread per rank, one msgpack batch per tick. Relative overhead is highest on very short steps and amortizes on long ones. A formal cross-configuration overhead benchmark is in progress and not yet published. |
+| Safety (non-intrusion) | Keep collection failures from interrupting active training and propagate user exceptions | Sampler and transport errors are logged; fail-open initialization degrades to a `NoOpRuntime`. Strict startup policies may raise instead. |
+| Low overhead | Lightweight enough to leave on for a full production run | Non-blocking CUDA timing (no `synchronize()`), bounded deque tables, one sampler thread per rank at a configurable interval (default: 2 seconds), one msgpack batch per tick. Relative overhead is highest on very short steps and amortizes on long ones. A formal cross-configuration overhead benchmark is in progress and not yet published. |
 | Local-first | Core functionality works offline, no account required | Collection, display, diagnosis, and `final_summary` writing all run locally; cloud is additive, never required |
-| Bounded resource use | Memory and disk must not grow without limit during a long run | In-memory tables are deque-bounded; indexed SQLite pruning runs at most once per minute and at finalization, deleting step history through one shared aligned frontier and periodic history through the same timestamp; later arrivals at or before a deleted boundary are dropped before insertion |
+| Resource retention | Bound live buffers and prune eligible SQLite history | In-memory tables are deque-bounded; indexed SQLite pruning runs at most once per minute and at finalization, deleting step history through one shared aligned frontier and periodic history through the same timestamp; later arrivals at or before a deleted boundary are dropped before insertion |
 | Compatibility | Saved outputs and the flat envelope shape remain readable | `compare` and `inspect` read saved summary JSON and msgpack logs without a live run; active workers and the aggregator use the same TraceML version |
 | Explainability | A diagnosis must be traceable to the numbers behind it | Verdicts are named, threshold-based, and deterministic per window, not opaque scores |
 | Portability | Run on the common training setups | Python 3.10+, Linux/macOS/Windows launcher, PyTorch 2.x, single and multi-rank via `torchrun` including multi-node |
+
+Raw `.msgpack` logs, JSONL exports, and captured training output are separate
+files. They can grow for the duration of a run; SQLite retention does not prune
+them.
 
 ## Risks and technical debt
 
@@ -107,11 +117,11 @@ Architectural risks and known structural debt. Day-to-day bugs live in the issue
 | Term | Meaning |
 |---|---|
 | Launcher | The `traceml run` process: writes the run manifests, injects the `TRACEML_*` env vars, and spawns the aggregator and the training ranks. |
-| Aggregator | The out-of-process server that ingests telemetry over TCP, persists to SQLite, drives the display, and writes the final summary. |
+| Aggregator | The out-of-process server that ingests telemetry over TCP. With history enabled it stores and analyzes measurements, drives the display, and writes the final summary; it can also export measurements. |
 | Runtime | The per-rank, in-process agent that installs the patches and runs one sampler thread. |
 | global_rank / local_rank / node_rank / world_size | Explicit process placement under distributed launchers. `global_rank` is the run-scoped process identity used by telemetry and reporting, `local_rank` is the process index on one node, and `node_rank` identifies that node within the run. User-facing “Rank” labels mean `global_rank`; legacy incoming `rank` metadata is normalized to `global_rank`. |
 | Sampler | A periodic collector (timing, memory, system, process) that appends rows to the in-memory database. |
-| Renderer | Transforms stored rows into CLI (Rich) or web (NiceGUI / Plotly) output and feeds the diagnosis engine. |
+| Renderer | Transforms stored rows into CLI (Rich) output or dashboard data displayed with NiceGUI and ECharts. |
 | Hook / patch / decorator | The mechanisms that capture phase boundaries: monkeypatches on torch internals plus the user-facing `trace_step`. |
 | H2D | Host-to-device copy (CPU to GPU), timed by patching `Tensor.to`. |
 | Phase | A timed part of a step: input wait, H2D, forward, backward, or optimizer. |

@@ -61,14 +61,14 @@ the custom-loop instrumentation shown above. Use a repository checkout of this
 documentation version; examples are not included in the PyPI package:
 
 ```bash
-git clone --branch version_0.5.2 https://github.com/traceopt-ai/traceml.git
+git clone --branch v0.5.2 https://github.com/traceopt-ai/traceml.git
 cd traceml
 python -m pip install -e ".[torch]"
 traceml run examples/quickstart.py --args --steps 20
 ```
 
 To try automatic instrumentation without your own script, follow the
-[Hugging Face Trainer example](https://github.com/traceopt-ai/traceml/blob/version_0.5.2/examples/README.md#start-here).
+[Hugging Face Trainer example](https://github.com/traceopt-ai/traceml/blob/v0.5.2/examples/README.md#start-here).
 
 ## Read the diagnosis and saved report
 

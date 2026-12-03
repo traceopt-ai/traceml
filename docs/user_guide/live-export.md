@@ -2,7 +2,7 @@
 
 ## What it is
 
-With the `exporter` setting on, the aggregator writes telemetry records to JSON Lines files while the run is going.
+The `jsonl` exporter writes telemetry records to JSON Lines files during a run.
 It writes one file per selected stream, under the run's `aggregator/export/` folder.
 By default it exports only the `step_time` stream, which has one line for every step each rank reports.
 A background worker writes the files, so training does not wait for file writes.
@@ -81,8 +81,8 @@ The launcher prints `exporter '<name>' failed to start: <reason>` and that
 training was not started. The run manifest records
 `telemetry_reason: exporter_startup_failed`. The aggregator also leaves the
 reason in `aggregator/exporter_startup_failed.json`. A run that never started
-writes no `finalization_warning.json`. An exporter the aggregator cannot
-build at all, such as `wandb` with any stream selection other than
+writes no `aggregator/finalization_warning.json`. An exporter the aggregator
+cannot build at all, such as `wandb` with any stream selection other than
 `step_time`, is named the same way, in every mode.
 In telemetry mode the launcher waits 10 seconds longer for the aggregator to
 listen, the exporter's startup budget, and so do the other nodes of a
@@ -91,8 +91,8 @@ multi-node run.
 At shutdown in telemetry mode, the `wandb` exporter gets up to 30 seconds to
 finish its runs. The `jsonl` exporter and custom exporters keep the ordinary
 export slice of at most 2 seconds, as in the other modes. The close outcome,
-a timeout included, is recorded in `finalization_warning.json`. A close still
-running when the aggregator stops waiting shows there as
+a timeout included, is recorded in `aggregator/finalization_warning.json`.
+A close still running when the aggregator stops waiting shows there as
 `"close_finished": false`, with a `close_error` that says how long it had.
 The end-of-run deadline still bounds the close: `--finalize-timeout-sec`, and
 the launcher's own limit of that timeout plus 5 seconds. With `wandb` in
@@ -273,7 +273,7 @@ So every closing line of a run shows the same `dropped_batches`.
 After training starts, export never changes the training outcome. Telemetry
 mode first requires its exporter to open successfully, as described above.
 When the export did not write every record of the selected streams,
-`finalization_warning.json` in the run folder gets an `export` block.
+`<logs-dir>/<run-name>/aggregator/finalization_warning.json` gets an `export` block.
 The block holds `written_records`, `dropped_batches`, `failed_records`, `skipped_items` and `exporter_failed`.
 If export is the only problem, the file also says `"reason": "export_incomplete"`.
 If another warning already started the file, the `export` block is added to it.
