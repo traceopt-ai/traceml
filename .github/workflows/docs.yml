@@ -1,15 +1,9 @@
 name: Docs
 
 on:
+  workflow_dispatch:
   push:
     branches: [main]
-    paths:
-      - 'docs/**'
-      - 'tests/docs/**'
-      - '.github/workflows/docs.yml'
-      - '*.md'
-      - 'mkdocs.yml'
-      - 'pyproject.toml'
   pull_request:
     # PRs in this repo target release branches (version_*) day to day and
     # main only for the batch merge; the docs check must run on both.
@@ -17,6 +11,9 @@ on:
     paths:
       - 'docs/**'
       - 'tests/docs/**'
+      - 'src/**'
+      - 'tools/integration_support_matrix.py'
+      - '.github/workflows/ci.yml'
       - '.github/workflows/docs.yml'
       - '*.md'
       - 'mkdocs.yml'

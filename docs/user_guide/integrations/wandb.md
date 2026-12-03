@@ -108,13 +108,15 @@ WANDB_MODE=offline traceml run examples/wandb_report_minimal.py --args --steps 2
   `traceml/step_time/step_time_ms` and `traceml/step_time/input_wait_ms` are
   written to the run summary. They appear as columns in the runs table, so
   you can sort and filter runs by the verdict and the two timings. A field
-  TraceML did not measure is left out rather than written as zero. The two
-  timings are single values, so they get no chart in the workspace.
+  TraceML did not measure is left out rather than written as zero. The helper
+  hides the two numeric fields from automatic workspace charts; existing
+  custom panels are unchanged.
 
 ## How the helper behaves
 
-- It never creates, configures or finishes a run. It reads no credentials
-  and never calls `wandb.init()` or `wandb.login()`.
+- It never creates or finishes a run, reads credentials, or calls
+  `wandb.init()` or `wandb.login()`. It sets `hidden=True` through
+  `run.define_metric()` for the numeric summary fields.
 - It warns instead of raising. A missing `wandb` install, a missing run, a
   failed summary request, a payload it cannot render or a failed write
   prints one `[TraceML] W&B:` line to stderr and returns `False`.
@@ -207,7 +209,8 @@ At the end of the run each run's summary gets three counts:
 `traceml/export_dropped_batches` and `traceml/export_skipped_records`
 (records without a rank or step, or from a rank that has no run: outside
 the run's world size, or at or above the 1024-run limit).
-The full loss report stays local in `finalization_warning.json`.
+The full loss report stays local in the run's
+`aggregator/finalization_warning.json`.
 A written record means one handed to the W&B SDK.
 
 The timestamp and the three counts get no chart in the workspace. The
@@ -227,8 +230,8 @@ and the run manifest records `telemetry_reason: exporter_startup_failed`.
 
 In `summary`, `cli` and `dashboard` modes export is optional, like every
 exporter: a startup failure prints one line, training runs without export,
-and `finalization_warning.json` records the loss. `traceml serve` follows
-its own `--mode` the same way.
+and `aggregator/finalization_warning.json` records the loss. `traceml serve`
+follows its own `--mode` the same way.
 
 The aggregator's W&B lines, including `[TraceML] W&B group: <url>`, go to
 the terminal in every mode except `cli`, where the live display owns the
@@ -243,7 +246,7 @@ without W&B access, use the `jsonl` exporter.
 In `telemetry` mode each run's `finish()` gets up to 30 seconds at shutdown,
 and the runs finish in parallel. A finish on a normal network takes about
 2 seconds. The aggregator waits for the outcome before it writes
-`finalization_warning.json`, so a finish that times out or fails is
+`aggregator/finalization_warning.json`, so a finish that times out or fails is
 recorded there as `exporter_failed`. The end-of-run deadline still bounds the
 wait (`--finalize-timeout-sec`). On Ctrl+C the launcher gives the aggregator
 5 seconds, and with Ray `TraceMLRayConfig(stop_timeout_sec=...)` must cover the
