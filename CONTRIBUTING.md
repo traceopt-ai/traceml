@@ -68,9 +68,9 @@ Choose a current task from the live, unassigned
 [`good first issue`](https://github.com/traceopt-ai/traceml/issues?q=is%3Aissue%20is%3Aopen%20no%3Aassignee%20label%3A%22good%20first%20issue%22)
 or [`help wanted`](https://github.com/traceopt-ai/traceml/issues?q=is%3Aissue%20is%3Aopen%20no%3Aassignee%20label%3A%22help%20wanted%22)
 lists. Please comment on the matching issue to claim it before starting, or
-open a short issue first if one does not exist yet. If someone has already
-claimed the issue, pick another one, since only one pull request per issue
-can be merged.
+open a short issue first if one does not exist yet. No need to be assigned;
+your comment is the claim. If someone has already claimed the issue, pick
+another one, since only one pull request per issue can be merged.
 
 ---
 
