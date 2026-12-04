@@ -42,20 +42,38 @@ def _rank_str(rank: Optional[int]) -> str:
     return f"r{rank}" if rank is not None else "—"
 
 
+def _series(items: Sequence[str]) -> str:
+    """Join items as ``a``, ``a and b``, or ``a, b and c``."""
+    if len(items) <= 1:
+        return "".join(items)
+    return f"{', '.join(items[:-1])} and {items[-1]}"
+
+
+def _ranks_str(ranks: Sequence[int]) -> str:
+    """Format one or more rank identifiers for user-facing text."""
+    return _series([_rank_str(rank) for rank in ranks])
+
+
 def _rank_measurement_comparison(
     *,
-    rank: int,
-    value_ms: float,
+    ranks: Sequence[int],
+    values_ms: Sequence[float],
     wording: str,
-    comparison_rank: int,
-    comparison_value_ms: float,
+    comparison_ranks: Sequence[int],
+    comparison_values_ms: Sequence[float],
     note: Optional[str] = None,
 ) -> str:
-    """Format one concise, measurement-first rank comparison."""
-    measurement = wording.format(value=f"{value_ms:.1f}")
+    """Format one concise, measurement-first rank comparison.
+
+    Several ranks on one side list their values in the same order.
+    """
+    measurement = wording.format(
+        value=_series([f"{value:.1f}" for value in values_ms])
+    )
+    comparison = _series([f"{value:.1f}" for value in comparison_values_ms])
     text = (
-        f"{_rank_str(rank)} {measurement}, compared with "
-        f"{comparison_value_ms:.1f} ms on {_rank_str(comparison_rank)}"
+        f"{_ranks_str(ranks)} {measurement}, compared with "
+        f"{comparison} ms on {_ranks_str(comparison_ranks)}"
     )
     return f"{text}; {note}." if note else f"{text}."
 
@@ -64,7 +82,6 @@ def _rotating_straggler_text(
     *,
     kind: str,
     component_label: str,
-    metric_label: str,
     visible_cost_ms: float,
     excess_ms: float,
 ) -> tuple[str, str]:
@@ -72,8 +89,8 @@ def _rotating_straggler_text(
     rotating = "and the slow rank changes from step to step"
     if kind == "STRAGGLER":
         return (
-            f"Ranks differed by {visible_cost_ms:.1f} ms in {metric_label} "
-            f"on an average step, {rotating}; cause not measured.",
+            f"The other ranks lost about {visible_cost_ms:.1f} ms per step "
+            f"waiting for a late rank, {rotating}; cause not measured.",
             "Inspect synchronization, collectives, and unattributed work "
             "on every rank.",
         )
@@ -169,17 +186,23 @@ class RankStragglerRule(_BaseStepTimeRule):
             "h2d": "H2D",
             "sync_or_unattributed": "sync or unattributed work",
         }.get(evidence.component, evidence.component)
+        # Two clocks quote GPU time in every wait phase, not Backward alone.
         metric_label = (
             "Forward + Backward"
             if evidence.visible_metric == "forward_backward"
             else "Backward"
         )
+        if evidence.dual_clock:
+            metric_label = f"GPU {metric_label} + residual"
         named = rank is not None and evidence.victim_rank is not None
+        named_ranks = evidence.named_ranks or ((rank,) if named else ())
+        named_values = evidence.named_component_ms or (
+            (evidence.component_culprit_ms,) if named else ()
+        )
         if not named:
             summary, action = _rotating_straggler_text(
                 kind=evidence.kind,
                 component_label=component_label,
-                metric_label=metric_label,
                 visible_cost_ms=evidence.visible_cost_ms,
                 excess_ms=evidence.component_excesses_ms.get(
                     evidence.component, 0.0
@@ -187,44 +210,30 @@ class RankStragglerRule(_BaseStepTimeRule):
             )
         elif evidence.kind == "STRAGGLER":
             summary = _rank_measurement_comparison(
-                rank=evidence.victim_rank,
-                value_ms=evidence.component_victim_ms,
+                ranks=(evidence.victim_rank,),
+                values_ms=(evidence.component_victim_ms,),
                 wording=f"spent {{value}} ms in {metric_label}",
-                comparison_rank=rank,
-                comparison_value_ms=evidence.component_culprit_ms,
+                comparison_ranks=named_ranks,
+                comparison_values_ms=named_values,
                 note="cause not measured",
             )
             action = (
                 "Inspect synchronization, collectives, and unattributed work "
-                f"around {_rank_str(rank)}."
+                f"around {_ranks_str(named_ranks)}."
             )
-        elif evidence.kind == "INPUT_STRAGGLER":
-            summary = _rank_measurement_comparison(
-                rank=rank,
-                value_ms=evidence.component_culprit_ms,
-                wording="waited {value} ms for input",
-                comparison_rank=evidence.victim_rank,
-                comparison_value_ms=evidence.component_victim_ms,
-            )
-            action = f"Inspect {component_label} on {_rank_str(rank)}."
-        elif evidence.kind == "H2D_STRAGGLER":
-            summary = _rank_measurement_comparison(
-                rank=rank,
-                value_ms=evidence.component_culprit_ms,
-                wording="spent {value} ms on H2D transfers",
-                comparison_rank=evidence.victim_rank,
-                comparison_value_ms=evidence.component_victim_ms,
-            )
-            action = f"Inspect {component_label} on {_rank_str(rank)}."
         else:
+            wording = {
+                "INPUT_STRAGGLER": "waited {value} ms for input",
+                "H2D_STRAGGLER": "spent {value} ms on H2D transfers",
+            }.get(evidence.kind, "spent {value} ms in Forward")
             summary = _rank_measurement_comparison(
-                rank=rank,
-                value_ms=evidence.component_culprit_ms,
-                wording="spent {value} ms in Forward",
-                comparison_rank=evidence.victim_rank,
-                comparison_value_ms=evidence.component_victim_ms,
+                ranks=named_ranks,
+                values_ms=named_values,
+                wording=wording,
+                comparison_ranks=(evidence.victim_rank,),
+                comparison_values_ms=(evidence.component_victim_ms,),
             )
-            action = f"Inspect {component_label} on {_rank_str(rank)}."
+            action = f"Inspect {component_label} on {_ranks_str(named_ranks)}."
 
         # A finding whose slow rank changes from step to step names none.
         issue_evidence: Dict[str, Any] = {"component": evidence.component}
@@ -283,7 +292,7 @@ class RankStragglerRule(_BaseStepTimeRule):
             phase=evidence.phase,
             score=evidence.score,
             skew_pct=evidence.score,
-            ranks=evidence.named_ranks if named else (),
+            ranks=named_ranks,
             evidence=issue_evidence,
         )
 

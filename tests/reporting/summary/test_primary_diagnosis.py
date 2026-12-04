@@ -189,7 +189,7 @@ def test_straggler_primary_keeps_the_diagnosis_impact_score() -> None:
 
     assert primary["evidence"]["score"] == 0.23
     assert primary["evidence"]["score_basis"] == (
-        "mean_visible_cost_ms / mean_reference_step_time_ms"
+        "lost_time_per_step_ms / mean_reference_step_time_ms"
     )
     assert primary["evidence"]["score_numerator_ms"] == 23.0
     assert primary["evidence"]["score_denominator_ms"] == 100.0

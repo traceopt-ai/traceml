@@ -143,6 +143,34 @@ def _why_phase_bound(kind: str, diagnosis: Mapping[str, Any]) -> Optional[str]:
     )
 
 
+def _series(items: List[str]) -> str:
+    """Join items as ``a``, ``a and b``, or ``a, b and c``."""
+    if len(items) <= 1:
+        return "".join(items)
+    return f"{', '.join(items[:-1])} and {items[-1]}"
+
+
+def _named_ranks(
+    diagnosis: Mapping[str, Any], evidence: Mapping[str, Any]
+) -> List[int]:
+    """Ranks a stored straggler finding names, culprit first.
+
+    A finding without ``culprit_rank`` names none. The stored ``ranks``
+    list carries every named rank when it starts with the culprit.
+    """
+    culprit = as_int(evidence.get("culprit_rank"))
+    if culprit is None:
+        return []
+    ranks = [
+        rank
+        for rank in (
+            as_int(value) for value in as_sequence(diagnosis.get("ranks"))
+        )
+        if rank is not None
+    ]
+    return ranks if ranks and ranks[0] == culprit else [culprit]
+
+
 def _why_specific_straggler(
     kind: str,
     diagnosis: Mapping[str, Any],
@@ -150,10 +178,8 @@ def _why_specific_straggler(
 ) -> Optional[str]:
     """Format attributed straggler evidence from the diagnosed rank rows."""
     evidence = as_mapping(diagnosis.get("evidence"))
-    culprit_rank = as_int(evidence.get("culprit_rank"))
+    named = _named_ranks(diagnosis, evidence)
     victim_rank = as_int(evidence.get("victim_rank"))
-    culprit_scope = _rank_scope(step_time_summary, culprit_rank)
-    victim_scope = _rank_scope(step_time_summary, victim_rank)
     phase = str(diagnosis.get("phase") or "").strip().lower()
     if kind == "INPUT_STRAGGLER":
         metric, wording = "input_wait_ms", "waited {value} ms for input"
@@ -172,49 +198,32 @@ def _why_specific_straggler(
     else:
         return None
 
-    culprit_row = _group_row_for_rank(step_time_summary, culprit_rank)
-    victim_row = _group_row_for_rank(step_time_summary, victim_rank)
-    culprit_value = as_float(
-        as_mapping(culprit_row.get("metrics")).get(metric)
-    )
-    victim_value = as_float(as_mapping(victim_row.get("metrics")).get(metric))
-    if (
-        culprit_scope is None
-        or victim_scope is None
-        or culprit_value is None
-        or victim_value is None
-    ):
-        return None
-    culprit_text = wording.format(value=f"{culprit_value:.1f}")
-    victim_text = wording.format(value=f"{victim_value:.1f}")
-    return f"{culprit_scope} {culprit_text}; {victim_scope} {victim_text}."
+    parts = []
+    for rank in [*named, victim_rank]:
+        scope = _rank_scope(step_time_summary, rank)
+        row = _group_row_for_rank(step_time_summary, rank)
+        value = as_float(as_mapping(row.get("metrics")).get(metric))
+        if not named or scope is None or value is None:
+            return None
+        parts.append(f"{scope} {wording.format(value=f'{value:.1f}')}")
+    return "; ".join(parts) + "."
 
 
 def _why_generic_straggler(
     diagnosis: Mapping[str, Any], step_time_summary: Mapping[str, Any]
 ) -> Optional[str]:
-    """Format the stored synchronization gap for a generic straggler."""
+    """Format the stored lost time per step for a generic straggler."""
     evidence = as_mapping(diagnosis.get("evidence"))
-    culprit_rank = as_int(evidence.get("culprit_rank"))
-    victim_rank = as_int(evidence.get("victim_rank"))
+    scopes = [
+        _rank_scope(step_time_summary, rank)
+        for rank in _named_ranks(diagnosis, evidence)
+    ]
     visible_cost = as_float(evidence.get("visible_cost_ms"))
-    metric_label = {
-        "backward": "Backward",
-        "forward_backward": "Forward + Backward",
-    }.get(str(evidence.get("visible_metric") or "").strip().lower())
-    culprit_scope = _rank_scope(step_time_summary, culprit_rank)
-    victim_scope = _rank_scope(step_time_summary, victim_rank)
-    if (
-        culprit_scope is None
-        or victim_scope is None
-        or visible_cost is None
-        or metric_label is None
-    ):
+    if not scopes or None in scopes or visible_cost is None:
         return None
     return (
-        f"{culprit_scope} was the straggler; {victim_scope} spent "
-        f"{visible_cost:.1f} ms longer in {metric_label} waiting at "
-        "synchronization. No measured component clearly explained the gap."
+        f"The other ranks lost about {visible_cost:.1f} ms per step waiting "
+        f"for {_series(scopes)}; no measured component explained the wait."
     )
 
 
@@ -310,6 +319,17 @@ def format_run_recurrence(
     dominant_steps = as_int(evidence.get("dominant_culprit_steps"))
     if dominant is None or dominant_steps is None:
         return f"{lead}."
+    named = _named_ranks(section_diagnosis(step_time_summary), evidence)
+    stability = as_float(evidence.get("culprit_stability_fraction"))
+    scopes = [_rank_scope(step_time_summary, rank) for rank in named]
+    if len(named) > 1 and stability is not None and None not in scopes:
+        # Several named ranks: the steps any of them led, from the stored
+        # share of the stored affected count.
+        led = int(round(stability * affected))
+        return (
+            f"{lead}; {_series(scopes)} were implicated on "
+            f"{led}/{affected} affected steps."
+        )
     if as_int(evidence.get("culprit_rank")) is None:
         return (
             f"{lead}; the implicated rank changed, and no rank was "

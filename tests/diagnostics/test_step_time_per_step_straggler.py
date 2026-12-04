@@ -983,8 +983,10 @@ def test_two_slow_ranks_are_both_named() -> None:
     assert issue.evidence["visible_cost_ms"] == pytest.approx(40.0)
     assert issue.evidence["step_time_ms"] == pytest.approx(135.0)
     assert issue.summary == (
-        "r1 waited 35.0 ms for input, compared with 5.0 ms on r0."
+        "r1 and r3 waited 35.0 and 35.0 ms for input, compared with 5.0 ms "
+        "on r0."
     )
+    assert issue.action == "Inspect input wait on r1 and r3."
     # Neither named rank is the latest on more than half of the steps, but
     # a named rank is the latest on every step.
     assert issue.evidence["dominant_culprit_rank"] == 1
@@ -1152,6 +1154,72 @@ def test_gpu_clock_factory_window_carries_both_clocks() -> None:
     )
 
 
+def test_unattributed_rotating_summary_quotes_the_lost_time() -> None:
+    window = window_from_events(
+        _events(_rotating, untraced=True), max_rows=STEPS
+    )
+
+    issue = _straggler_issue(_diagnose(window))
+
+    assert issue is not None
+    assert issue.kind == "STRAGGLER"
+    assert issue.summary == (
+        "The other ranks lost about 30.0 ms per step waiting for a late "
+        "rank, and the slow rank changes from step to step; cause not "
+        "measured."
+    )
+
+
+def _host_forward_delay_events() -> dict[int, dict[int, dict]]:
+    """r2's host spends 30 ms more in Forward than its GPU on every step.
+    The other ranks wait 20 ms in Backward and 10 ms in residual time on
+    both clocks."""
+    per_rank: dict[int, dict[int, dict]] = {rank: {} for rank in range(RANKS)}
+    for step in range(STEPS):
+        for rank in range(RANKS):
+            late = rank == 2
+            device = {
+                "input_wait": INPUT_WAIT,
+                "h2d": H2D,
+                "forward": FORWARD,
+                "backward": OWN_BACKWARD + (0.0 if late else 20.0),
+                "optimizer_step": OPTIMIZER,
+            }
+            host = dict(device, forward=FORWARD + (30.0 if late else 0.0))
+            residual = 0.0 if late else 10.0
+            for values in (host, device):
+                values["traced_step_time"] = (
+                    H2D
+                    + values["forward"]
+                    + values["backward"]
+                    + OPTIMIZER
+                    + residual
+                )
+            per_rank[rank][step] = clock_step_events(host, device)
+    return per_rank
+
+
+def test_unattributed_named_finding_quotes_gpu_wait_time_on_two_clocks() -> (
+    None
+):
+    window = window_from_events(_host_forward_delay_events(), max_rows=STEPS)
+    assert window.clock == "gpu"
+
+    issue = _straggler_issue(_diagnose(window))
+
+    # Forward is attributed on the GPU clock, which shows no excess, so the
+    # cause stays unmeasured. The quoted values are GPU Backward plus
+    # residual: 65 + 10 ms on r1 against 45 ms on r2.
+    assert issue is not None
+    assert issue.kind == "STRAGGLER"
+    assert issue.ranks == (2,)
+    assert issue.score == pytest.approx(30.0 / 125.0)
+    assert issue.summary == (
+        "r1 spent 75.0 ms in GPU Backward + residual, compared with 45.0 ms "
+        "on r2; cause not measured."
+    )
+
+
 # ---------------------------------------------------------------------------
 # Evidence on the decided steps and on named sets
 # ---------------------------------------------------------------------------
@@ -1274,6 +1342,47 @@ def test_recurrence_describes_the_named_rank() -> None:
     assert evidence["culprit_stability_fraction"] == 44 / 90
     assert evidence["culprit_cost_fraction"] == pytest.approx(
         (44 * 60.0) / (44 * 60.0 + 46 * 12.0)
+    )
+
+
+def test_card_names_every_named_rank() -> None:
+    step_time = _summary_payload(_alternating)
+    diagnosis = step_time["diagnosis"]
+    primary = build_primary_diagnosis(
+        system_summary={},
+        process_summary={},
+        step_time_summary=step_time,
+        step_memory_summary={},
+    )
+
+    assert diagnosis["ranks"] == [1, 3]
+    assert diagnosis["summary"] == (
+        "r1 and r3 waited 20.0 and 20.0 ms for input, compared with 5.0 ms "
+        "on r0."
+    )
+    assert format_run_why(primary, step_time) == (
+        "R1 waited 20.0 ms for input; R3 waited 20.0 ms for input; "
+        "R0 waited 5.0 ms for input."
+    )
+    assert format_run_recurrence(primary, step_time) == (
+        "Observed rank skew on 100/100 eligible steps; R1 and R3 were "
+        "implicated on 100/100 affected steps."
+    )
+
+
+def test_card_names_every_rank_of_an_unattributed_set() -> None:
+    step_time = _summary_payload(_alternating, untraced=True)
+    primary = build_primary_diagnosis(
+        system_summary={},
+        process_summary={},
+        step_time_summary=step_time,
+        step_memory_summary={},
+    )
+
+    assert primary["kind"] == "STRAGGLER"
+    assert format_run_why(primary, step_time) == (
+        "The other ranks lost about 30.0 ms per step waiting for R1 and R3; "
+        "no measured component explained the wait."
     )
 
 

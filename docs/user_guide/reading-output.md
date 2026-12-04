@@ -34,6 +34,7 @@ DataLoader fetch: 120.0 ms (CPU, supplemental)
 | --- | --- |
 | **Verdict** | The likely performance bottleneck in the analyzed window. |
 | **Why** | The measurements supporting that verdict. |
+| **Evidence** | Rank-straggler verdicts only: how many eligible steps showed rank skew, and how many of those steps the named rank or ranks led. |
 | **Next** | The first change or investigation to try. |
 | **Run context** | Check the device, observed ranks, analyzed steps, and duration before comparing runs. |
 
@@ -82,8 +83,10 @@ per-phase medians.
 | **Skew (%)** | How far the worst value is above the median. |
 
 If the verdict identifies a straggler, inspect the named culprit and its
-supporting phase evidence. Large percentage skew on a tiny timing value can
-still be a minor issue.
+supporting phase evidence.
+Rank skew is scored from the time ranks lose waiting on each aligned step.
+A finding can name one rank or a set of ranks; when the slow rank changes from step to step, it names no rank.
+Large percentage skew on a tiny timing value can still be a minor issue.
 
 ## Check memory and resource context
 
@@ -198,10 +201,10 @@ with a supported trainer or explicit loop setup.
 | `INPUT-BOUND` | inspect input loading, preprocessing, and storage |
 | `H2D-BOUND` | inspect pinned memory, batch transfer, and host-to-device copies |
 | `COMPUTE-BOUND` | inspect forward/backward/optimizer cost |
-| `INPUT STRAGGLER` | inspect input path on the culprit rank |
-| `COMPUTE STRAGGLER` | inspect DDP forward work on the culprit rank |
-| `H2D STRAGGLER` | inspect host-to-device transfer on the culprit rank |
-| `STRAGGLER` | inspect sync, collective, or unattributed work around the culprit rank |
+| `INPUT STRAGGLER` | inspect input path on the culprit rank, or on every rank when none is named |
+| `COMPUTE STRAGGLER` | inspect DDP forward work on the culprit rank, or on every rank when none is named |
+| `H2D STRAGGLER` | inspect host-to-device transfer on the culprit rank, or on every rank when none is named |
+| `STRAGGLER` | inspect sync, collective, or unattributed work around the culprit rank, or on every rank when none is named |
 | `RESIDUAL-HEAVY` | inspect logging, checkpointing, validation, CPU stalls, and unobserved transfer paths |
 | `MEMORY RISING` | inspect retained state and watch the next window |
 | `MEMORY CREEP` | inspect retained tensors and growing caches |
@@ -282,7 +285,7 @@ It is based on:
 - optimizer time
 - step time
 - residual / overhead
-- culprit/victim visible rank skew in distributed runs
+- time ranks lose waiting for a late rank in distributed runs
 
 A signal that was never measured in the analyzed window is reported as
 missing (`null` in `final_summary.json`, `n/a` in text), never as a fake
@@ -427,12 +430,12 @@ Meaning:
 
 TraceML uses this idea:
 
-- detect visible wait cost from backward in DDP/default, or forward + backward
-  in FSDP
-- identify the likely culprit as the rank that waited least in the visible
-  phase
-- blame input wait when the culprit has material input-wait excess compared
-  with the victim rank
+- measure, on every aligned step, how long each rank waits for the rank that reached the synchronization last
+- read that wait from backward in DDP/default, or forward + backward in FSDP, and from the host and GPU clocks together on a GPU-selected window
+- leave out the few steps with the largest gaps, so one or two long stalls cannot carry the window, and require at least 20 scorable steps
+- name the late rank, or a set of late ranks, when they hold the others back across the window
+- when the slow rank changes from step to step, name no rank, unless one rank is the latest on most of the loss steps
+- blame input wait when the late rank's extra input wait covers most of the wait, read on the host clock when the window has both clocks
 
 In simpler words:
 
@@ -448,14 +451,13 @@ Common causes:
 What to look at:
 
 - `Input Wait`
-- culprit rank
-- victim/reference rank
+- culprit and victim/reference ranks, when the finding names them
 - skew (%)
 - diagnosis evidence
 
 What to do next:
 
-- inspect input loading on the culprit rank
+- inspect input loading on the culprit rank, and on every named rank when there are several
 - compare batch preparation across ranks
 - check for host-side interference or noisy neighbors
 
@@ -465,17 +467,17 @@ What to do next:
 
 Meaning:
 
-- in DDP/default strategy, the likely culprit rank has materially more forward
-  time than the victim rank
+- in DDP/default strategy, the late rank's extra forward time covers most of
+  the time the other ranks wait for it
 
 FSDP does not emit `COMPUTE STRAGGLER` from the rank-skew rule for now because
 forward and backward can include sharding communication.
 
 TraceML uses this idea:
 
-- detect visible wait cost from backward in DDP/default strategy
-- compare the culprit rank's forward time with the victim rank
-- blame compute when the forward excess is material
+- measure how long each rank waits for the late rank on every aligned step, as for `INPUT STRAGGLER`
+- compare the late rank's forward time with the victim rank on each scored step
+- blame compute when the forward excess covers most of the wait
 
 In simpler words:
 
@@ -509,8 +511,8 @@ Meaning:
 - one rank spends meaningfully more time in host-to-device transfer than a
   typical rank
 
-TraceML reports this when H2D is the largest material excess on the culprit
-rank.
+TraceML reports this when the late rank's extra H2D time covers most of the time the other ranks wait.
+H2D is read on the host clock when the window has both clocks.
 
 Common causes:
 
@@ -529,13 +531,13 @@ What to do next:
 
 Meaning:
 
-- visible rank skew exists, but input wait, H2D, and DDP forward do not explain
-  the likely culprit
+- ranks appear to wait for a late rank, but input wait, H2D, and DDP forward do
+  not cover that wait
 
 In the current policy, this is used when:
 
-- the rank difference is large enough to matter
-- the culprit's input wait, H2D, and DDP forward excesses are not material
+- the time the other ranks lose waiting is at least 10% of the reference Step Time
+- no single one of input wait, H2D, and DDP forward covers at least 80% of that wait
 
 This is sync-bound or unattributed rank skew.
 
@@ -948,7 +950,10 @@ query that same timestamp interval, while Step Memory uses the same step
 bounds.
 Their sample counts can differ because their sampling rates differ.
 Run and Watch share the same 156-column System/Process layout. Run also shows
-Step Timing, Step Memory, and a diagnostic `Verdict`/`Why`/`Next`. Watch omits
+Step Timing, Step Memory, and a diagnostic `Verdict`/`Why`/`Next`. A
+rank-straggler verdict adds an `Evidence` line from the stored
+`eligible_steps`, `affected_steps`, and `dominant_culprit_steps`, and says the
+evidence is limited when fewer than 20 steps were eligible. Watch omits
 those performance sections and instead points to `trace_step(model)` and
 `traceml run` for step-time measurement. Watch gets rank coverage from Process
 telemetry and node coverage from System telemetry; missing Process data stays

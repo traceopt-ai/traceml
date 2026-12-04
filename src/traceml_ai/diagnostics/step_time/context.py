@@ -58,6 +58,8 @@ class _RankStragglerEvidence:
     victim_rank: Optional[int]
     # Every named rank, largest lead first; empty when none is named.
     named_ranks: tuple[int, ...]
+    # Whether the window was read on both clocks.
+    dual_clock: bool
     visible_metric: str
     visible_culprit_ms: Optional[float]
     visible_victim_ms: Optional[float]
@@ -67,6 +69,8 @@ class _RankStragglerEvidence:
     component_coverage: Dict[str, float]
     component_culprit_ms: Optional[float]
     component_victim_ms: Optional[float]
+    # The quoted value for each named rank, in ``named_ranks`` order.
+    named_component_ms: tuple[float, ...]
     scorable_steps: int
     affected_steps: int
     # The latest rank on the most affected steps: among the named ranks
@@ -609,6 +613,7 @@ def _build_rank_straggler_evidence(
     visible_victim: Optional[float] = None
     component_culprit: Optional[float] = None
     component_victim: Optional[float] = None
+    named_component: tuple[float, ...] = ()
     if culprit_rank is not None and victim_rank is not None:
         readings = _RankReadings(
             step_facts=step_facts,
@@ -621,6 +626,9 @@ def _build_rank_straggler_evidence(
         visible_victim = readings.visible(victim_rank)
         component_culprit = readings.component(culprit_rank, cause)
         component_victim = readings.component(victim_rank, cause)
+        named_component = tuple(
+            readings.component(rank, cause) for rank in named_ranks
+        )
 
     step_time = statistics.fmean(step.reference_ms for step in decided)
     evidence = _RankStragglerEvidence(
@@ -633,6 +641,7 @@ def _build_rank_straggler_evidence(
         culprit_rank=culprit_rank,
         victim_rank=victim_rank,
         named_ranks=named_ranks,
+        dual_clock=result.dual_clock,
         visible_metric="forward_backward" if fsdp else "backward",
         visible_culprit_ms=visible_culprit,
         visible_victim_ms=visible_victim,
@@ -642,6 +651,7 @@ def _build_rank_straggler_evidence(
         component_coverage=coverage,
         component_culprit_ms=component_culprit,
         component_victim_ms=component_victim,
+        named_component_ms=named_component,
         scorable_steps=result.scorable_steps,
         affected_steps=len(affected),
         dominant_suspect_rank=dominant,

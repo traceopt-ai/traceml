@@ -385,7 +385,7 @@ def _step_time_score_evidence(
     issue_evidence = _mapping(diagnosis.get("evidence"))
     return {
         "score": score,
-        "score_basis": "mean_visible_cost_ms / mean_reference_step_time_ms",
+        "score_basis": "lost_time_per_step_ms / mean_reference_step_time_ms",
         "score_numerator_ms": _float_or_none(
             issue_evidence.get("visible_cost_ms")
         ),

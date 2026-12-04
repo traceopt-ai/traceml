@@ -45,7 +45,7 @@ After confirming low or moderate GPU utilization, read the Step Time diagnosis.
 | `H2D STRAGGLER` | Inspect host-to-device transfer on the culprit rank. |
 | `RESIDUAL-HEAVY` | Inspect work outside traced phases, such as logging, checkpointing, validation, CPU stalls, framework orchestration, or unobserved transfers. |
 | `COMPUTE-BOUND` | Inspect forward, backward, and optimizer time before changing the DataLoader. |
-| `COMPUTE STRAGGLER` or `STRAGGLER` | Inspect visible rank skew and the culprit rank. |
+| `COMPUTE STRAGGLER` or `STRAGGLER` | Inspect the time ranks lose waiting and the named culprit rank or ranks. |
 | `BALANCED` | Compare against a known good run or use a heavier profiler for lower-level detail. |
 
 Low GPU utilization plus `INPUT-BOUND` is a strong signal to start with the
