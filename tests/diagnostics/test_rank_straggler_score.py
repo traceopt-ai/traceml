@@ -29,6 +29,7 @@ from tests.step_time.factories import (
     window_from_events,
     window_from_rank_averages,
 )
+from traceml_ai.diagnostics.step_time.api import diagnose_step_time_window
 from traceml_ai.diagnostics.step_time.policy import SUMMARY_STEP_TIME_POLICY
 from traceml_ai.diagnostics.step_time.rank_straggler import (
     RankStragglerScore,
@@ -911,3 +912,56 @@ def test_unavailable_window_decides_on_no_step() -> None:
 
     assert result.status == "unavailable"
     assert result.decided == ()
+
+
+# ---------------------------------------------------------------------------
+# Through the diagnosis
+# ---------------------------------------------------------------------------
+
+
+def test_rescued_rank_is_named_by_the_diagnosis() -> None:
+    window = _window(_close_pair(15), _host_blocks_below_gpu)
+    score = _score(window)
+    assert score.rescued is True
+
+    result = diagnose_step_time_window(window, policy=SUMMARY_STEP_TIME_POLICY)
+    issue = result.issues[0]
+
+    assert issue.kind == "INPUT_STRAGGLER"
+    assert issue.ranks == (2,)
+    assert issue.score == score.score
+    assert issue.evidence["culprit_rank"] == 2
+    assert result.primary.worst_rank == 2
+
+
+def test_late_rank_delay_inside_h2d_reads_none() -> None:
+    """Known limit: the late rank's own delay inside a host wait phase.
+
+    Here rank 2 is late inside H2D and its peers wait in Backward. No host
+    runs behind its GPU, and the host wait sums H2D and Backward, so every
+    rank's host wait is equal and nothing reads as lost.
+    """
+
+    def clocks(step: int, rank: int, own: float, wait: float):
+        values = _phases(h2d=H2D + own, backward=OWN_BACKWARD + wait)
+        return values, dict(values)
+
+    window = _window(_fixed, clocks)
+
+    result = _score(window)
+    diagnosis = diagnose_step_time_window(
+        window, policy=SUMMARY_STEP_TIME_POLICY
+    )
+
+    assert result.status == "none"
+    assert result.score == 0.0
+    assert all(
+        issue.kind
+        not in {
+            "STRAGGLER",
+            "INPUT_STRAGGLER",
+            "H2D_STRAGGLER",
+            "COMPUTE_STRAGGLER",
+        }
+        for issue in diagnosis.issues
+    )

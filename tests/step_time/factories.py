@@ -273,14 +273,16 @@ def window_from_rank_averages(
     expected_ranks: Optional[Sequence[int]] = None,
     training_strategy: str = "ddp",
     steps_used: Optional[int] = None,
+    host_timing: Optional[Mapping[int, Mapping[str, float]]] = None,
 ) -> StepTimeWindow:
     """Build a typed window whose every claimed step equals the averages.
 
     Each rank carries one per-step fact, equal to its average, for every
     step the window claims in coverage, so per-step diagnosis sees a
     constant window and scores exactly as the averages do. A GPU-clock
-    window also carries both clocks per step, as the analyzer builds it,
-    and both equal the averages.
+    window also carries both clocks per step, as the analyzer builds it:
+    the GPU values equal the averages, and the host values equal them too
+    unless ``host_timing`` gives that rank's host values.
     """
     inferred_steps = max(
         (
@@ -299,6 +301,14 @@ def window_from_rank_averages(
         for rank, values in sorted(per_rank_timing.items())
     }
     dual_clock = clock == "gpu"
+    host = {
+        rank: (
+            values_from_mapping(host_timing[rank])
+            if host_timing is not None and rank in host_timing
+            else average
+        )
+        for rank, average in averages.items()
+    }
     rank_facts = tuple(
         StepTimeRankFacts(
             global_rank=rank,
@@ -306,7 +316,7 @@ def window_from_rank_averages(
                 StepTimeStepFacts(
                     step=step,
                     values=average,
-                    cpu=average if dual_clock else None,
+                    cpu=host[rank] if dual_clock else None,
                     gpu=average if dual_clock else None,
                 )
                 for step in range(resolved_steps)

@@ -83,14 +83,14 @@ Training-step timing.
   (metric names) and per-signal `signal_coverage` (`measured ranks /
   observed ranks`).
 - `BALANCED`: no clear timing bottleneck or rank straggler.
-- `STRAGGLER`: visible rank skew exists, but input wait, H2D, and DDP forward
-  do not explain the likely culprit.
-- `INPUT_STRAGGLER`: the culprit rank has materially higher selected-clock
-  input wait than the victim rank.
-- `COMPUTE_STRAGGLER`: in DDP/default strategy, the culprit rank has
-  materially higher forward time than the victim rank.
-- `H2D_STRAGGLER`: the culprit rank has materially higher host-to-device
-  transfer time than the victim rank.
+- `STRAGGLER`: ranks appear to lose time waiting for a late rank, but input
+  wait, H2D, and DDP forward do not cover that wait.
+- `INPUT_STRAGGLER`: the late rank's extra input wait covers at least 80% of
+  the time the other ranks wait.
+- `COMPUTE_STRAGGLER`: in DDP/default strategy, the late rank's extra
+  Forward time covers at least 80% of the time the other ranks wait.
+- `H2D_STRAGGLER`: the late rank's extra host-to-device transfer time covers
+  at least 80% of the time the other ranks wait.
 - `INPUT_BOUND`: selected-clock input wait is a material typical Step Time cost.
 - `H2D_BOUND`: selected-clock GPU H2D transfer is a material typical Step Time
   cost.
@@ -175,7 +175,7 @@ use this same threshold; their analyzed window sizes differ.
 Step Time uses `DiagnosticIssue.score` as normalized Step Time impact for
 `INPUT_BOUND`, `H2D_BOUND`, `RESIDUAL_HEAVY`, and all rank-straggler findings.
 Typical findings use the median per-rank share above; stragglers use the
-culprit/victim score below. `COMPUTE_BOUND` has no score because its
+lost-time score below. `COMPUTE_BOUND` has no score because its
 informational context is excluded from impact-based primary ordering.
 
 When several Step Time findings qualify, TraceML orders them by severity, then
@@ -212,16 +212,18 @@ step_time_ms = selected input_wait_ms + selected traced_step_time_ms
 residual_ms = average(max(0, traced_step_time_ms - known_step_ms))
 ```
 
-Rank stragglers use culprit/victim evidence from selected-clock timing. TraceML
-first chooses one visible synchronization phase:
+Rank stragglers are scored from the time each rank loses waiting for a late rank.
+A rank that reaches a synchronization late makes its peers wait there.
+On each aligned step, a rank's lost time is that wait.
+It is about the late rank's delay on a waiting rank, and little on the late rank itself.
+The visible synchronization phase is:
 
 ```text
 visible_r = backward_r              # DDP/default
 visible_r = forward_r + backward_r  # FSDP
 ```
 
-Only ranks with measured visible-phase anchors and measured outer Step Time
-are eligible:
+Only ranks with measured visible-phase anchors and measured outer Step Time are eligible:
 
 ```text
 DDP/default: input_wait measured and backward_r > 0 and step_time_r > 0
@@ -230,44 +232,140 @@ FSDP:        input_wait measured and forward_r > 0 and backward_r > 0
 ```
 
 If fewer than two ranks are eligible, TraceML does not report a rank straggler.
-Missing visible instrumentation causes this rule to abstain instead of treating
-zero as a fast rank. `input_wait == 0` and `h2d == 0` remain valid component
-values.
+Missing visible instrumentation causes this rule to abstain instead of treating zero as a fast rank.
+`input_wait == 0` and `h2d == 0` remain valid component values.
 
-The culprit rank is the rank with the minimum visible value. This is the rank
-that likely arrived late and therefore waited least in the visible phase. The
-victim rank is the upper actual median rank by visible value.
+On a CPU-selected window, lost time is read on that one clock:
 
 ```text
-score = (visible_victim - visible_culprit) / step_time_victim
+lost_r_i = visible_r_i - min_k(visible_k_i)
+reference_step_time_i = Step Time of the rank with the upper-median lost time
 ```
 
-If `score < 0.10`, TraceML does not report a rank straggler. At 10% it reports
-a warning; at 20% it reports critical severity when the existing confidence
-gates permit it. Otherwise it compares the culprit directly with the victim:
+A GPU-selected window carries both clocks per step, and lost time combines them.
+A GPU-selected window whose steps carry no host clock is read on its selected clock alone, as above.
+The wait phases are Backward and residual, plus Forward for FSDP.
 
 ```text
-input_excess = input_wait_culprit - input_wait_victim
-h2d_excess = h2d_culprit - h2d_victim
-forward_excess = forward_culprit - forward_victim  # DDP/default only
+host_excess_r_i = sum over H2D, Forward, Backward, optimizer, residual
+                  measured on both clocks, of max(0, host_r_i - gpu_r_i)
+host_wait_r_i   = host (H2D + wait phases)_r_i, above the step's smallest
+gpu_wait_r_i    = GPU (wait phases)_r_i, above the step's smallest
+lost_r_i        = min(max(host_excess_r_i, host_wait_r_i), gpu_wait_r_i)
+reference_step_time_i = median host Step Time across ranks
 ```
 
-Every candidate component must be measured on both the culprit and victim
-ranks: DDP/default compute attribution requires measured forward time on
-both, and H2D attribution requires measured H2D time on both, so an
-unmeasured phase can never name the cause. A component names the cause only
-when it covers at least 80% of visible wait cost:
+A phase that one clock did not measure adds nothing to the host excess.
+The wait phases must be measured on both clocks.
+A clock that measured H2D on no rank and step reads H2D as zero.
+On a clock that measured H2D, a rank without H2D on a step leaves that step unscorable.
+A step is scorable when every eligible rank has a lost time and a positive Step Time on the clock the reference uses.
+Other steps are skipped, never read as zero.
+With fewer than 20 scorable steps, the rule raises no finding.
+
+The window is decided without its largest per-step gaps.
+A step's gap is its upper-median lost time minus its smallest.
+The score leaves out 2% of the scorable steps, rounded up and at least 2, taking the largest gaps first.
+Between equal gaps, the earlier step is left out first.
+On the remaining steps, TraceML splits the loss into a persistent part and a moving part:
 
 ```text
-component_coverage = min(1, component_excess / visible_cost)
+lead_r      = (mean lost of the upper-median rank - mean lost_r)
+              / mean Step Time of the upper-median rank
+saving(S)_i = max(0, min lost outside S - min lost inside S) on step i
+persistent  = sum(saving(S)_i) / sum(reference_step_time_i)
+moving_i    = next-smallest lost - smallest lost  # CPU-selected
+moving_i    = upper-median lost                   # GPU-selected
+moving      = sum(moving_i) / sum(reference_step_time_i)
 ```
 
-The highest qualifying coverage becomes `INPUT_STRAGGLER`, `H2D_STRAGGLER`,
-or, for DDP/default only, `COMPUTE_STRAGGLER`. Otherwise the diagnosis stays
-`STRAGGLER` with a sync-or-unattributed component and coverage evidence.
+The candidate set `S` holds the ranks with a lead of at least 5%, at most half of the ranks.
+When the candidates' persistent part reaches 10%, TraceML drops candidates one at a time.
+Each time it drops the one whose removal keeps the most, as long as the rest keeps 90% of the starting part and stays at 10% or more.
+The persistent part names ranks when it reaches 10% and is at least half of the larger part.
+The score is then the persistent part, and the finding names one rank or a set of ranks.
+Otherwise, a moving part of at least 10% means the slow rank changes from step to step.
+The score is then the moving part.
+With only two ranks, a moving loss raises no finding, because it cannot show which rank is late.
+A loss found only with the left-out steps included is a one-off stall and raises no finding.
+
+A window whose slow rank changes can still name one rank.
+A rank's own loss is, per step, the median lost time of the other ranks above its own.
+The rank with the largest own loss is named when that loss reaches 10% and 70% of the moving part.
+Both must hold with and without the left-out steps.
+It must also be the latest rank on at least two thirds of the loss steps by count.
+A loss step has a moving loss of at least 5% of its reference Step Time.
+By weight, it must carry two thirds of the moving loss summed over every step with a moving loss above zero.
+Both counts use the steps left after trimming, and each needs at least 20 such steps.
+A window whose slow rank changes therefore needs at least 20 loss steps to name a rank.
+The score of such a finding is the smaller of its own loss and the moving part.
+
+Every finding scores at least 10%.
+It is a warning from 10% and critical from 20% when the confidence gates permit it.
+The score is decided on the steps left after trimming, or on every scorable step for a one-off.
+The evidence `step_time_ms` is the mean reference Step Time over those decided steps.
+`visible_cost_ms` is the lost time per step behind the score, `score * step_time_ms`, so their ratio is the score.
+
+A finding that names ranks carries them in `ranks`, largest lead first.
+`culprit_rank` is the first named rank.
+`victim_rank` is the diagnosis `reference_rank`, the upper-median rank by window-average visible value.
+When that rank is itself named, `victim_rank` is the unnamed rank that most often has the upper-median lost time on the affected steps.
+A tie goes to the lowest rank, and with no affected step all scorable steps count.
+On a CPU-selected window, `visible_culprit_ms` and `visible_victim_ms` are the two ranks' window-average visible values.
+On a window with both clocks, they are each rank's GPU time in the wait phases, averaged over the decided steps.
+When the slow rank changes from step to step, `ranks` is empty and the summary says so.
+`culprit_rank`, `victim_rank`, `visible_culprit_ms`, and `visible_victim_ms` are then absent.
+The diagnosis `reference_rank` is reported with or without a finding.
+
+The finding's evidence also reports observed rank-skew recurrence over all scorable steps.
+It supports the finding and never changes its kind, cause, score, or severity.
+On each step, the latest rank has the smallest lost time, a tie going to the lowest rank.
+A step is affected when its gap reaches 10% of its reference Step Time.
+The keys are `eligible_steps`, `affected_steps`, `persistence_fraction`, `dominant_culprit_rank`, `dominant_culprit_steps`, `culprit_stability_fraction`, `culprit_cost_fraction`, `affected_step_score_median`, and `affected_step_score_p90`.
+When the finding names ranks, these keys describe the named set.
+`dominant_culprit_rank` is then the named rank that is the latest on the most affected steps, and `dominant_culprit_steps` that count.
+`culprit_stability_fraction` is the share of affected steps whose latest rank is any named rank.
+`culprit_cost_fraction` is the share of the affected steps' summed gap on those same steps.
+When no rank is named, `dominant_culprit_rank` is the most common latest rank on the affected steps.
+`culprit_stability_fraction` and `culprit_cost_fraction` are then that rank's share of the affected steps and of their summed gap.
+A tie goes to the lowest rank.
+The last two keys are the median and 90th percentile of the affected steps' gap shares.
+The keys from `dominant_culprit_rank` on are omitted when no step is affected.
+
+Each decided step then compares a culprit rank with a victim rank, using the same pair for every component.
+A finding that names ranks compares the named rank with the smallest lost time on that step with `victim_rank`.
+A finding whose slow rank changes compares each step's latest rank with its upper-median rank.
+
+```text
+gap_i = max(0, lost_victim_i - lost_culprit_i)
+component_gap_i = max(0, component_culprit_i - component_victim_i)
+coverage = sum(min(gap_i, component_gap_i)) / sum(gap_i)
+```
+
+The components are input wait, H2D, and, for DDP/default only, Forward.
+Input wait and H2D are read on the host clock when the window carries both clocks, and on the selected clock otherwise.
+The summary quotes input wait and H2D on that same clock, averaged over the decided steps.
+Forward is read on the selected clock.
+A step whose pair did not measure a component on both ranks adds no covered gap for it, so an unmeasured phase can never name the cause.
+A component names the cause only when it is the one component that covers at least 80% of the summed gap.
+It is then `INPUT_STRAGGLER`, `H2D_STRAGGLER`, or, for DDP/default only, `COMPUTE_STRAGGLER`.
+Otherwise the diagnosis stays `STRAGGLER` with a sync-or-unattributed component and coverage evidence.
 Coverage chooses the label; the score alone chooses severity.
 
-It can include validation, checkpointing, logging, framework orchestration, CPU
+The finding names ranks that the other ranks appear to wait for, from step timing alone.
+It does not prove a hardware fault, and it is not collective timing.
+Known limits:
+
+- A slowdown inside GPU Backward before the gradient synchronization can hide the wait or place it on the wrong rank.
+- So can a GPU running at a capped clock.
+- So can a training loop that synchronizes outside the traced step.
+- So can collectives inside Forward on DDP, such as SyncBatchNorm.
+- With both clocks, a late rank's own delay inside host H2D, Backward, optimizer, or residual time can cancel against the other ranks' wait and read as no loss, when no rank's host runs behind its GPU.
+- A loss split between a persistent part and a moving part, each under 10%, raises no finding.
+- "The slow rank changes from step to step" also covers ranks that get uneven amounts of work per step.
+- Windows with fewer than 20 scorable steps, and one-off stalls, raise no rank-straggler finding.
+
+`residual_ms` can include validation, checkpointing, logging, framework orchestration, CPU
 stalls, unobserved transfer stalls, or other work inside the timed step but
 outside the traced H2D and compute phases. It is not direct NCCL, all-reduce,
 or synchronization timing.

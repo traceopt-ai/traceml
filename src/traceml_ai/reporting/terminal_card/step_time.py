@@ -16,6 +16,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Dict, List, Mapping, Optional, Tuple
 
+from traceml_ai.diagnostics.step_time.policy import SUMMARY_STEP_TIME_POLICY
 from traceml_ai.reporting.terminal_card.common import (
     as_float,
     as_int,
@@ -278,6 +279,48 @@ def format_run_why(
             noun = "step was" if steps == 1 else "steps were"
             return f"Only {steps} completed {noun} available, so the diagnosis is not stable."
     return fallback
+
+
+def format_run_recurrence(
+    primary: Mapping[str, Any], step_time_summary: Mapping[str, Any]
+) -> Optional[str]:
+    """Return the stored rank-skew recurrence counts of a straggler verdict.
+
+    The line reads stored counts only. Whether one rank is named follows
+    the stored finding: a finding without ``culprit_rank`` names no rank.
+    """
+    if str(primary.get("kind") or "") not in STRAGGLER_KINDS:
+        return None
+    evidence = as_mapping(section_diagnosis(step_time_summary).get("evidence"))
+    eligible = as_int(evidence.get("eligible_steps"))
+    affected = as_int(evidence.get("affected_steps"))
+    if eligible is None or affected is None:
+        return None
+    confident_steps = (
+        SUMMARY_STEP_TIME_POLICY.thresholds.min_steps_for_confident_diag
+    )
+    if eligible < confident_steps:
+        lead = (
+            f"Rank skew on {affected}/{eligible} eligible steps (limited "
+            f"evidence, fewer than {confident_steps} eligible steps)"
+        )
+    else:
+        lead = f"Observed rank skew on {affected}/{eligible} eligible steps"
+    dominant = as_int(evidence.get("dominant_culprit_rank"))
+    dominant_steps = as_int(evidence.get("dominant_culprit_steps"))
+    if dominant is None or dominant_steps is None:
+        return f"{lead}."
+    if as_int(evidence.get("culprit_rank")) is None:
+        return (
+            f"{lead}; the implicated rank changed, and no rank was "
+            f"implicated on more than {dominant_steps}/{affected} affected "
+            "steps."
+        )
+    scope = _rank_scope(step_time_summary, dominant)
+    return (
+        f"{lead}; {scope} was implicated on {dominant_steps}/{affected} "
+        "affected steps."
+    )
 
 
 def run_why_and_next(
@@ -560,6 +603,7 @@ __all__ = [
     "StepTimingRow",
     "StepTimingTree",
     "build_run_step_time_pane",
+    "format_run_recurrence",
     "format_run_why",
     "run_why_and_next",
     "step_timing_tree",

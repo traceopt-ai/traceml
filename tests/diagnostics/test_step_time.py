@@ -16,6 +16,7 @@ from traceml_ai.diagnostics.step_time.api import (
     StepDiagnosis,
     diagnose_step_time_window,
 )
+from traceml_ai.diagnostics.step_time.context import build_step_time_context
 from traceml_ai.diagnostics.step_time.policy import (
     LIVE_STEP_TIME_POLICY,
     SUMMARY_STEP_TIME_POLICY,
@@ -953,8 +954,18 @@ def test_rank_straggler_keeps_confidence_and_fsdp_severity_caps() -> None:
         per_rank_timing=ddp_per_rank,
     )
 
-    assert early.primary.kind == "INPUT_STRAGGLER"
-    assert early.primary.severity == "warn"
+    # Fewer scorable steps than the straggler score needs raise no rank
+    # straggler; a lower minimum exposes the same finding, capped at warn.
+    assert all(issue.kind != "INPUT_STRAGGLER" for issue in early.issues)
+    lowered = replace(DEFAULT_THRESHOLDS, straggler_min_scorable_steps=3)
+    early_lowered = _diagnose_rank_map(
+        _metrics_from_per_rank_timing(ddp_per_rank, steps=5),
+        lowered,
+        per_rank_timing=ddp_per_rank,
+    )
+    assert early_lowered.primary.kind == "INPUT_STRAGGLER"
+    assert early_lowered.issues[0].score >= lowered.straggler_score_crit
+    assert early_lowered.primary.severity == "warn"
     assert confident.primary.kind == "INPUT_STRAGGLER"
     assert confident.primary.severity == "crit"
 
@@ -980,6 +991,53 @@ def test_rank_straggler_keeps_confidence_and_fsdp_severity_caps() -> None:
 
     assert fsdp.primary.kind == "INPUT_STRAGGLER"
     assert fsdp.primary.severity == "warn"
+
+
+@pytest.mark.parametrize(
+    ("steps", "overrides", "expected_severity"),
+    [
+        # Below the confident step count, the rule itself caps at warn.
+        pytest.param(5, {}, "warn", id="confidence_cap"),
+        pytest.param(20, {}, "crit", id="confident"),
+        # Below the warning step count, the rule raises nothing.
+        pytest.param(
+            5, {"min_steps_for_warning_diag": 10}, None, id="warning_gate"
+        ),
+    ],
+)
+def test_rank_straggler_rule_step_gates_with_custom_thresholds(
+    steps: int,
+    overrides: dict[str, int],
+    expected_severity: str | None,
+) -> None:
+    per_rank = {
+        0: _timing_row(
+            dataloader=100.0, backward=20.0, traced_step_time=100.0
+        ),
+        1: _timing_row(dataloader=0.0, backward=120.0, traced_step_time=100.0),
+    }
+    thresholds = replace(
+        DEFAULT_THRESHOLDS, straggler_min_scorable_steps=3, **overrides
+    )
+    context = build_step_time_context(
+        window=window_from_rank_averages(
+            per_rank,
+            metrics=_metrics_from_per_rank_timing(per_rank, steps=steps),
+        ),
+        thresholds=thresholds,
+    )
+    assert context.rank_straggler is not None
+    assert context.rank_straggler.scorable_steps == steps
+    assert context.rank_straggler.score >= thresholds.straggler_score_crit
+
+    issue = RankStragglerRule().evaluate(context)
+
+    if expected_severity is None:
+        assert issue is None
+        return
+    assert issue is not None
+    assert issue.kind == "INPUT_STRAGGLER"
+    assert issue.severity == expected_severity
 
 
 @pytest.mark.parametrize(

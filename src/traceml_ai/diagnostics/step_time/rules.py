@@ -60,6 +60,34 @@ def _rank_measurement_comparison(
     return f"{text}; {note}." if note else f"{text}."
 
 
+def _rotating_straggler_text(
+    *,
+    kind: str,
+    component_label: str,
+    metric_label: str,
+    visible_cost_ms: float,
+    excess_ms: float,
+) -> tuple[str, str]:
+    """Format a rank-skew finding whose slow rank changes between steps."""
+    rotating = "and the slow rank changes from step to step"
+    if kind == "STRAGGLER":
+        return (
+            f"Ranks differed by {visible_cost_ms:.1f} ms in {metric_label} "
+            f"on an average step, {rotating}; cause not measured.",
+            "Inspect synchronization, collectives, and unattributed work "
+            "on every rank.",
+        )
+    measurement = {
+        "INPUT_STRAGGLER": "waited {value} ms longer for input",
+        "H2D_STRAGGLER": "spent {value} ms longer on H2D transfers",
+    }.get(kind, "spent {value} ms longer in Forward")
+    return (
+        f"The slowest rank {measurement.format(value=f'{excess_ms:.1f}')} "
+        f"than the median rank on an average step, {rotating}.",
+        f"Inspect {component_label} on every rank.",
+    )
+
+
 @dataclass(frozen=True)
 class _BaseStepTimeRule(DiagnosticRule[StepTimeAnalysisContext]):
     """
@@ -127,6 +155,12 @@ class RankStragglerRule(_BaseStepTimeRule):
         evidence = context.rank_straggler
         if evidence is None:
             return None
+        thresholds = context.thresholds
+        if evidence.scorable_steps < thresholds.min_steps_for_warning_diag:
+            return None
+        severity = _severity(evidence.score, thresholds.straggler_score_crit)
+        if evidence.scorable_steps < thresholds.min_steps_for_confident_diag:
+            severity = "warn"
 
         rank = evidence.culprit_rank
         component_label = {
@@ -135,12 +169,23 @@ class RankStragglerRule(_BaseStepTimeRule):
             "h2d": "H2D",
             "sync_or_unattributed": "sync or unattributed work",
         }.get(evidence.component, evidence.component)
-        if evidence.kind == "STRAGGLER":
-            metric_label = (
-                "Forward + Backward"
-                if evidence.visible_metric == "forward_backward"
-                else "Backward"
+        metric_label = (
+            "Forward + Backward"
+            if evidence.visible_metric == "forward_backward"
+            else "Backward"
+        )
+        named = rank is not None and evidence.victim_rank is not None
+        if not named:
+            summary, action = _rotating_straggler_text(
+                kind=evidence.kind,
+                component_label=component_label,
+                metric_label=metric_label,
+                visible_cost_ms=evidence.visible_cost_ms,
+                excess_ms=evidence.component_excesses_ms.get(
+                    evidence.component, 0.0
+                ),
             )
+        elif evidence.kind == "STRAGGLER":
             summary = _rank_measurement_comparison(
                 rank=evidence.victim_rank,
                 value_ms=evidence.component_victim_ms,
@@ -181,32 +226,65 @@ class RankStragglerRule(_BaseStepTimeRule):
             )
             action = f"Inspect {component_label} on {_rank_str(rank)}."
 
+        # A finding whose slow rank changes from step to step names none.
+        issue_evidence: Dict[str, Any] = {"component": evidence.component}
+        if named:
+            issue_evidence["culprit_rank"] = evidence.culprit_rank
+            issue_evidence["victim_rank"] = evidence.victim_rank
+        issue_evidence["visible_metric"] = evidence.visible_metric
+        if named:
+            issue_evidence["visible_culprit_ms"] = evidence.visible_culprit_ms
+            issue_evidence["visible_victim_ms"] = evidence.visible_victim_ms
+        issue_evidence.update(
+            {
+                "visible_cost_ms": evidence.visible_cost_ms,
+                "step_time_ms": evidence.step_time_ms,
+                "component_excesses_ms": evidence.component_excesses_ms,
+                "component_coverage": evidence.component_coverage,
+            }
+        )
+        # Observed rank-skew recurrence across the scorable steps. It
+        # supports the finding and never changes its kind or severity.
+        affected = evidence.affected_steps
+        issue_evidence.update(
+            {
+                "eligible_steps": evidence.scorable_steps,
+                "affected_steps": affected,
+                "persistence_fraction": affected / evidence.scorable_steps,
+            }
+        )
+        if affected > 0 and evidence.dominant_suspect_rank is not None:
+            issue_evidence.update(
+                {
+                    "dominant_culprit_rank": evidence.dominant_suspect_rank,
+                    "dominant_culprit_steps": evidence.dominant_suspect_steps,
+                    "culprit_stability_fraction": (
+                        evidence.culprit_stable_steps / affected
+                    ),
+                    "culprit_cost_fraction": (
+                        evidence.dominant_suspect_cost_fraction
+                    ),
+                    "affected_step_score_median": (
+                        evidence.affected_step_score_median
+                    ),
+                    "affected_step_score_p90": (
+                        evidence.affected_step_score_p90
+                    ),
+                }
+            )
+
         return self._issue(
             kind=evidence.kind,
             status=evidence.status,
-            severity=_severity(
-                evidence.score,
-                context.thresholds.straggler_score_crit,
-            ),
+            severity=severity,
             summary=summary,
             action=action,
             metric=evidence.metric,
             phase=evidence.phase,
             score=evidence.score,
             skew_pct=evidence.score,
-            ranks=(rank,),
-            evidence={
-                "component": evidence.component,
-                "culprit_rank": evidence.culprit_rank,
-                "victim_rank": evidence.victim_rank,
-                "visible_metric": evidence.visible_metric,
-                "visible_culprit_ms": evidence.visible_culprit_ms,
-                "visible_victim_ms": evidence.visible_victim_ms,
-                "visible_cost_ms": evidence.visible_cost_ms,
-                "step_time_ms": evidence.step_time_ms,
-                "component_excesses_ms": evidence.component_excesses_ms,
-                "component_coverage": evidence.component_coverage,
-            },
+            ranks=evidence.named_ranks if named else (),
+            evidence=issue_evidence,
         )
 
 

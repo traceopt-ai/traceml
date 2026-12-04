@@ -18,7 +18,7 @@ import random
 import sqlite3
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Callable, Mapping, Optional
 
 from tests.sqlite_fixtures import (
     init_step_time_schema,
@@ -85,6 +85,10 @@ class StepTimeScenario:
     dropped_events:
         Steps on which one rank's metric is absent, keyed by global rank,
         then metric.
+    step_profiles:
+        Optional per-step profile. Called with a global rank and a step, it
+        returns that rank's values on that step in place of
+        ``profiles[rank]``; ``profiles`` still names the ranks.
     """
 
     name: str
@@ -99,6 +103,7 @@ class StepTimeScenario:
     dropped_events: Mapping[int, Mapping[str, tuple[int, ...]]] = field(
         default_factory=dict
     )
+    step_profiles: Optional[Callable[[int, int], MetricProfile]] = None
 
 
 class SQLiteSelectRecorder:
@@ -138,6 +143,27 @@ def _profile(**overrides: float) -> dict[str, float]:
 def _without(profile: MetricProfile, metric: str) -> dict[str, float]:
     """Copy a profile while making one metric unavailable."""
     return {key: value for key, value in profile.items() if key != metric}
+
+
+def _barrier_profiles(
+    slow_rank: Callable[[int], int],
+) -> Callable[[int, int], MetricProfile]:
+    """DDP steps where one rank's 30 ms input delay holds up the barrier.
+
+    The delayed rank reaches the gradient synchronization 30 ms late, so
+    every other rank waits those 30 ms inside Backward.
+    """
+    delay = 30.0
+
+    def profile(global_rank: int, step: int) -> MetricProfile:
+        if global_rank == slow_rank(step):
+            return _profile(input_wait=BALANCED_PROFILE["input_wait"] + delay)
+        return _profile(
+            backward=BALANCED_PROFILE["backward"] + delay,
+            traced_step_time=BALANCED_PROFILE["traced_step_time"] + delay,
+        )
+
+    return profile
 
 
 SCENARIOS: tuple[StepTimeScenario, ...] = (
@@ -265,8 +291,25 @@ EVIDENCE_SCENARIOS: tuple[StepTimeScenario, ...] = (
     ),
 )
 
+# Rank stragglers scored per step: one rank delayed on every step, and a
+# delay that moves to the next rank on every step.
+RECURRENCE_SCENARIOS: tuple[StepTimeScenario, ...] = (
+    StepTimeScenario(
+        name="fixed_rank_straggler",
+        profiles={rank: _profile() for rank in range(4)},
+        steps=tuple(range(260, 284)),
+        step_profiles=_barrier_profiles(lambda step: 2),
+    ),
+    StepTimeScenario(
+        name="rotating_rank_straggler",
+        profiles={rank: _profile() for rank in range(4)},
+        steps=tuple(range(290, 314)),
+        step_profiles=_barrier_profiles(lambda step: step % 4),
+    ),
+)
+
 ALL_SCENARIOS: tuple[StepTimeScenario, ...] = (
-    SCENARIOS + REALISM_SCENARIOS + EVIDENCE_SCENARIOS
+    SCENARIOS + REALISM_SCENARIOS + EVIDENCE_SCENARIOS + RECURRENCE_SCENARIOS
 )
 
 SCENARIOS_BY_NAME: Mapping[str, StepTimeScenario] = {
@@ -300,8 +343,13 @@ def _step_profile(
 ) -> dict[str, float]:
     """One rank's metric values on one step, after the scenario's rules."""
     dropped = scenario.dropped_events.get(global_rank, {})
+    profile = (
+        scenario.step_profiles(global_rank, step)
+        if scenario.step_profiles is not None
+        else scenario.profiles[global_rank]
+    )
     values = {}
-    for metric, value in scenario.profiles[global_rank].items():
+    for metric, value in profile.items():
         every = scenario.metric_every.get(metric)
         if every is not None and step % every != 0:
             continue
@@ -364,6 +412,7 @@ __all__ = [
     "BALANCED_PROFILE",
     "EVIDENCE_SCENARIOS",
     "REALISM_SCENARIOS",
+    "RECURRENCE_SCENARIOS",
     "SCENARIOS",
     "SCENARIOS_BY_NAME",
     "SQLiteSelectRecorder",

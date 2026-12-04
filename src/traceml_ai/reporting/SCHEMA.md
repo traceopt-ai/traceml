@@ -1,6 +1,6 @@
 # Final Summary JSON
 
-TraceML writes one end-of-run JSON file. The current schema version is `2.0`.
+TraceML writes one end-of-run JSON file. The current schema version is `2.1`.
 Each section has the same outer shape so the output is easy to store, diff, and
 consume from tooling.
 
@@ -33,7 +33,7 @@ Sections:
 
 ```json
 {
-  "schema_version": 2.0,
+  "schema_version": 2.1,
   "generated_at": "...",
   "duration_s": null,
   "analysis_window": {
@@ -158,7 +158,9 @@ section diagnoses. It answers "why was training slow?" and is intentionally
 narrower than section-level health/resource diagnoses.
 
 `text` is a compact human-readable CLI/TXT card, not a parser contract. Run
-renders `Verdict`, `Why`, and `Next`, followed by fixed Step Timing/Step Memory
+renders `Verdict`, `Why`, and `Next`, plus an `Evidence` line with the stored
+recurrence counts of a rank-straggler verdict, followed by fixed Step
+Timing/Step Memory
 and System/Process panes. Watch uses the same 156-column header, System/Process
 panes, scope legend, secondary findings, and footer, but omits the performance
 verdict and both step sections. A short `Next` line before the footer directs
@@ -170,8 +172,8 @@ borrowing `meta.world_size`. System node coverage is resolved independently.
 Run rank and step coverage come from Step Time. The card uses only stored
 summary values: a distributed timing tree reads the rank at
 `global.median.step_time_ms.idx`, resource tables use stored average or
-median/worst points, and `Why` reads attributed culprit/victim rows. Values are
-not recomputed. Watch prints
+median/worst points, and `Why` reads the attributed rank rows when a
+rank-straggler finding names a rank. Values are not recomputed. Watch prints
 `Scope: N = node · R = global rank · G = GPU index` only when visible
 System/Process content uses one of those compact identities; Run retains its
 distributed scope legend. Normal resources leave the evidence row blank, and
@@ -283,7 +285,49 @@ primary ordering.
 `rank_comparison` is used for `INPUT_STRAGGLER`, `COMPUTE_STRAGGLER`,
 `H2D_STRAGGLER`, and `STRAGGLER`. Values come from `step_time.global` rank
 summaries. Generic `STRAGGLER` may contain a `comparisons` array instead of a
-single metric comparison.
+single metric comparison. For all four kinds, `score_numerator_ms` and
+`score_denominator_ms` are the Step Time finding's `visible_cost_ms` and
+`step_time_ms`.
+
+A Step Time rank-straggler issue's `evidence` carries `component`,
+`visible_metric`, `visible_cost_ms`, `step_time_ms`, `component_excesses_ms`,
+and `component_coverage`.
+The score is decided on the scorable aligned steps left after leaving out the largest per-step gaps, or on every scorable step for a one-off.
+`step_time_ms` is the mean reference Step Time over those decided steps.
+`visible_cost_ms` is the lost time per step behind the score, `score * step_time_ms`, so their ratio equals `score`.
+`component_excesses_ms` and `component_coverage` are computed over the decided steps.
+Input wait and H2D are read on the host clock when the window carries both clocks, and on the selected clock otherwise.
+`culprit_rank`, `victim_rank`, `visible_culprit_ms`, and `visible_victim_ms` are optional: they are present only when the finding names ranks.
+The issue `ranks` then lists every named rank, largest lead first, and `culprit_rank` is the first of them.
+On a single-clock window, `visible_culprit_ms` and `visible_victim_ms` are the two ranks' window-average Backward time (Forward + Backward for FSDP), as `visible_metric` names it.
+On a window with both clocks, they are each rank's GPU time in Backward plus residual (plus Forward for FSDP), averaged over the decided steps.
+When the slow rank changes from step to step they are absent and the issue `ranks` is empty.
+
+Since schema `2.1`, the same evidence also carries observed rank-skew
+recurrence over the scorable steps. It is supporting evidence, not causal
+attribution.
+On each step, the latest rank has the smallest lost time, and the step's gap is the upper-median lost time minus the smallest.
+The keys are:
+
+- `eligible_steps`: scorable aligned steps.
+- `affected_steps`: scorable steps whose gap reaches the warning threshold of
+  their reference Step Time.
+- `persistence_fraction`: `affected_steps / eligible_steps`.
+- `dominant_culprit_rank` and `dominant_culprit_steps`: the latest rank on the
+  most affected steps, and that count (lowest rank on a tie).
+  When the finding names ranks, only named ranks are counted.
+  When it names none, every rank is counted, and the rank is still reported.
+- `culprit_stability_fraction`: the share of affected steps whose latest rank
+  is any named rank; when no rank is named,
+  `dominant_culprit_steps / affected_steps`.
+- `culprit_cost_fraction`: the share of the affected steps' summed gap on the
+  steps whose latest rank is any named rank; when no rank is named, on the
+  steps the dominant rank led.
+- `affected_step_score_median` and `affected_step_score_p90`: the median and
+  90th percentile of the affected steps' gaps as shares of their reference
+  Step Time, interpolated linearly between the closest ranks.
+
+The last six keys are omitted when no step is affected.
 
 Fallback evidence types are:
 
@@ -394,7 +438,8 @@ Fallback evidence types are:
   as pre-`1.4` input, not the current final-summary contract.
 - `score` is an optional section-specific ranking signal. In Step Time, scored
   typical bottlenecks use median per-rank Step Time impact and stragglers use
-  visible wait cost divided by victim Step Time.
+  the time ranks lose waiting for a late rank, summed over the scored steps
+  and divided by their summed reference Step Time.
 - Section-specific details such as `scope`, `samples_used`, `steps_used`,
   `note`, and `confidence` belong in `evidence`.
 - `groups.rows` contains row data only: `identity` and `metrics`.

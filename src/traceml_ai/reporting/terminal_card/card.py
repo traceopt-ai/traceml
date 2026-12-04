@@ -73,6 +73,7 @@ from traceml_ai.reporting.terminal_card.step_memory import (
 )
 from traceml_ai.reporting.terminal_card.step_time import (
     build_run_step_time_pane,
+    format_run_recurrence,
     run_why_and_next,
 )
 from traceml_ai.reporting.terminal_card.system import (
@@ -391,6 +392,7 @@ def _append_run_body(
 ) -> None:
     """Append the Run body inside the public header/footer frame."""
     why, action = run_why_and_next(primary, step_time_summary)
+    recurrence = format_run_recurrence(primary, step_time_summary)
     degraded = str(primary.get("kind") or "") == "INSUFFICIENT_STEP_TIME_DATA"
     system_pane, process_pane = _build_resource_panes(
         system_summary=system_summary,
@@ -402,6 +404,8 @@ def _append_run_body(
     _append_verdict(doc, primary)
     if why:
         doc.wrapped(why, label="Why: ")
+    if recurrence:
+        doc.wrapped(recurrence, label="Evidence: ")
     if action:
         doc.wrapped(action, label="Next: ", style=STYLE_NEXT)
     _append_scope_legend(

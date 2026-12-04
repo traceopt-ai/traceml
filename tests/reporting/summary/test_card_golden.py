@@ -1837,6 +1837,84 @@ def run_multi_fsdp_straggler() -> CardDoc:
     )
 
 
+def _recurrence(
+    *, eligible: int, affected: int, dominant: int, dominant_steps: int
+) -> Dict[str, Any]:
+    """Stored per-step recurrence evidence of a rank-straggler finding."""
+    return {
+        "eligible_steps": eligible,
+        "affected_steps": affected,
+        "persistence_fraction": affected / eligible,
+        "dominant_culprit_rank": dominant,
+        "dominant_culprit_steps": dominant_steps,
+        "culprit_stability_fraction": dominant_steps / affected,
+        "culprit_cost_fraction": dominant_steps / affected,
+        "affected_step_score_median": 0.4,
+        "affected_step_score_p90": 0.6,
+    }
+
+
+def run_multi_straggler_recurrence() -> CardDoc:
+    """run x distributed, named input straggler with recurrence counts."""
+    return _run_straggler_case(
+        kind="INPUT_STRAGGLER",
+        status="INPUT STRAGGLER",
+        phase="input",
+        evidence={
+            "culprit_rank": 0,
+            "victim_rank": 1,
+            "visible_metric": "backward",
+            "visible_cost_ms": 100.0,
+            **_recurrence(
+                eligible=40, affected=34, dominant=0, dominant_steps=32
+            ),
+        },
+        culprit_metrics={"input_wait_ms": 104.0},
+        victim_metrics={"input_wait_ms": 4.0},
+        run_name="straggler-recurrence",
+    )
+
+
+def run_multi_rotating_straggler() -> CardDoc:
+    """run x distributed, input straggler whose slow rank keeps changing."""
+    return _run_straggler_case(
+        kind="INPUT_STRAGGLER",
+        status="INPUT STRAGGLER",
+        phase="input",
+        evidence={
+            "visible_metric": "backward",
+            "visible_cost_ms": 100.0,
+            **_recurrence(
+                eligible=40, affected=40, dominant=0, dominant_steps=10
+            ),
+        },
+        culprit_metrics={},
+        victim_metrics={},
+        run_name="rotating-straggler",
+    )
+
+
+def run_multi_straggler_limited_evidence() -> CardDoc:
+    """run x distributed, named straggler from too few eligible steps."""
+    return _run_straggler_case(
+        kind="INPUT_STRAGGLER",
+        status="INPUT STRAGGLER",
+        phase="input",
+        evidence={
+            "culprit_rank": 0,
+            "victim_rank": 1,
+            "visible_metric": "backward",
+            "visible_cost_ms": 100.0,
+            **_recurrence(
+                eligible=12, affected=10, dominant=0, dominant_steps=10
+            ),
+        },
+        culprit_metrics={"input_wait_ms": 104.0},
+        victim_metrics={"input_wait_ms": 4.0},
+        run_name="limited-straggler",
+    )
+
+
 CASES = {
     "run_input_bound_critical": run_input_bound_critical,
     "run_healthy": run_healthy,
@@ -1860,6 +1938,11 @@ CASES = {
     "run_multi_compute_straggler": run_multi_compute_straggler,
     "run_multi_generic_straggler": run_multi_generic_straggler,
     "run_multi_fsdp_straggler": run_multi_fsdp_straggler,
+    "run_multi_straggler_recurrence": run_multi_straggler_recurrence,
+    "run_multi_rotating_straggler": run_multi_rotating_straggler,
+    "run_multi_straggler_limited_evidence": (
+        run_multi_straggler_limited_evidence
+    ),
     "watch_healthy": watch_healthy,
     "watch_low_gpu_utilization": watch_low_gpu_utilization,
     "watch_memory_pressure": watch_memory_pressure,
@@ -2599,6 +2682,117 @@ GOLDENS = {
 |                                                                                                                                                          |
 |                                                                                                                                                          |
 |  Full evidence: logs/fsdp-straggler/final_summary.json  (--html-report)                                                                                  |
++----------------------------------------------------------------------------------------------------------------------------------------------------------+""",
+    "run_multi_straggler_recurrence": """\
++----------------------------------------------------------------------------------------------------------------------------------------------------------+
+|  TraceML Run Summary                                                                                                                                     |
+|  straggler-recurrence · 4/4 ranks · 4 GPUs observed · 2/2 nodes · 40 common steps · 5.0s                                                                 |
++----------------------------------------------------------------------------------------------------------------------------------------------------------+
+|                                                                                                                                                          |
+|  Verdict: INPUT STRAGGLER  (WARNING)                                                                                                                     |
+|  Why: R0/N0 waited 104.0 ms for input; R1/N0 waited 4.0 ms for input.                                                                                    |
+|  Evidence: Observed rank skew on 34/40 eligible steps; R0/N0 was implicated on 32/34 affected steps.                                                     |
+|  Next: Inspect the diagnosed ranks.                                                                                                                      |
+|  Scope: N = node · R = global rank · G = GPU index                                                                                                       |
+|                                                                                                                                                          |
+|  STEP TIMING (Median R2/N1), GPU Clock                        ||  STEP MEMORY: BALANCED · 4/4 ranks                                                      |
+|  Step Time           100.0 ms  100%                           ||                                                                                         |
+|  ├─ Input Wait        10.0 ms   10%                           ||                                                                                         |
+|  ├─ Compute           80.0 ms   80%                           ||  avg per-step peak           median rank avg     worst rank avg                         |
+|  │  ├─ Forward        20.0 ms   20%                           ||  Allocated                   2.8 GiB             4.7 GiB, R1/N0                         |
+|  │  ├─ Backward       50.0 ms   50%                           ||  Reserved                    3.7 GiB             5.6 GiB, R1/N0                         |
+|  │  └─ Optimizer      10.0 ms   10%                           ||                                                                                         |
+|  ├─ H2D                2.0 ms    2%                           ||                                                                                         |
+|  └─ Residual           8.0 ms    8%                           ||                                                                                         |
+|  DataLoader fetch: 7.0 ms (CPU, supplemental)                 ||                                                                                         |
+|                                                                                                                                                          |
+|  SYSTEM METRICS: NORMAL · 2/2 nodes                           ||  PROCESS METRICS: NORMAL · 4/4 ranks                                                    |
+|                                                               ||                                                                                         |
+|                                                               ||                                                                                         |
+|                         median node avg   worst node avg      ||                       median rank avg   worst rank avg                                  |
+|  CPU                    10%               30%, N0             ||  CPU capacity         12%               81%, R2/N1                                      |
+|  RAM used               5.6 GiB (20%)     9.3 GiB (30%), N1   ||  RSS used             2.9 GiB (10%)     5.0 GiB (17%), R1/N0                            |
+|  GPU util               85%               85%, N1             ||  CUDA allocated       2.7 GiB           4.3 GiB, R3/N1                                  |
+|  GPU memory/device      1.9 GiB (12%)     5.6 GiB (38%), N0   ||  CUDA reserved        3.0 GiB (20%)     6.3 GiB (43%), R3/N1                            |
+|  GPU temperature        50C               70C, N0             ||                                                                                         |
+|  GPU power              220W              280W, N0            ||                                                                                         |
+|                                                                                                                                                          |
+|                                                                                                                                                          |
+|  Full evidence: logs/straggler-recurrence/final_summary.json  (--html-report)                                                                            |
++----------------------------------------------------------------------------------------------------------------------------------------------------------+""",
+    "run_multi_rotating_straggler": """\
++----------------------------------------------------------------------------------------------------------------------------------------------------------+
+|  TraceML Run Summary                                                                                                                                     |
+|  rotating-straggler · 4/4 ranks · 4 GPUs observed · 2/2 nodes · 40 common steps · 5.0s                                                                   |
++----------------------------------------------------------------------------------------------------------------------------------------------------------+
+|                                                                                                                                                          |
+|  Verdict: INPUT STRAGGLER  (WARNING)                                                                                                                     |
+|  Why: Stored input straggler summary.                                                                                                                    |
+|  Evidence: Observed rank skew on 40/40 eligible steps; the implicated rank changed, and no rank was implicated on more than 10/40 affected steps.        |
+|  Next: Inspect the diagnosed ranks.                                                                                                                      |
+|  Scope: N = node · R = global rank · G = GPU index                                                                                                       |
+|                                                                                                                                                          |
+|  STEP TIMING (Median R2/N1), GPU Clock                        ||  STEP MEMORY: BALANCED · 4/4 ranks                                                      |
+|  Step Time           100.0 ms  100%                           ||                                                                                         |
+|  ├─ Input Wait        10.0 ms   10%                           ||                                                                                         |
+|  ├─ Compute           80.0 ms   80%                           ||  avg per-step peak           median rank avg     worst rank avg                         |
+|  │  ├─ Forward        20.0 ms   20%                           ||  Allocated                   2.8 GiB             4.7 GiB, R1/N0                         |
+|  │  ├─ Backward       50.0 ms   50%                           ||  Reserved                    3.7 GiB             5.6 GiB, R1/N0                         |
+|  │  └─ Optimizer      10.0 ms   10%                           ||                                                                                         |
+|  ├─ H2D                2.0 ms    2%                           ||                                                                                         |
+|  └─ Residual           8.0 ms    8%                           ||                                                                                         |
+|  DataLoader fetch: 7.0 ms (CPU, supplemental)                 ||                                                                                         |
+|                                                                                                                                                          |
+|  SYSTEM METRICS: NORMAL · 2/2 nodes                           ||  PROCESS METRICS: NORMAL · 4/4 ranks                                                    |
+|                                                               ||                                                                                         |
+|                                                               ||                                                                                         |
+|                         median node avg   worst node avg      ||                       median rank avg   worst rank avg                                  |
+|  CPU                    10%               30%, N0             ||  CPU capacity         12%               81%, R2/N1                                      |
+|  RAM used               5.6 GiB (20%)     9.3 GiB (30%), N1   ||  RSS used             2.9 GiB (10%)     5.0 GiB (17%), R1/N0                            |
+|  GPU util               85%               85%, N1             ||  CUDA allocated       2.7 GiB           4.3 GiB, R3/N1                                  |
+|  GPU memory/device      1.9 GiB (12%)     5.6 GiB (38%), N0   ||  CUDA reserved        3.0 GiB (20%)     6.3 GiB (43%), R3/N1                            |
+|  GPU temperature        50C               70C, N0             ||                                                                                         |
+|  GPU power              220W              280W, N0            ||                                                                                         |
+|                                                                                                                                                          |
+|                                                                                                                                                          |
+|  Full evidence: logs/rotating-straggler/final_summary.json  (--html-report)                                                                              |
++----------------------------------------------------------------------------------------------------------------------------------------------------------+""",
+    "run_multi_straggler_limited_evidence": """\
++----------------------------------------------------------------------------------------------------------------------------------------------------------+
+|  TraceML Run Summary                                                                                                                                     |
+|  limited-straggler · 4/4 ranks · 4 GPUs observed · 2/2 nodes · 40 common steps · 5.0s                                                                    |
++----------------------------------------------------------------------------------------------------------------------------------------------------------+
+|                                                                                                                                                          |
+|  Verdict: INPUT STRAGGLER  (WARNING)                                                                                                                     |
+|  Why: R0/N0 waited 104.0 ms for input; R1/N0 waited 4.0 ms for input.                                                                                    |
+|  Evidence: Rank skew on 10/12 eligible steps (limited evidence, fewer than 20 eligible steps); R0/N0 was implicated on 10/10 affected steps.             |
+|  Next: Inspect the diagnosed ranks.                                                                                                                      |
+|  Scope: N = node · R = global rank · G = GPU index                                                                                                       |
+|                                                                                                                                                          |
+|  STEP TIMING (Median R2/N1), GPU Clock                        ||  STEP MEMORY: BALANCED · 4/4 ranks                                                      |
+|  Step Time           100.0 ms  100%                           ||                                                                                         |
+|  ├─ Input Wait        10.0 ms   10%                           ||                                                                                         |
+|  ├─ Compute           80.0 ms   80%                           ||  avg per-step peak           median rank avg     worst rank avg                         |
+|  │  ├─ Forward        20.0 ms   20%                           ||  Allocated                   2.8 GiB             4.7 GiB, R1/N0                         |
+|  │  ├─ Backward       50.0 ms   50%                           ||  Reserved                    3.7 GiB             5.6 GiB, R1/N0                         |
+|  │  └─ Optimizer      10.0 ms   10%                           ||                                                                                         |
+|  ├─ H2D                2.0 ms    2%                           ||                                                                                         |
+|  └─ Residual           8.0 ms    8%                           ||                                                                                         |
+|  DataLoader fetch: 7.0 ms (CPU, supplemental)                 ||                                                                                         |
+|                                                                                                                                                          |
+|  SYSTEM METRICS: NORMAL · 2/2 nodes                           ||  PROCESS METRICS: NORMAL · 4/4 ranks                                                    |
+|                                                               ||                                                                                         |
+|                                                               ||                                                                                         |
+|                         median node avg   worst node avg      ||                       median rank avg   worst rank avg                                  |
+|  CPU                    10%               30%, N0             ||  CPU capacity         12%               81%, R2/N1                                      |
+|  RAM used               5.6 GiB (20%)     9.3 GiB (30%), N1   ||  RSS used             2.9 GiB (10%)     5.0 GiB (17%), R1/N0                            |
+|  GPU util               85%               85%, N1             ||  CUDA allocated       2.7 GiB           4.3 GiB, R3/N1                                  |
+|  GPU memory/device      1.9 GiB (12%)     5.6 GiB (38%), N0   ||  CUDA reserved        3.0 GiB (20%)     6.3 GiB (43%), R3/N1                            |
+|  GPU temperature        50C               70C, N0             ||                                                                                         |
+|  GPU power              220W              280W, N0            ||                                                                                         |
+|                                                                                                                                                          |
+|                                                                                                                                                          |
+|  Full evidence: logs/limited-straggler/final_summary.json  (--html-report)                                                                               |
 +----------------------------------------------------------------------------------------------------------------------------------------------------------+""",
     "watch_healthy": """\
 +----------------------------------------------------------------------------------------------------------------------------------------------------------+
