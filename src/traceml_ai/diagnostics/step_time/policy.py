@@ -39,6 +39,29 @@ class DiagnosisThresholds:
     min_steps_for_warning_diag: int = 2
     min_steps_for_confident_diag: int = 20
 
+    # Lost-time rank-straggler score. Its finding level is
+    # ``straggler_score_warn``.
+
+    # Fewest scorable steps (and rescue loss steps) the score decides on.
+    straggler_min_scorable_steps: int = 20
+    # Share of scorable steps, largest rank gaps first, left out when trimmed.
+    straggler_trim_fraction: float = 0.02
+    # Fewest steps left out of the trimmed window.
+    straggler_trim_min_steps: int = 2
+    # Average lead, as a share of Step Time, that makes a rank a candidate.
+    straggler_candidate_lead_min: float = 0.05
+    # Share of the persistent part the candidate set keeps while pruned.
+    straggler_prune_keep: float = 0.9
+    # Share of the window's loss the persistent part needs to name ranks.
+    straggler_persistent_share_min: float = 0.5
+    # Share of the moving part one rank's own loss needs to be named alone.
+    straggler_rescue_moving_share: float = 0.70
+    # Step gap, as a share of reference Step Time, that makes a loss step.
+    straggler_rescue_loss_step_min: float = 0.05
+    # Share of loss steps one rank must be the latest on before a changing
+    # window names it.
+    straggler_culprit_stability_min: float = 2.0 / 3.0
+
 
 @dataclass(frozen=True)
 class StepTimeDiagnosisPolicy:
