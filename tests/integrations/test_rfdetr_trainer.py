@@ -410,7 +410,8 @@ def test_rfdetr_two_cpu_ranks_finalize_and_compare(tmp_path):
         assert payload["step_memory"]["metadata"]["training_total_steps"] == 4
         assert step_time["metadata"]["global_ranks_seen"] == 2
         assert step_time["metadata"]["global_ranks_used"] == 2
-        assert step_time["global"]["window"]["steps_analyzed"] == 4
+        # The report excludes the first (warm-up) step from analysis.
+        assert step_time["global"]["window"]["steps_analyzed"] == 3
         assert set(step_time["groups"]["rows"]) == {"0", "1"}
         for metric in ("forward_ms", "backward_ms", "optimizer_ms"):
             assert step_time["global"]["average"][metric] > 0
