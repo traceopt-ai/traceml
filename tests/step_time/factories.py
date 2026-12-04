@@ -20,6 +20,7 @@ from traceml_ai.diagnostics.step_time.context import build_step_time_context
 from traceml_ai.diagnostics.step_time.policy import StepTimeDiagnosisPolicy
 from traceml_ai.step_time.analysis import StepTimeAnalyzer
 from traceml_ai.step_time.model import (
+    STEP_TIME_EVENT_NAMES,
     DiagnosisClock,
     StepTimeCoverage,
     StepTimeLoadRequest,
@@ -29,6 +30,7 @@ from traceml_ai.step_time.model import (
     StepTimeSeries,
     StepTimeSourceCursor,
     StepTimeSourceRow,
+    StepTimeStepFacts,
     StepTimeValues,
     StepTimeWindow,
 )
@@ -272,13 +274,46 @@ def window_from_rank_averages(
     training_strategy: str = "ddp",
     steps_used: Optional[int] = None,
 ) -> StepTimeWindow:
-    """Build a typed aggregate-only window for a renderer unit test."""
+    """Build a typed window whose every claimed step equals the averages.
+
+    Each rank carries one per-step fact, equal to its average, for every
+    step the window claims in coverage, so per-step diagnosis sees a
+    constant window and scores exactly as the averages do. A GPU-clock
+    window also carries both clocks per step, as the analyzer builds it,
+    and both equal the averages.
+    """
+    inferred_steps = max(
+        (
+            len(metric.series.median)
+            for metric in metrics
+            if metric.series is not None
+        ),
+        default=1 if metrics else 0,
+    )
+    resolved_steps = max(
+        0,
+        int(inferred_steps if steps_used is None else steps_used),
+    )
+    averages = {
+        int(rank): values_from_mapping(values)
+        for rank, values in sorted(per_rank_timing.items())
+    }
+    dual_clock = clock == "gpu"
     rank_facts = tuple(
         StepTimeRankFacts(
-            global_rank=int(rank),
-            average=values_from_mapping(values),
+            global_rank=rank,
+            steps=tuple(
+                StepTimeStepFacts(
+                    step=step,
+                    values=average,
+                    cpu=average if dual_clock else None,
+                    gpu=average if dual_clock else None,
+                )
+                for step in range(resolved_steps)
+            ),
+            average=average,
         )
-        for rank, values in sorted(per_rank_timing.items())
+        for rank, average in averages.items()
     )
     expected = tuple(
         sorted(
@@ -306,18 +341,6 @@ def window_from_rank_averages(
         and (facts.average.step_time_ms or 0.0) > 0.0
         and (facts.average.backward_ms or 0.0) > 0.0
         and (strategy != "fsdp" or (facts.average.forward_ms or 0.0) > 0.0)
-    )
-    inferred_steps = max(
-        (
-            len(metric.series.median)
-            for metric in metrics
-            if metric.series is not None
-        ),
-        default=1 if metrics else 0,
-    )
-    resolved_steps = max(
-        0,
-        int(inferred_steps if steps_used is None else steps_used),
     )
     return StepTimeWindow(
         clock=clock,
@@ -464,6 +487,25 @@ def event_stats(
             "gpu_ms": gpu_ms,
             "n_calls": 1,
         }
+    }
+
+
+def clock_step_events(
+    cpu: Mapping[str, float],
+    gpu: Optional[Mapping[str, float]] = None,
+) -> dict[str, dict]:
+    """Build one step's raw events from canonical metric values per clock.
+
+    Keys are canonical metrics such as ``backward`` or ``traced_step_time``.
+    With ``gpu``, every event carries both clocks, so a window built from
+    such steps selects the GPU clock and still keeps the host values.
+    """
+    return {
+        STEP_TIME_EVENT_NAMES[metric]: event_stats(
+            cpu_ms=value,
+            gpu_ms=None if gpu is None else gpu[metric],
+        )
+        for metric, value in cpu.items()
     }
 
 
@@ -652,6 +694,7 @@ def _component_share(
 
 __all__ = [
     "alternating_residual_step_events",
+    "clock_step_events",
     "diagnose_rank_map",
     "diagnose_summary_events",
     "event_stats",
