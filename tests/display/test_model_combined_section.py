@@ -153,7 +153,6 @@ def _payload(
 def _panel() -> dict:
     return {
         "win": _FakeText(),
-        "summary": _FakeHtml(),
         "tree": _FakeHtml(),
         "_last_sig": None,
     }
@@ -166,7 +165,7 @@ _ROW_RE = re.compile(
 
 
 def _rows(html: str) -> dict[str, tuple[str, str]]:
-    """Map each row's label (tree glyphs stripped) to (value, share/scope)."""
+    """Map each row's label (tree glyphs stripped) to (value, share)."""
     return {
         name.lstrip("├│└─ "): (value, extra)
         for name, value, extra in _ROW_RE.findall(html)
@@ -190,7 +189,7 @@ def test_step_time_dashboard_hero_renders_sparse_metrics() -> None:
     assert tree["Residual"] == ("n/a", "—")
     # Measured phases use the canonical 110 ms Step Time denominator directly.
     assert tree["Input wait"] == ("10.0 ms", "9%")
-    assert _rows(panel["summary"].content)["Step Time"][0] == "110 ms"
+    assert tree["Step Time"] == ("110.0 ms", "100%")
 
 
 def test_step_time_dashboard_hero_measured_zero_is_not_partial() -> None:
@@ -230,7 +229,6 @@ def test_step_time_dashboard_hero_step_time_only_extreme() -> None:
     # The inner envelope alone is not a canonical Step Time denominator.
     # Clear the existing card state rather than substituting it for Step Time.
     assert panel["win"].text == "CPU clock · Step Time unavailable"
-    assert panel["summary"].content == ""
     assert panel["tree"].content == ""
 
 
@@ -267,7 +265,7 @@ def test_dashboard_clears_when_input_wait_makes_step_time_unavailable() -> (
     update_model_combined_section(panel, payload)
 
     assert panel["win"].text == "CPU clock · Step Time unavailable"
-    assert panel["summary"].content == ""
+    assert panel["tree"].content == ""
 
     # Control twin: canonical Step Time restores the existing card.
     with_wait = _payload(_metrics(overrides={"residual_proxy": 10.0}))
@@ -329,7 +327,7 @@ def test_step_time_dashboard_hero_dead_run_shows_expired() -> None:
     panel = _panel()
     update_model_combined_section(panel, good)
     assert panel["win"].text == "5 steps · CPU clock"
-    assert "110 ms" in panel["summary"].content
+    assert _rows(panel["tree"].content)["Step Time"] == ("110.0 ms", "100%")
 
     # A never-had-data payload (cold start) must NOT clear the panel --
     # there is nothing to clear yet.
@@ -343,7 +341,6 @@ def test_step_time_dashboard_hero_dead_run_shows_expired() -> None:
     update_model_combined_section(panel, expired)
 
     assert panel["win"].text == "window expired"
-    assert panel["summary"].content == ""
     assert panel["tree"].content == ""
 
 
@@ -397,7 +394,7 @@ def test_step_time_dashboard_hero_clears_when_step_time_missing() -> None:
     # previous values standing as if they were current.
     panel = _panel()
     update_model_combined_section(panel, _payload(_metrics()))
-    assert "110 ms" in panel["summary"].content
+    assert _rows(panel["tree"].content)["Step Time"] == ("110.0 ms", "100%")
 
     no_envelope = _payload(
         _metrics(
@@ -414,11 +411,10 @@ def test_step_time_dashboard_hero_clears_when_step_time_missing() -> None:
     update_model_combined_section(panel, no_envelope)
 
     assert panel["win"].text == "CPU clock · Step Time unavailable"
-    assert panel["summary"].content == ""
     assert panel["tree"].content == ""
 
 
-def test_multi_rank_summary_shows_median_and_worst_rank() -> None:
+def test_multi_rank_card_shows_only_the_reference_rank_breakdown() -> None:
     payload = _payload(
         _metrics(worst={"step_time": 210.0}),
         per_rank_timing={0: _timing(), 1: _timing()},
@@ -428,24 +424,24 @@ def test_multi_rank_summary_shows_median_and_worst_rank() -> None:
 
     update_model_combined_section(panel, payload)
 
-    summary = _rows(panel["summary"].content)
-    assert summary["Median"] == ("110 ms", "Across ranks")
-    assert summary["Worst"] == ("210 ms", "Rank 0")
+    rows = _rows(panel["tree"].content)
+    assert "Median" not in rows
+    assert "Worst" not in rows
+    assert rows["Step Time"] == ("110.0 ms", "100%")
     assert panel["win"].text == "5 steps · GPU clock"
-    assert "Phase breakdown · Rank 0" in panel["tree"].content
+    assert "Phase breakdown · Reference rank 1" in panel["tree"].content
 
 
-def test_single_rank_summary_shows_one_step_time() -> None:
+def test_single_rank_breakdown_omits_the_rank_label() -> None:
     panel = _panel()
 
     update_model_combined_section(panel, _payload(_metrics()))
 
-    assert _rows(panel["summary"].content) == {"Step Time": ("110 ms", "")}
+    assert _rows(panel["tree"].content)["Step Time"] == ("110.0 ms", "100%")
     assert "Phase breakdown<" in panel["tree"].content
-    assert "Rank" not in panel["tree"].content
 
 
-def test_tree_reads_one_rank_and_uses_its_step_time_for_shares() -> None:
+def test_tree_reads_reference_rank_averages_and_shares() -> None:
     metrics = _metrics(
         omit=("h2d",),
         overrides={
@@ -459,7 +455,7 @@ def test_tree_reads_one_rank_and_uses_its_step_time_for_shares() -> None:
     payload = _payload(
         metrics,
         per_rank_timing={
-            0: _timing(
+            1: _timing(
                 omit=("h2d",),
                 input_wait=0.0,
                 forward=10.0,
@@ -467,7 +463,7 @@ def test_tree_reads_one_rank_and_uses_its_step_time_for_shares() -> None:
                 optimizer_step=10.0,
                 residual_proxy=60.0,
             ),
-            1: _timing(
+            0: _timing(
                 omit=("h2d",),
                 input_wait=100.0,
                 forward=80.0,
@@ -481,8 +477,8 @@ def test_tree_reads_one_rank_and_uses_its_step_time_for_shares() -> None:
 
     update_model_combined_section(panel, payload)
 
-    # Rank 0's own 100 ms Step Time, not the across-rank 110 ms median.
-    assert "Phase breakdown · Rank 0" in panel["tree"].content
+    # Rank 1 is the diagnostic reference and has a 100 ms mean Step Time.
+    assert "Phase breakdown · Reference rank 1" in panel["tree"].content
     assert _rows(panel["tree"].content) == {
         "Step Time": ("100.0 ms", "100%"),
         "Input wait": ("0.0 ms", "0%"),
@@ -509,10 +505,9 @@ def test_non_positive_step_time_shows_no_shares(step_ms: float) -> None:
     assert _rows(tree)["Step Time"] == (f"{step_ms:.1f} ms", "")
     assert "%" not in tree
     assert "No phase shares without a positive Step Time" in tree
-    assert "110 ms" in panel["summary"].content
 
 
-def test_disjoint_rank_populations_keep_the_summary() -> None:
+def test_disjoint_rank_populations_use_only_reference_rank_phases() -> None:
     payload = _payload(
         _metrics(
             omit=("h2d", "residual_proxy"),
@@ -545,15 +540,25 @@ def test_disjoint_rank_populations_keep_the_summary() -> None:
 
     update_model_combined_section(panel, payload)
 
-    assert "no coherent phase cohort" in panel["tree"].content
+    tree = _rows(panel["tree"].content)
+    assert tree["Forward"] == ("40.0 ms", "36%")
+    assert tree["Backward"] == ("n/a", "—")
+
+
+def test_missing_reference_rank_shows_unavailable_message() -> None:
+    payload = _payload(_metrics(), per_rank_timing={7: _timing()})
+    panel = _panel()
+
+    update_model_combined_section(panel, payload)
+
+    assert "Phase breakdown unavailable" in panel["tree"].content
     assert _rows(panel["tree"].content) == {}
-    assert _rows(panel["summary"].content)["Median"][0] == "110 ms"
 
 
 def test_card_builds_without_ribbon_or_verdict() -> None:
     panel = build_model_combined_section()
 
-    assert set(panel) == {"win", "summary", "tree", "_last_sig"}
+    assert set(panel) == {"win", "tree", "_last_sig"}
     assert panel["win"].text == "waiting for steps"
 
 
@@ -915,3 +920,292 @@ def test_diagnostics_pill_follows_overall_not_the_first_item() -> None:
 
     assert panel["overall"].text == "WARN"
     assert theme.SEV["warn"] in panel["overall"].styles[-1]
+
+
+def test_diagnostics_hides_step_memory_no_gpu_without_mutating_payload() -> (
+    None
+):
+    from traceml_ai.aggregator.display_drivers.nicegui_sections import (
+        model_diagnostics_section as mds,
+    )
+
+    panel = {
+        "overall": _FakeText(),
+        "body": _FakeHtml(),
+        "hint": _FakeText(),
+    }
+    step_time_item = {
+        "source": "step_time",
+        "kind": "INPUT_BOUND",
+        "severity": "warn",
+        "status": "INPUT-BOUND",
+        "reason": "Input wait dominates the step.",
+    }
+    step_memory_item = {
+        "source": "step_memory",
+        "kind": "NO_GPU",
+        "severity": "info",
+        "status": "NO GPU",
+        "reason": "No CUDA device detected.",
+    }
+    payload = {
+        "overall_severity": "warn",
+        "items": [step_time_item, step_memory_item],
+    }
+
+    mds.update_model_diagnostics_section(panel, payload)
+
+    assert len(payload["items"]) == 2
+    assert payload["items"][1] is step_memory_item
+    assert panel["overall"].text == "WARN"
+    assert panel["hint"].text == ""
+    assert "Step time" in panel["body"].content
+    assert "Step memory" not in panel["body"].content
+    assert "NO GPU" not in panel["body"].content
+    assert panel["body"].content.count("class='diagrow'") == 1
+
+
+@pytest.mark.parametrize(
+    ("source", "kind", "status", "reason"),
+    (
+        (
+            "step_memory",
+            "NO_DATA",
+            "NO GPU",
+            "No GPU-like waiting message in display text.",
+        ),
+        (
+            "step_memory",
+            "WARMUP",
+            "WARMUP",
+            "Collecting step memory baseline.",
+        ),
+        (
+            "step_memory",
+            "INCOMPLETE_DATA",
+            "INCOMPLETE DATA",
+            "Missing samples from some ranks.",
+        ),
+        (
+            "step_memory",
+            "BALANCED",
+            "BALANCED",
+            "GPU memory is steady.",
+        ),
+        (
+            "step_time",
+            "NO_GPU",
+            "NO GPU",
+            "Non-memory entry sharing NO_GPU kind stays visible.",
+        ),
+    ),
+)
+def test_diagnostics_keeps_non_matching_and_waiting_entries_visible(
+    source: str, kind: str, status: str, reason: str
+) -> None:
+    from traceml_ai.aggregator.display_drivers.nicegui_sections import (
+        model_diagnostics_section as mds,
+    )
+
+    panel = {
+        "overall": _FakeText(),
+        "body": _FakeHtml(),
+        "hint": _FakeText(),
+    }
+    mds.update_model_diagnostics_section(
+        panel,
+        {
+            "overall_severity": "info",
+            "items": [
+                {
+                    "source": source,
+                    "kind": kind,
+                    "severity": "info",
+                    "status": status,
+                    "reason": reason,
+                }
+            ],
+        },
+    )
+
+    assert panel["hint"].text == ""
+    assert reason in panel["body"].content
+    assert panel["body"].content.count("class='diagrow'") == 1
+
+
+def test_diagnostics_uses_empty_state_when_only_step_memory_no_gpu() -> None:
+    from traceml_ai.aggregator.display_drivers.nicegui_sections import (
+        model_diagnostics_section as mds,
+    )
+
+    panel = {
+        "overall": _FakeText(),
+        "body": _FakeHtml(),
+        "hint": _FakeText(),
+    }
+    panel["overall"].text = "WARN"
+    panel["body"].content = "stale row"
+
+    mds.update_model_diagnostics_section(
+        panel,
+        {
+            "overall_severity": "info",
+            "items": [
+                {
+                    "source": "step_memory",
+                    "kind": "NO_GPU",
+                    "severity": "info",
+                    "status": "NO GPU",
+                    "reason": "No CUDA device detected.",
+                }
+            ],
+        },
+    )
+
+    assert panel["overall"].text == "NO DATA"
+    assert panel["body"].content == ""
+    assert panel["hint"].text == "Waiting for diagnostics"
+    assert theme.SEV["neutral"] in panel["overall"].styles[-1]
+
+
+def test_diagnostics_updates_reflect_payload_changes_for_step_memory() -> None:
+    from traceml_ai.aggregator.display_drivers.nicegui_sections import (
+        model_diagnostics_section as mds,
+    )
+
+    panel = {
+        "overall": _FakeText(),
+        "body": _FakeHtml(),
+        "hint": _FakeText(),
+    }
+    mds.update_model_diagnostics_section(
+        panel,
+        {
+            "overall_severity": "info",
+            "items": [
+                {
+                    "source": "step_time",
+                    "kind": "BALANCED",
+                    "severity": "info",
+                    "status": "BALANCED",
+                    "reason": "Step time is steady.",
+                },
+                {
+                    "source": "step_memory",
+                    "kind": "NO_GPU",
+                    "severity": "info",
+                    "status": "NO GPU",
+                    "reason": "No CUDA device detected.",
+                },
+            ],
+        },
+    )
+    assert "Step memory" not in panel["body"].content
+
+    mds.update_model_diagnostics_section(
+        panel,
+        {
+            "overall_severity": "warn",
+            "items": [
+                {
+                    "source": "step_time",
+                    "kind": "BALANCED",
+                    "severity": "info",
+                    "status": "BALANCED",
+                    "reason": "Step time is steady.",
+                },
+                {
+                    "source": "step_memory",
+                    "kind": "MEMORY_CREEP",
+                    "severity": "warn",
+                    "status": "MEMORY-CREEP",
+                    "reason": "Allocated GPU memory grows across steps.",
+                },
+            ],
+        },
+    )
+    assert "Step memory" in panel["body"].content
+    assert "MEMORY-CREEP" in panel["body"].content
+    assert panel["body"].content.count("class='diagrow'") == 2
+
+
+def _build_diagnostics(**kwargs):
+    from nicegui import ui
+
+    from traceml_ai.aggregator.display_drivers.nicegui_sections import (
+        model_diagnostics_section as mds,
+    )
+
+    with ui.element("div") as parent:
+        panel = mds.build_model_diagnostics_section(**kwargs)
+    return parent.default_slot.children[0], panel
+
+
+def test_diagnostics_rail_keeps_its_own_frame_by_default() -> None:
+    card, panel = _build_diagnostics()
+
+    assert "glass" in card.classes
+    assert "tml-diaggrid" not in panel["body"].classes
+
+
+def test_unframed_diagnostics_rail_lays_entries_in_the_grid() -> None:
+    from traceml_ai.aggregator.display_drivers.nicegui_sections import (
+        model_diagnostics_section as mds,
+    )
+
+    card, panel = _build_diagnostics(framed=False)
+    assert "glass" not in card.classes
+    assert "tml-diaggrid" in panel["body"].classes
+
+    step_time = {
+        "source": "step_time",
+        "severity": "warn",
+        "status": "INPUT-BOUND",
+        "reason": "Input wait is 80.0% of the typical CPU Step Time.",
+        "action": "Increase workers, prefetch, or storage throughput.",
+    }
+    step_memory = {
+        "source": "step_memory",
+        "severity": "info",
+        "kind": "BALANCED",
+        "status": "BALANCED",
+        "reason": "Allocated memory is flat across the window.",
+    }
+    cpu_only = {"source": "step_memory", "kind": "NO_GPU", "status": "NO GPU"}
+    rows = [
+        ({"overall_severity": "warn", "items": [step_time, step_memory]}, 2),
+        ({"overall_severity": "warn", "items": [step_time, cpu_only]}, 1),
+        ({"items": []}, 0),
+    ]
+    answers = []
+    hint_shown = []
+    for payload, _expected in rows:
+        mds.update_model_diagnostics_section(panel, payload)
+        answers.append(panel["body"].content.count("class='diagrow'"))
+        hint_shown.append(panel["hint"].visible)
+
+    # The same update fills the grid: one entry per visible item, with the
+    # CPU-only Step memory row still hidden.
+    assert answers == [expected for _payload, expected in rows]
+    assert panel["hint"].text == "Waiting for diagnostics"
+    # The empty hint keeps its padding, so it is hidden while entries show.
+    assert hint_shown == [False, False, True]
+
+
+def test_diagnostics_grid_has_two_columns_one_when_alone_or_narrow() -> None:
+    from traceml_ai.aggregator.display_drivers.nicegui_sections import theme
+
+    css = theme.head_html()
+
+    assert (
+        ".tml-diaggrid{display:grid; "
+        "grid-template-columns:repeat(2,minmax(0,1fr));"
+    ) in css
+    assert ".tml-diaggrid > .diagrow:only-child{grid-column:1 / -1;}" in css
+    assert (
+        "@media (max-width:720px){.tml-diaggrid"
+        "{grid-template-columns:minmax(0,1fr);}}"
+    ) in css
+    assert (
+        ".tml-diaggrid > .diagrow{min-width:0; overflow-wrap:anywhere;}" in css
+    )

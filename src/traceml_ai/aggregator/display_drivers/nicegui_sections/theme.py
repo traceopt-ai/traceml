@@ -133,6 +133,17 @@ body{{
 .ksub{{font-family:var(--mono); font-size:10px; color:var(--muted); margin-top:2px; min-height:13px;}}
 .diagrow{{display:flex; align-items:flex-start; gap:10px; padding:10px 0; border-top:1px solid rgba(17,24,39,0.07);}}
 .diagdot{{width:9px; height:9px; border-radius:999px; margin-top:5px; flex:none;}}
+/* Run panel: run information over Diagnostics in one frame, a divider between them. */
+.tml-runpanel{{display:flex; flex-direction:column; min-width:0;}}
+.tml-runpanel-part{{padding:14px 22px; min-width:0;}}
+.tml-runpanel-part + .tml-runpanel-part{{border-top:1px solid rgba(17,24,39,0.07); padding-bottom:16px;}}
+/* Diagnosis entries: up to two equal columns, top-aligned, each row as tall as
+   its content. One entry fills the row; more wrap into the next rows. One
+   column on a narrow screen. */
+.tml-diaggrid{{display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); column-gap:28px; align-items:start; min-width:0;}}
+.tml-diaggrid > .diagrow{{min-width:0; overflow-wrap:anywhere;}}
+.tml-diaggrid > .diagrow:only-child{{grid-column:1 / -1;}}
+@media (max-width:720px){{.tml-diaggrid{{grid-template-columns:minmax(0,1fr);}}}}
 .staleband{{font-family:var(--mono); font-size:11px; color:#b45309; background:rgba(239,108,0,0.10); border:1px solid rgba(239,108,0,0.22); padding:2px 9px; border-radius:999px;}}
 /* System block: estimator labels, per-GPU rows, disclosure header */
 .estlabel{{font-family:var(--mono); font-size:9.5px; letter-spacing:.06em; text-transform:uppercase; color:var(--muted);}}

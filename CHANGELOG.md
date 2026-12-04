@@ -26,6 +26,25 @@ which carry the full historical notes for versions predating this file.
 
 ## [0.5.2] - Unreleased
 
+- Run information and Diagnostics share one panel at the top of the
+  dashboard, so findings and next steps show without scrolling. Run
+  information takes the full width; Diagnostics sits under it, behind a
+  divider, with the Step time and Step memory summaries in two equal
+  columns that stack on a narrow screen. A single entry fills the width,
+  and each row is only as tall as its content, so neither part is stretched
+  to the other's height. The Step Memory chart keeps its own row, and a
+  `watch` session shows run information alone.
+
+- The dashboard's run header is compact and labelled: `Run:` (or `Session:`
+  for a watch session, `Unnamed run` for a generated id), `Data:` Waiting,
+  Updating or Delayed, and an `Execution:` line such as
+  `DDP · 4 processes · 1 node` that names a strategy only when one was
+  recorded. The script, profile, detected GPUs, observed duration, telemetry
+  coverage and last sample move into a collapsed Details section, and a
+  missing fact reads `unknown` instead of `0`. The summary path sits in a
+  read-only one-line field that starts at the file name, with a Copy button
+  that copies the complete path.
+
 - Fixed home-directory expansion in `logs_dir` values supplied through YAML,
   environment variables, CLI flags, or `traceml.init()`.
 
@@ -35,12 +54,6 @@ which carry the full historical notes for versions predating this file.
   host wall time and `gpu_ms` for CUDA event time. Other JSONL streams remain
   at version 1; internal records and other exporters are unchanged. See the
   [migration guide](docs/user_guide/live-export.md#migrating-from-schema-version-1).
-
-- The dashboard's Diagnostics card now sits beside run information at the
-  top, so findings and next steps show without scrolling. The two cards share
-  the row equally and stack, run information first, on narrow screens. Step
-  Memory takes its row alone, and a `watch` session keeps run information at
-  full width.
 
 - The dashboard's System card now shows CPU utilization, GPU power and GPU
   details as three independent collapsible sections. CPU utilization and GPU
