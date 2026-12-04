@@ -263,10 +263,11 @@ def test_native_sigsegv_keeps_native_evidence_and_finalizes(tmp_path):
     assert warning["reason"] == "ranks_disconnected", warning
     assert warning["finished_ranks"] == []
     assert warning["missing_ranks"] == [0]
+    warning_path = session_root / "aggregator" / "finalization_warning.json"
     assert (
-        "[TraceML] Telemetry degraded: finalization completed with warnings."
-        in result.stderr
-    )
+        "[TraceML] Telemetry degraded: rank 0 did not report finished. "
+        f"Details: {warning_path.resolve()}\n" in result.stderr
+    ), details
     payload = _assert_current_final_summary(session_root, manifest)
     # Rank 0's runtime sent telemetry before the crash, so this fails if the
     # runtime never started. Steps are not required: step telemetry leaves on

@@ -34,6 +34,7 @@ from traceml_ai.launcher.launch_config import (
     TorchrunLaunchConfig,
 )
 from traceml_ai.launcher.manifest import (
+    FINALIZATION_WARNING_NAME,
     collect_existing_artifacts,
     is_current_summary_artifact,
     node_artifact_dir,
@@ -81,6 +82,7 @@ from traceml_ai.runtime.settings import (
     DEFAULT_UI_MODE,
     resolve_on_missing_aggregator,
 )
+from traceml_ai.sdk.protocol import load_json_or_none
 from traceml_ai.utils.msgpack_codec import Decoder as MsgpackDecoder
 from traceml_ai.utils.torch_support import torch_available
 
@@ -378,11 +380,29 @@ def _derive_final_telemetry(
     return "complete", None, aggregator_exit_code
 
 
+def _finalization_warning_text(warning_path: Path) -> str:
+    """Say what a finalization warning artifact reports."""
+    warning = load_json_or_none(warning_path)
+    if not isinstance(warning, dict):
+        warning = {}
+    missing = warning.get("missing_ranks")
+    if isinstance(missing, list) and missing:
+        label = "rank" if len(missing) == 1 else "ranks"
+        ranks = ", ".join(str(rank) for rank in missing)
+        timed_out = warning.get("reason") == "timeout"
+        suffix = " before the finalization timeout" if timed_out else ""
+        return f"{label} {ranks} did not report finished{suffix}."
+    return str(
+        warning.get("message") or "finalization completed with warnings."
+    )
+
+
 def _print_telemetry_footer(
     status: str,
     reason: Optional[str],
     aggregator_exit_code: Optional[int],
     aggregator_stderr_path: Optional[Path] = None,
+    finalization_warning_path: Optional[Path] = None,
 ) -> None:
     """Print one factual telemetry line before the final training line."""
     if status == "complete":
@@ -405,7 +425,8 @@ def _print_telemetry_footer(
     elif reason == "summary_missing":
         message = "Telemetry failed: final summary was not produced."
     elif reason == "finalization_warning":
-        message = "Telemetry degraded: finalization completed with warnings."
+        detail = _finalization_warning_text(finalization_warning_path)
+        message = f"Telemetry degraded: {detail}"
     elif reason == "finalization_failed":
         suffix = (
             f" (exit code {aggregator_exit_code})"
@@ -416,7 +437,10 @@ def _print_telemetry_footer(
     else:
         message = f"Telemetry {status}."
 
-    if status != "complete" and aggregator_stderr_path is not None:
+    if reason == "finalization_warning":
+        # The aggregator's stderr log does not carry this warning.
+        message += f" Details: {finalization_warning_path}"
+    elif status != "complete" and aggregator_stderr_path is not None:
         message += f" Aggregator stderr: {aggregator_stderr_path}"
 
     print(f"[TraceML] {message}", file=sys.stderr, flush=True)
@@ -1501,6 +1525,7 @@ def launch_process(script_path: str, args: argparse.Namespace) -> None:
                     telemetry_reason,
                     aggregator_exit_code,
                     confirmed_aggregator_stderr_path,
+                    aggregator_dir / FINALIZATION_WARNING_NAME,
                 )
             _exit_with_training_outcome(
                 outcome,

@@ -24,6 +24,7 @@ from traceml_ai.launcher.commands import (
     _dashboard_access_box,
     _derive_final_telemetry,
     _launch_defaults_for_topology,
+    _print_telemetry_footer,
     _require_dashboard_dependencies,
     _resolve_serve_settings,
     launch_process,
@@ -3263,6 +3264,44 @@ def test_final_telemetry_precedence(inputs, expected) -> None:
         "summary_exists": True,
     }
     assert _derive_final_telemetry(**{**defaults, **inputs}) == expected
+
+
+@pytest.mark.parametrize(
+    ("warning", "expected"),
+    [
+        (
+            {"reason": "ranks_disconnected", "missing_ranks": [1]},
+            "rank 1 did not report finished.",
+        ),
+        (
+            {"reason": "timeout", "missing_ranks": [1, 3]},
+            "ranks 1, 3 did not report finished before the finalization "
+            "timeout.",
+        ),
+        (
+            {"reason": "export_incomplete", "message": "Export lost records."},
+            "Export lost records.",
+        ),
+        ({}, "finalization completed with warnings."),
+    ],
+)
+def test_finalization_warning_footer_names_cause_and_details_file(
+    tmp_path, capsys, warning, expected
+) -> None:
+    warning_path = tmp_path / "finalization_warning.json"
+    warning_path.write_text(json.dumps(warning), encoding="utf-8")
+
+    _print_telemetry_footer(
+        "degraded",
+        "finalization_warning",
+        0,
+        tmp_path / "process.stderr.log",
+        warning_path,
+    )
+
+    assert capsys.readouterr().err == (
+        f"[TraceML] Telemetry degraded: {expected} Details: {warning_path}\n"
+    )
 
 
 @pytest.mark.parametrize("value", ["0", "-1m", "bad", "nan", "inf"])
