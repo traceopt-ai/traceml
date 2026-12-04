@@ -59,6 +59,7 @@ def build_analysis_window_payload_from_connection(
         "duration_s": window.duration_s,
         "start_step": window.start_step,
         "end_step": window.end_step,
+        "warmup_steps_excluded": window.warmup_steps_excluded,
         "sections": sections,
     }
 

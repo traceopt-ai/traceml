@@ -302,6 +302,8 @@ def test_final_summary_aligns_sections_to_step_derived_time_window(
 
     assert window["start_step"] == 200
     assert window["end_step"] == 500
+    # Retention already left step 1 out, so no warm-up step is dropped.
+    assert window["warmup_steps_excluded"] == 0
     assert window["start_time_unix_ns"] == 1_200_000_000_000
     assert window["end_time_unix_ns"] == 3_000_000_000_000
     assert window["sections"]["step_time"]["samples"] == 301
@@ -449,6 +451,7 @@ def test_periodic_window_observes_nanosecond_step_memory(tmp_path) -> None:
     assert window.start_time_unix_ns == start_unix_ns
     assert window.end_time_unix_ns == end_unix_ns
     assert window.duration_s == 1.0
+    assert window.warmup_steps_excluded == 0
     assert (
         build_analysis_window_payload(str(db_path), window)["sections"][
             "step_memory"
@@ -479,6 +482,221 @@ def test_analysis_window_keeps_declared_rank_universe_after_pruning(
     assert window.anchor is None
     assert window.start_step is None
     assert window.end_step is None
+
+
+def _insert_steps(conn, steps, *, step_ms, first_step_ms=None) -> None:
+    for step in steps:
+        insert_step_time_sample(
+            conn,
+            row_id=step,
+            rank=0,
+            step=step,
+            ts=step * 6.0,
+            traced_step_time=(
+                first_step_ms
+                if step == 1 and first_step_ms is not None
+                else step_ms
+            ),
+        )
+
+
+def test_final_summary_leaves_the_first_step_out_of_every_section(
+    tmp_path,
+) -> None:
+    db_path = tmp_path / "warmup.db"
+    with summary_database(db_path) as conn:
+        # Step 1 is a 5 s compile step; steps 2-10 take 10 ms each.
+        _insert_steps(conn, range(1, 11), step_ms=10.0, first_step_ms=5000.0)
+        for step in range(1, 11):
+            insert_step_memory_sample(
+                conn,
+                row_id=step,
+                rank=0,
+                step=step,
+                ts=step * 6.0,
+                alloc=100.0,
+                reserved=200.0,
+            )
+        # One periodic sample per second, from 0 s to 60 s.
+        for index in range(61):
+            insert_system_sample(
+                conn,
+                row_id=index + 1,
+                rank=0,
+                ts=float(index),
+                gpu_available=False,
+                gpu_count=0,
+            )
+            insert_process_sample(
+                conn,
+                row_id=index + 1,
+                rank=0,
+                ts=float(index),
+                gpu_available=False,
+                gpu_count=0,
+            )
+
+    payload = build_summary_payload(str(db_path), history_retention_s=1800.0)
+    window = payload["analysis_window"]
+
+    assert window["warmup_steps_excluded"] == 1
+    assert window["start_step"] == 2
+    assert window["end_step"] == 10
+    # Step 2 runs from the end of step 1 (6 s) to the end of step 10 (60 s).
+    assert window["start_time_unix_ns"] == 6_000_000_000
+    assert window["end_time_unix_ns"] == 60_000_000_000
+    assert window["sections"]["step_time"]["samples"] == 9
+    assert window["sections"]["step_memory"]["samples"] == 9
+    assert window["sections"]["system"]["samples"] == 55
+    assert window["sections"]["process"]["samples"] == 55
+    for section in ("system", "process", "step_time", "step_memory"):
+        metadata = payload[section]["metadata"]
+        assert metadata["analysis_start_step"] == 2
+        assert metadata["analysis_start_time_unix_ns"] == 6_000_000_000
+    assert payload["step_time"]["metadata"]["samples"] == 9
+    average = payload["step_time"]["global"]["average"]
+    assert average["traced_step_time_ms"] == pytest.approx(10.0)
+
+
+def test_analysis_window_keeps_the_only_completed_step(tmp_path) -> None:
+    db_path = tmp_path / "one-step.db"
+    with summary_database(db_path) as conn:
+        _insert_steps(conn, [1], step_ms=10.0)
+
+    with closing(sqlite3.connect(db_path)) as connection:
+        window = resolve_analysis_window(connection, retention_s=1800.0)
+
+    assert window.warmup_steps_excluded == 0
+    assert window.start_step == 1
+    assert window.end_step == 1
+
+
+def test_analysis_window_keeps_one_step_when_warmup_covers_all(
+    tmp_path,
+) -> None:
+    db_path = tmp_path / "two-steps.db"
+    with summary_database(db_path) as conn:
+        _insert_steps(conn, [1, 2], step_ms=10.0)
+
+    with closing(sqlite3.connect(db_path)) as connection:
+        window = resolve_analysis_window(
+            connection, retention_s=1800.0, warmup_steps=5
+        )
+
+    assert window.warmup_steps_excluded == 1
+    assert window.start_step == 2
+    assert window.end_step == 2
+    assert window.start_time_unix_ns == 6_000_000_000
+
+
+def test_analysis_window_leaves_out_several_warmup_steps(tmp_path) -> None:
+    db_path = tmp_path / "two-warmup.db"
+    with summary_database(db_path) as conn:
+        _insert_steps(conn, range(1, 11), step_ms=10.0)
+
+    with closing(sqlite3.connect(db_path)) as connection:
+        window = resolve_analysis_window(
+            connection, retention_s=1800.0, warmup_steps=2
+        )
+
+    assert window.warmup_steps_excluded == 2
+    assert window.start_step == 3
+    # Step 3 begins where step 2 ended.
+    assert window.start_time_unix_ns == 12_000_000_000
+
+
+def test_analysis_window_skips_to_the_next_common_step_after_a_gap(
+    tmp_path,
+) -> None:
+    db_path = tmp_path / "gap.db"
+    with summary_database(db_path) as conn:
+        # Steps 2-49 are not common to every rank, so only 1, 50, 51 count.
+        _insert_steps(conn, [1, 50, 51], step_ms=10.0)
+
+    with closing(sqlite3.connect(db_path)) as connection:
+        window = resolve_analysis_window(connection, retention_s=1800.0)
+
+    assert window.warmup_steps_excluded == 1
+    assert window.start_step == 50
+    # Time bounds are the ones the window had before the exclusion.
+    assert window.start_time_unix_ns == 6_000_000_000
+
+
+def test_leaving_out_one_step_keeps_the_time_bounds(tmp_path) -> None:
+    db_path = tmp_path / "time-bounds.db"
+    with summary_database(db_path) as conn:
+        _insert_steps(conn, range(1, 6), step_ms=10.0)
+
+    with closing(sqlite3.connect(db_path)) as connection:
+        default = resolve_analysis_window(connection, retention_s=1800.0)
+        without = resolve_analysis_window(
+            connection, retention_s=1800.0, warmup_steps=0
+        )
+
+    assert (default.start_step, without.start_step) == (2, 1)
+    assert default.start_time_unix_ns == without.start_time_unix_ns
+    assert default.end_time_unix_ns == without.end_time_unix_ns
+
+
+@pytest.mark.parametrize("warmup_steps", [0, 1])
+def test_analysis_window_never_counts_a_step_zero_as_warmup(
+    tmp_path, warmup_steps
+) -> None:
+    db_path = tmp_path / "step-zero.db"
+    with summary_database(db_path) as conn:
+        insert_step_time_sample(
+            conn, row_id=100, rank=0, step=0, ts=1.0, traced_step_time=10.0
+        )
+        _insert_steps(conn, [1, 2], step_ms=10.0)
+
+    with closing(sqlite3.connect(db_path)) as connection:
+        window = resolve_analysis_window(
+            connection, retention_s=1800.0, warmup_steps=warmup_steps
+        )
+
+    assert window.warmup_steps_excluded == 0
+    assert window.start_step == 0
+
+
+@pytest.mark.parametrize(
+    "steps",
+    [
+        # History pruned past the first step: step 5 is not a warm-up step.
+        range(5, 11),
+        # A resumed run whose counter was set past the first step.
+        range(5001, 5011),
+    ],
+)
+def test_analysis_window_excludes_nothing_without_the_first_step(
+    tmp_path, steps
+) -> None:
+    db_path = tmp_path / "no-first-step.db"
+    with summary_database(db_path) as conn:
+        _insert_steps(conn, steps, step_ms=10.0)
+
+    with closing(sqlite3.connect(db_path)) as connection:
+        window = resolve_analysis_window(connection, retention_s=1800.0)
+
+    assert window.warmup_steps_excluded == 0
+    assert window.start_step == steps[0]
+    assert window.start_time_unix_ns == round(steps[0] * 6.0 * 1e9)
+
+
+def test_analysis_window_excludes_nothing_when_warmup_is_zero(
+    tmp_path,
+) -> None:
+    db_path = tmp_path / "no-warmup.db"
+    with summary_database(db_path) as conn:
+        _insert_steps(conn, range(1, 11), step_ms=10.0)
+
+    with closing(sqlite3.connect(db_path)) as connection:
+        window = resolve_analysis_window(
+            connection, retention_s=1800.0, warmup_steps=0
+        )
+
+    assert window.warmup_steps_excluded == 0
+    assert window.start_step == 1
+    assert window.start_time_unix_ns == 6_000_000_000
 
 
 def test_failed_system_section_leaves_gpus_observed_unknown():

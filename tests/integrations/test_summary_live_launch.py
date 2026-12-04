@@ -95,4 +95,5 @@ def test_in_training_summary_is_regenerated_until_ranks_finish(tmp_path):
     )
 
     assert second > first
-    assert second == shutdown == 2 * _STEPS
+    # The report leaves the first (warm-up) step out.
+    assert second == shutdown == 2 * _STEPS - 1
