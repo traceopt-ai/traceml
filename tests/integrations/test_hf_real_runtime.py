@@ -148,7 +148,8 @@ def test_hf_cpu_reaches_real_runtime_sqlite_and_summary(
     assert metadata["training_latest_step"] == _EXPECTED_STEPS
     assert metadata["global_ranks_seen"] == 1
     assert metadata["global_ranks_used"] == 1
-    assert window["steps_analyzed"] == _EXPECTED_STEPS
+    # The final report leaves the first (warm-up) step out.
+    assert window["steps_analyzed"] == _EXPECTED_STEPS - 1
     assert window["diagnosis_clock"] == "cpu"
 
     for metric in (

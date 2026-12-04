@@ -17,6 +17,11 @@ from traceml_ai.telemetry.retention import (
     parse_history_retention,
 )
 
+# Leading completed steps left out of the report window. The first step of a
+# run usually carries one-off costs (torch.compile, cuDNN autotuning, lazy
+# allocations) that would otherwise dominate the averages of a short run.
+DEFAULT_WARMUP_STEPS = 1
+
 
 @dataclass(frozen=True, slots=True)
 class AnalysisWindow:
@@ -28,6 +33,7 @@ class AnalysisWindow:
     end_time_unix_ns: Optional[int] = None
     start_step: Optional[int] = None
     end_step: Optional[int] = None
+    warmup_steps_excluded: int = 0
 
     @property
     def duration_s(self) -> Optional[float]:
@@ -40,15 +46,36 @@ def resolve_analysis_window(
     connection: sqlite3.Connection,
     *,
     retention_s: float = DEFAULT_HISTORY_RETENTION_S,
+    warmup_steps: int = DEFAULT_WARMUP_STEPS,
 ) -> AnalysisWindow:
-    """Resolve one completed-step window, with a periodic-data fallback."""
+    """Resolve one completed-step window, with a periodic-data fallback.
+
+    Completed steps 1..``warmup_steps`` are left out, but the window always
+    keeps at least one step. Completed steps are numbered from one, so these
+    are the first steps of the process. When history retention has already
+    removed them, or a resumed run set its counter past them, nothing is
+    left out. The time bounds that System and Process use start at the end
+    of the last left-out step, where the first kept step began, so with one
+    step left out they are the same as without the exclusion.
+    """
     retention = parse_history_retention(retention_s)
     steps = _common_completed_steps(connection)
     if steps:
         end_step, end_time_unix_ns = steps[-1]
         cutoff = end_time_unix_ns - round(retention * 1_000_000_000)
         selected = [item for item in steps if item[1] >= cutoff]
-        start_step, start_time_unix_ns = selected[0]
+        start_time_unix_ns = selected[0][1]
+        # Steps are sorted, so the left-out steps are a leading prefix.
+        excluded = 0
+        while (
+            excluded < len(selected) - 1
+            and 1 <= selected[excluded][0] <= warmup_steps
+        ):
+            excluded += 1
+        if excluded:
+            # The kept steps run from the end of the last left-out step.
+            start_time_unix_ns = selected[excluded - 1][1]
+        start_step = selected[excluded][0]
         return AnalysisWindow(
             retention_s=retention,
             anchor="step_time",
@@ -56,6 +83,7 @@ def resolve_analysis_window(
             end_time_unix_ns=end_time_unix_ns,
             start_step=start_step,
             end_step=end_step,
+            warmup_steps_excluded=excluded,
         )
 
     bounds = _periodic_bounds(connection, retention_s=retention)

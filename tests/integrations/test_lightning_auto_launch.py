@@ -218,7 +218,8 @@ def test_lightning_launcher_two_rank_auto_attachment(tmp_path):
     step_time = summary["step_time"]
     assert step_time["metadata"]["global_ranks_seen"] == 2
     assert step_time["metadata"]["global_ranks_used"] == 2
-    assert step_time["global"]["window"]["steps_analyzed"] == 2
+    # Two steps, less the first (warm-up) step the report leaves out.
+    assert step_time["global"]["window"]["steps_analyzed"] == 1
     assert set(step_time["groups"]["rows"]) == {"0", "1"}
     for metric in ("forward_ms", "backward_ms", "optimizer_ms"):
         assert step_time["global"]["average"][metric] > 0

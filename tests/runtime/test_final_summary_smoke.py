@@ -262,7 +262,8 @@ guard:
     assert step_time["metadata"]["global_ranks_seen"] == 2
     assert step_time["metadata"]["global_ranks_used"] == 2
     assert set(step_time["groups"]["rows"]) == {"0", "1"}
-    assert step_time["global"]["window"]["steps_analyzed"] == 20
+    # 20 steps, less the first (warm-up) step the report leaves out.
+    assert step_time["global"]["window"]["steps_analyzed"] == 19
 
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     assert manifest["status"] == "completed"

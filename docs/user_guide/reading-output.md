@@ -217,6 +217,15 @@ use GPU time for its phases, and Step Time stays unavailable because Input
 Wait is absent. The selected clock is shown as `diagnosis_clock` in JSON and
 in the live-output footer.
 
+The end-of-run report leaves out the first completed step, which usually
+carries one-off costs such as `torch.compile` or cuDNN autotuning. Step Time
+and Step Memory start at step 2, and System and Process keep their time range,
+which already starts where step 1 ended. A run with a single completed step
+keeps it. Nothing is left out
+when history retention has already pruned step 1 or the run set its step
+counter past it. `analysis_window.warmup_steps_excluded` in
+`final_summary.json` gives the number of steps left out.
+
 ```text
 Step Time = Input Wait + Traced Step Time
 Residual = Traced Step Time − H2D − Forward − Backward − Optimizer
@@ -921,8 +930,10 @@ Use this panel when:
 <summary>Aligned windows, selected ranks, and rendering</summary>
 
 The final report resolves one interval from the latest
-optimizer step completed across all observed ranks. System and Process query
-that same timestamp interval, while Step Memory uses the same step bounds.
+optimizer step completed across all observed ranks, leaving out the first
+completed step as described in the Step Time glossary. System and Process
+query that same timestamp interval, while Step Memory uses the same step
+bounds.
 Their sample counts can differ because their sampling rates differ.
 Run and Watch share the same 156-column System/Process layout. Run also shows
 Step Timing, Step Memory, and a diagnostic `Verdict`/`Why`/`Next`. Watch omits

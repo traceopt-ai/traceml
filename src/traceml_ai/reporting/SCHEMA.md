@@ -44,6 +44,7 @@ Sections:
     "duration_s": null,
     "start_step": null,
     "end_step": null,
+    "warmup_steps_excluded": 0,
     "sections": {
       "system": {
         "samples": 0,
@@ -98,7 +99,10 @@ Sections:
 `analysis_window` is resolved once for the complete report. When Step Time is
 available, its latest optimizer step completed on every observed rank is the
 anchor; all common completed steps from the preceding retention duration set
-the snapped timestamp and step bounds. System and Process use those inclusive
+the snapped timestamp and step bounds. Step 1 is left out of those steps as a
+warm-up step unless it is the only one; `warmup_steps_excluded` counts the
+steps left out, and is `0` when retention already removed step 1 or no step
+is numbered 1. System and Process use those inclusive
 timestamp bounds, and Step Memory uses the same inclusive step bounds. Without
 Step Time, the latest System/Process timestamp anchors a time-only window and
 the step bounds remain `null`.
