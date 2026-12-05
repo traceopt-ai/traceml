@@ -10,10 +10,38 @@ from __future__ import annotations
 
 import math
 import sqlite3
-from dataclasses import dataclass, field
-from typing import Dict, Iterable, Optional
+from dataclasses import dataclass, field, replace
+from typing import Any, Dict, Iterable, Optional
 
 from traceml_ai.measurements.window import AnalysisWindow
+
+
+def positive(value: Any) -> Optional[float]:
+    """A number above zero, or None."""
+    try:
+        out = float(value)
+    except (TypeError, ValueError):
+        return None
+    return out if out > 0.0 else None
+
+
+def gpu_reported(row: Any) -> bool:
+    """Whether a GPU row contains a positive hardware-capacity signal.
+
+    The current sampler writes ``None`` when NVML cannot read a device.
+    Older traces may contain an all-zero placeholder for the same state;
+    neither form is a measurement of 0 W, 0 C, or 0 GiB.
+
+    ``row`` is either a mapping-style row (``dict``, ``sqlite3.Row``) or a
+    ``_GpuRow``. Every System surface that aggregates GPU rows uses this
+    one predicate: the final summary here, and the dashboard and terminal
+    renderers, which re-export it from ``renderers.system.common``.
+    """
+    if isinstance(row, _GpuRow):
+        mem_total, power_limit = row.mem_total_bytes, row.power_limit_w
+    else:
+        mem_total, power_limit = row["mem_total_bytes"], row["power_limit_w"]
+    return positive(mem_total) is not None or positive(power_limit) is not None
 
 
 @dataclass
@@ -494,20 +522,42 @@ def _gpu_rows(
         params,
     ).fetchall()
     return [
-        _GpuRow(
-            global_rank=row[0],
-            node_rank=row[1],
-            seq=row[2],
-            gpu_idx=int(row[3]),
-            util=row[4],
-            mem_used_bytes=row[5],
-            mem_total_bytes=row[6],
-            temperature_c=row[7],
-            power_usage_w=row[8],
-            power_limit_w=row[9],
+        _without_unreported_readings(
+            _GpuRow(
+                global_rank=row[0],
+                node_rank=row[1],
+                seq=row[2],
+                gpu_idx=int(row[3]),
+                util=row[4],
+                mem_used_bytes=row[5],
+                mem_total_bytes=row[6],
+                temperature_c=row[7],
+                power_usage_w=row[8],
+                power_limit_w=row[9],
+            )
         )
         for row in rows
     ]
+
+
+def _without_unreported_readings(row: _GpuRow) -> _GpuRow:
+    """Clear the readings of a GPU row that never reported.
+
+    An older trace's all-zero placeholder then reads like the current
+    sampler's NULL row: the GPU stays listed, its readings are absent,
+    and the optional averages skip it instead of counting 0% and 0 C.
+    """
+    if gpu_reported(row):
+        return row
+    return replace(
+        row,
+        util=None,
+        mem_used_bytes=None,
+        mem_total_bytes=None,
+        temperature_c=None,
+        power_usage_w=None,
+        power_limit_w=None,
+    )
 
 
 def _load_cluster_summary(

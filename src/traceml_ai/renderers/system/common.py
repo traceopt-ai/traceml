@@ -15,14 +15,16 @@ missing GPU rows consistently. Rolling-series policy remains in
 from dataclasses import dataclass
 from typing import Any, Dict, Optional
 
+# One definition, shared with the final summary. ``measurements`` sits below
+# the renderers, so the predicate lives there and is re-exported here.
+from traceml_ai.measurements.system import gpu_reported, positive
 
-def positive(value: Any) -> Optional[float]:
-    """A number above zero, or None."""
-    try:
-        out = float(value)
-    except (TypeError, ValueError):
-        return None
-    return out if out > 0.0 else None
+__all__ = [
+    "SystemCLISnapshot",
+    "gpu_reported",
+    "positive",
+    "reading",
+]
 
 
 def reading(value: Any) -> Optional[float]:
@@ -32,9 +34,9 @@ def reading(value: Any) -> Optional[float]:
     difference from ``positive`` is that 0.0 is a real reading here: a
     device can genuinely sit at 0% or 0 W, and only absence is None.
 
-    Lives here for the same reason ``gpu_reported`` does: the dashboard
-    computer and the terminal computer read the same rows, and a
-    coercion applied on one of them is half an answer.
+    Lives here because the dashboard computer and the terminal computer
+    read the same rows, and a coercion applied on one of them is half an
+    answer.
     ``SystemCLIClusterBuilder`` still carries its own equivalent, which
     is already correct and is left alone rather than folded in here,
     because its ``except`` is broader and proving that equivalence is
@@ -46,24 +48,6 @@ def reading(value: Any) -> Optional[float]:
         return float(value)
     except (TypeError, ValueError):
         return None
-
-
-def gpu_reported(row: Any) -> bool:
-    """Whether a GPU row contains a positive hardware-capacity signal.
-
-    The current sampler writes ``None`` when NVML cannot read a device.
-    Older traces may contain an all-zero placeholder for the same state;
-    neither form is a measurement of 0 W, 0 C, or 0 GiB.
-
-    Lives here rather than in one computer because BOTH System surfaces
-    aggregate the same rows: the dashboard and the terminal card. When it
-    existed in only one of them, the terminal card averaged a failed
-    device in as a real zero and reported a healthy four-GPU host at 75%.
-    """
-    return (
-        positive(row["mem_total_bytes"]) is not None
-        or positive(row["power_limit_w"]) is not None
-    )
 
 
 @dataclass(frozen=True)
