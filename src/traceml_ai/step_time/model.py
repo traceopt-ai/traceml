@@ -119,9 +119,11 @@ class StepTimeRepositorySnapshot:
 class StepTimeValues:
     """Typed timing values for one step or one rank-window average.
 
-    The phase fields use the clock selected for the complete analysis window.
-    ``step_time_ms`` is the selected-clock outer duration and
-    ``traced_step_time_ms`` is the selected-clock inner trace envelope.
+    The phase fields use the clock of the view they belong to. That is the
+    window clock for ``StepTimeStepFacts.values`` and for rank averages, and
+    the named clock for ``StepTimeStepFacts.cpu`` and ``.gpu``.
+    ``step_time_ms`` is the outer duration and ``traced_step_time_ms`` is the
+    inner trace envelope, both on the view's clock.
     Clock-qualified fields preserve both aggregate clocks independently.
     ``None`` means the signal was unavailable; a measured zero remains
     ``0.0``.
@@ -150,10 +152,22 @@ class StepTimeValues:
 
 @dataclass(frozen=True, slots=True)
 class StepTimeStepFacts:
-    """Canonical selected-clock facts for one aligned training step."""
+    """Canonical facts for one aligned training step.
+
+    ``values`` use the clock selected for the window. ``cpu`` and ``gpu``
+    hold the same step computed on one clock, with the same derived values
+    and occurrence rule. A GPU window carries both; a CPU window carries
+    ``cpu`` only, because its GPU clock is incomplete. ``None`` means the
+    window does not carry that clock. A carried view can still hold
+    ``None`` fields where that clock did not measure a signal. The
+    ``*_cpu_ms`` and ``*_gpu_ms`` aggregate fields keep their own clock in
+    every view.
+    """
 
     step: int
     values: StepTimeValues
+    cpu: Optional[StepTimeValues] = None
+    gpu: Optional[StepTimeValues] = None
 
 
 @dataclass(frozen=True, slots=True)
