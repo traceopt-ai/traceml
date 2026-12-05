@@ -20,13 +20,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 import pytest
 
 from traceml_ai.reporting.primary_diagnosis import build_primary_diagnosis
-from traceml_ai.reporting.terminal_card.common import (
-    format_duration,
-    format_scope,
-)
 from traceml_ai.reporting.terminal_card.card import (
-    CardDoc,
-    Span,
     STYLE_BOLD,
     STYLE_CRIT,
     STYLE_DIM,
@@ -34,9 +28,15 @@ from traceml_ai.reporting.terminal_card.card import (
     STYLE_OK,
     STYLE_PLAIN,
     STYLE_WARN,
+    CardDoc,
+    Span,
     build_summary_card,
     card_to_ansi,
     card_to_plain,
+)
+from traceml_ai.reporting.terminal_card.common import (
+    format_duration,
+    format_scope,
 )
 
 _ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
@@ -875,6 +875,36 @@ def run_step_timing_incomplete() -> CardDoc:
         step_time=_step_time_single(
             diagnosis=incomplete,
             steps_analyzed=None,
+        ),
+        step_memory=_step_memory_single(None, None),
+        meta=_meta(run_name="quickstart"),
+        duration_s=4.0,
+        artifact_hint="logs/quickstart/final_summary.json",
+    )
+
+
+def run_step_timing_incomplete_with_durations() -> CardDoc:
+    """run x single GPU, no input wait, so no total Step Time."""
+    incomplete = _issue(
+        "INCOMPLETE_DATA",
+        "INCOMPLETE DATA",
+        summary="Missing timing signals prevent a reliable diagnosis.",
+        action="Instrument the missing phases.",
+        evidence={"missing_signals": ["input_wait"]},
+    )
+    return _card(
+        profile="run",
+        system=_system_single(),
+        process=_NORMAL_PROCESS,
+        step_time=_step_time_single(
+            diagnosis=incomplete,
+            steps_analyzed=280,
+            step_time_ms=None,
+            input_wait_ms=None,
+            traced_step_time_ms=48.0,
+            forward_ms=12.5,
+            backward_ms=25.0,
+            optimizer_ms=6.0,
         ),
         step_memory=_step_memory_single(None, None),
         meta=_meta(run_name="quickstart"),
@@ -1845,6 +1875,9 @@ CASES = {
     "run_cpu_only_input_bound": run_cpu_only_input_bound,
     "run_not_enough_step_data": run_not_enough_step_data,
     "run_step_timing_incomplete": run_step_timing_incomplete,
+    "run_step_timing_incomplete_with_durations": (
+        run_step_timing_incomplete_with_durations
+    ),
     "run_multi_input_straggler": run_multi_input_straggler,
     "run_multi_healthy": run_multi_healthy,
     "run_single_gpu_on_shared_host": run_single_gpu_on_shared_host,
@@ -1876,6 +1909,7 @@ SINGLE_MACHINE_CASES = (
     "run_cpu_only_input_bound",
     "run_not_enough_step_data",
     "run_step_timing_incomplete",
+    "run_step_timing_incomplete_with_durations",
     "run_single_gpu_on_shared_host",
     "run_measured_zero_and_null",
     "run_unmeasured_resource_sections",
@@ -2082,6 +2116,34 @@ GOLDENS = {
 |                                                                                                                                                          |
 |                                                               ||  STEP MEMORY: BALANCED                                                                  |
 |                                                               ||                                                                                         |
+|                                                                                                                                                          |
+|  SYSTEM METRICS: NORMAL                                       ||  PROCESS METRICS: NORMAL                                                                |
+|                                                               ||                                                                                         |
+|                                                               ||                                                                                         |
+|                                                               ||                       avg                                                               |
+|                                                               ||  CPU capacity         14%                                                               |
+|                                                               ||  RSS used             2.9 GiB (10%)                                                     |
+|                                                               ||  CUDA allocated       2.7 GiB                                                           |
+|                                                               ||  CUDA reserved        3.0 GiB (20%)                                                     |
+|                                                                                                                                                          |
+|                                                                                                                                                          |
+|  Full evidence: logs/quickstart/final_summary.json  (--html-report)                                                                                      |
++----------------------------------------------------------------------------------------------------------------------------------------------------------+""",
+    "run_step_timing_incomplete_with_durations": """\
++----------------------------------------------------------------------------------------------------------------------------------------------------------+
+|  TraceML Run Summary                                                                                                                                     |
+|  quickstart · 1 rank · 1 GPU observed · 280 common steps · 4.0s                                                                                          |
++----------------------------------------------------------------------------------------------------------------------------------------------------------+
+|                                                                                                                                                          |
+|  Verdict: INSUFFICIENT STEP-TIME DATA                                                                                                                    |
+|  Why: Missing timing signals: input_wait.                                                                                                                |
+|  Next: Instrument the missing phases; the Step Time section lists the missing signal names.                                                              |
+|                                                                                                                                                          |
+|  STEP TIMING (Window Average), GPU Clock                      ||  STEP MEMORY: BALANCED                                                                  |
+|  Traced Step Time     48.0 ms                                 ||                                                                                         |
+|  ├─ Forward           12.5 ms                                 ||                                                                                         |
+|  ├─ Backward          25.0 ms                                 ||                                                                                         |
+|  └─ Optimizer          6.0 ms                                 ||                                                                                         |
 |                                                                                                                                                          |
 |  SYSTEM METRICS: NORMAL                                       ||  PROCESS METRICS: NORMAL                                                                |
 |                                                               ||                                                                                         |

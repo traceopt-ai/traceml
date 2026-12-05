@@ -368,13 +368,26 @@ class StepTimingRow:
     is_cause: bool
 
 
+# Rows shown when total Step Time is unavailable, for example when no
+# DataLoader fetch was traced so Input Wait is unknown. Traced Step Time
+# is then the root, and no row is a share of a total.
+_PARTIAL_TREE_ROWS: Tuple[Tuple[str, str, int], ...] = (
+    ("Traced Step Time", "traced_step_time_ms", 0),
+    ("Compute", "compute_ms", 1),
+    ("H2D", "h2d_ms", 1),
+    ("Residual", "residual_ms", 1),
+)
+
+
 @dataclass(frozen=True)
 class StepTimingTree:
     """The Run step-timing tree read from one coherent stored source.
 
     ``rows`` is empty when ``error`` names why no source was selected, or
-    when the selected source has no positive Step Time. ``clock`` is the
-    raw stored diagnosis clock, ``CPU`` or ``GPU``.
+    when the selected source has neither a positive Step Time nor a
+    positive Traced Step Time. ``clock`` is the raw stored diagnosis
+    clock, ``CPU`` or ``GPU``. ``total_ms`` is the Step Time that shares
+    are taken of, or ``None`` when only Traced Step Time was measured.
     """
 
     rows: Tuple[StepTimingRow, ...]
@@ -382,6 +395,7 @@ class StepTimingTree:
     clock: str
     error: Optional[str]
     dataloader_fetch_ms: Optional[float]
+    total_ms: Optional[float] = None
 
 
 def _compute_child_rows(
@@ -415,7 +429,10 @@ def _compute_child_rows(
 
 
 def _tree_rows(
-    primary: Mapping[str, Any], source: Mapping[str, Any]
+    primary: Mapping[str, Any],
+    source: Mapping[str, Any],
+    *,
+    partial: bool = False,
 ) -> List[StepTimingRow]:
     """Return the timing tree rows in terminal order, cause marked."""
     values = {
@@ -424,7 +441,7 @@ def _tree_rows(
     }
     total = values.get("step_time_ms")
     if total is None or total <= 0.0:
-        return []
+        return _partial_tree_rows(source) if partial else []
 
     kind = str(primary.get("kind") or "")
     present = [
@@ -469,16 +486,74 @@ def _tree_rows(
     return rows
 
 
+def _partial_tree_rows(source: Mapping[str, Any]) -> List[StepTimingRow]:
+    """Return the measured rows below Traced Step Time, without a cause.
+
+    Used when total Step Time is unavailable. Input Wait stays unknown and
+    is not shown; no phase is marked as the cause.
+    """
+    root = _source_float(source, "traced_step_time_ms")
+    if root is None or root <= 0.0:
+        return []
+    present = [
+        (label, metric, depth, value)
+        for label, metric, depth in _PARTIAL_TREE_ROWS
+        if (value := _source_float(source, metric)) is not None
+    ]
+    has_compute = any(metric == "compute_ms" for _l, metric, _d, _v in present)
+    if not has_compute:
+        # Without Compute, its measured phases are direct children.
+        present.extend(
+            (label, metric, 1, value)
+            for label, metric in (
+                ("Forward", "forward_ms"),
+                ("Backward", "backward_ms"),
+                ("Optimizer", "optimizer_ms"),
+            )
+            if (value := _source_float(source, metric)) is not None
+        )
+    last_by_depth: Dict[int, str] = {}
+    for _label, metric, depth, _value in present:
+        last_by_depth[depth] = metric
+
+    rows: List[StepTimingRow] = []
+    for label, metric, depth, value in present:
+        rows.append(
+            StepTimingRow(
+                label=label,
+                metric=metric,
+                depth=depth,
+                glyph=_tree_glyph(depth, last_by_depth.get(depth) == metric),
+                value_ms=value,
+                is_cause=False,
+            )
+        )
+        if metric == "compute_ms":
+            rows.extend(
+                _compute_child_rows(
+                    source,
+                    later_sibling=any(
+                        m in ("h2d_ms", "residual_ms")
+                        for _l, m, _d, _v in present
+                    ),
+                )
+            )
+    return rows
+
+
 def step_timing_tree(
     primary: Mapping[str, Any],
     step_time_summary: Mapping[str, Any],
     *,
     multi: bool,
+    partial: bool = False,
 ) -> StepTimingTree:
     """Select the Run timing source once and return its drawn tree.
 
     Shared by the terminal card and the compact tracker card, so both state
     the same rows, order, selection and cause from the stored payload.
+    With ``partial``, a source without Step Time still returns its
+    measured rows under Traced Step Time, as the terminal card shows them.
     """
     source, row_identity, error = _timing_source(
         step_time_summary, multi=multi
@@ -488,12 +563,17 @@ def step_timing_tree(
         if multi
         else "Window Average"
     )
+    rows = () if error else tuple(_tree_rows(primary, source, partial=partial))
+    total = (
+        rows[0].value_ms if rows and rows[0].metric == "step_time_ms" else None
+    )
     return StepTimingTree(
-        rows=() if error else tuple(_tree_rows(primary, source)),
+        rows=rows,
         selection=selection,
         clock=clock_label(step_time_summary),
         error=error,
         dataloader_fetch_ms=_source_float(source, "dataloader_fetch_cpu_ms"),
+        total_ms=total,
     )
 
 
@@ -521,15 +601,17 @@ def build_run_step_time_pane(
 ) -> CardDoc:
     """Build the Run Step Timing pane from the selected stored timing row."""
     doc = CardDoc(width=width)
-    tree = step_timing_tree(primary, step_time_summary, multi=multi)
+    tree = step_timing_tree(
+        primary, step_time_summary, multi=multi, partial=True
+    )
     if tree.error:
         doc.wrapped(tree.error, style=STYLE_DIM)
         return doc
     if not tree.rows:
         return doc
 
-    # The first row is always Step Time: rows exist only when it is positive.
-    total = tree.rows[0].value_ms
+    # Shares are left out when only Traced Step Time was measured.
+    total = tree.total_ms
     culprit_style = severity_style(primary.get("severity"))
     doc.text(f"STEP TIMING ({tree.selection}), {tree.clock} Clock", STYLE_BOLD)
 

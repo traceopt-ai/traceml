@@ -132,3 +132,44 @@ def test_unmeasured_or_zero_step_time_draws_no_rows(step_time_ms) -> None:
     tree = step_timing_tree({"kind": "INPUT_BOUND"}, section, multi=False)
     assert tree.rows == ()
     assert tree.error is None
+
+
+def test_tree_without_step_time_shows_traced_step_time_and_phases() -> None:
+    section = _section()
+    average = section["global"]["average"]
+    average.update(
+        step_time_ms=None, input_wait_ms=None, traced_step_time_ms=40.0
+    )
+    tree = step_timing_tree(
+        {"kind": "INSUFFICIENT_STEP_TIME_DATA"},
+        section,
+        multi=False,
+        partial=True,
+    )
+    assert tree.total_ms is None
+    assert [row.glyph + row.label for row in tree.rows] == [
+        "Traced Step Time",
+        "├─ Compute",
+        "│  ├─ Forward",
+        "│  ├─ Backward",
+        "│  └─ Optimizer",
+        "└─ Residual",
+    ]
+    assert not any(row.is_cause for row in tree.rows)
+
+
+def test_tree_without_step_or_traced_step_time_is_empty() -> None:
+    section = _section()
+    section["global"]["average"].update(step_time_ms=None, input_wait_ms=None)
+    tree = step_timing_tree({}, section, multi=False, partial=True)
+    assert tree.rows == ()
+    assert tree.total_ms is None
+
+
+def test_tree_without_step_time_is_empty_unless_partial() -> None:
+    section = _section()
+    average = section["global"]["average"]
+    average.update(
+        step_time_ms=None, input_wait_ms=None, traced_step_time_ms=40.0
+    )
+    assert step_timing_tree({}, section, multi=False).rows == ()

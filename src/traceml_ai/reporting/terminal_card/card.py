@@ -74,6 +74,7 @@ from traceml_ai.reporting.terminal_card.step_memory import (
 from traceml_ai.reporting.terminal_card.step_time import (
     build_run_step_time_pane,
     run_why_and_next,
+    step_timing_tree,
 )
 from traceml_ai.reporting.terminal_card.system import (
     build_system_pane,
@@ -392,6 +393,12 @@ def _append_run_body(
     """Append the Run body inside the public header/footer frame."""
     why, action = run_why_and_next(primary, step_time_summary)
     degraded = str(primary.get("kind") or "") == "INSUFFICIENT_STEP_TIME_DATA"
+    # Without a diagnosis, still show the durations the summary measured.
+    show_timing = not degraded or bool(
+        step_timing_tree(
+            primary, step_time_summary, multi=multi, partial=True
+        ).rows
+    )
     system_pane, process_pane = _build_resource_panes(
         system_summary=system_summary,
         process_summary=process_summary,
@@ -417,7 +424,7 @@ def _append_run_body(
         step_memory_summary=step_memory_summary,
         meta=meta,
         multi=multi,
-        show_timing=not degraded,
+        show_timing=show_timing,
     )
     doc.blank()
 
