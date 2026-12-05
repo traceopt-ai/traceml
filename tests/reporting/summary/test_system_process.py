@@ -300,6 +300,64 @@ def test_system_section_reports_scoped_multinode_primary_issue(tmp_path):
     assert payload["global"]["worst"]["gpu_temp_c"]["idx"] == "1"
 
 
+def test_system_measurements_skip_an_unreported_gpu_placeholder(tmp_path):
+    # Older traces store a failed NVML read as an all-zero row. It is not a
+    # GPU idling at 0% and 0 C, so it must not pull the averages down.
+    db_path = tmp_path / "system_unreported_gpu.db"
+    with summary_database(db_path) as conn:
+        insert_system_sample(
+            conn,
+            row_id=1,
+            rank=0,
+            ts=10.0,
+            gpu_available=True,
+            gpu_count=2,
+            gpu_samples=(
+                {
+                    "gpu_idx": 0,
+                    "util": 80.0,
+                    "mem_used_bytes": 5.0,
+                    "mem_total_bytes": 10.0,
+                    "temperature_c": 45.0,
+                    "power_usage_w": 120.0,
+                    "power_limit_w": 300.0,
+                },
+                {
+                    "observed_timestamp_unix_ns": 10,
+                    "gpu_idx": 1,
+                    "util": 0.0,
+                    "mem_used_bytes": 0.0,
+                    "mem_total_bytes": 0.0,
+                    "temperature_c": 0.0,
+                    "power_usage_w": 0.0,
+                    "power_limit_w": 0.0,
+                },
+            ),
+        )
+
+    with closing(sqlite3.connect(db_path)) as connection:
+        data = read_system_measurements(connection)
+
+    aggregate = data.cluster.aggregate
+    assert aggregate.gpu_util_avg_percent == 80.0
+    assert aggregate.gpu_temp_avg_c == 45.0
+    assert aggregate.gpu_mem_avg_bytes == 5.0
+    assert aggregate.gpu_power_avg_w == 120.0
+
+    per_gpu = data.cluster.nodes["0"].per_gpu
+    assert per_gpu[0].util_avg_percent == 80.0
+    assert per_gpu[0].temp_avg_c == 45.0
+    # The placeholder GPU stays visible, but as unavailable, not as zeros.
+    unreported = per_gpu[1]
+    assert unreported.util_avg_percent is None
+    assert unreported.util_peak_percent is None
+    assert unreported.mem_avg_bytes is None
+    assert unreported.mem_total_bytes is None
+    assert unreported.temp_avg_c is None
+    assert unreported.power_avg_w is None
+    assert unreported.power_limit_w is None
+
+
 def test_system_measurements_use_selected_time_window(tmp_path):
     db_path = tmp_path / "system_latest.db"
     timestamp_s = 1_792_336_915.3680508
