@@ -132,3 +132,77 @@ def test_unmeasured_or_zero_step_time_draws_no_rows(step_time_ms) -> None:
     tree = step_timing_tree({"kind": "INPUT_BOUND"}, section, multi=False)
     assert tree.rows == ()
     assert tree.error is None
+
+
+def test_incomplete_data_without_step_time_draws_traced_step_tree() -> None:
+    section = _section(clock="gpu")
+    section["diagnosis"] = {"kind": "INCOMPLETE_DATA"}
+    section["global"]["average"]["step_time_ms"] = None
+    section["global"]["average"]["input_wait_ms"] = None
+    section["global"]["average"]["traced_step_time_ms"] = 40.0
+    primary = {
+        "kind": "INSUFFICIENT_STEP_TIME_DATA",
+        "evidence": {"step_time_status": "INCOMPLETE DATA"},
+    }
+
+    tree = step_timing_tree(primary, section, multi=False)
+
+    assert tree.error is None
+    assert tree.clock == "GPU"
+    assert tree.rows == (
+        StepTimingRow(
+            "Traced Step Time", "traced_step_time_ms", 0, "", 40.0, False
+        ),
+        StepTimingRow("Compute", "compute_ms", 1, "├─ ", 30.0, False),
+        StepTimingRow("Forward", "forward_ms", 2, "│  ├─ ", 10.0, False),
+        StepTimingRow("Backward", "backward_ms", 2, "│  ├─ ", 15.0, False),
+        StepTimingRow("Optimizer", "optimizer_ms", 2, "│  └─ ", 5.0, False),
+        StepTimingRow("Residual", "residual_ms", 1, "└─ ", 10.0, False),
+    )
+
+
+def test_incomplete_data_without_envelopes_draws_flat_phases() -> None:
+    section = _section()
+    section["diagnosis"] = {"kind": "INCOMPLETE_DATA"}
+    section["global"]["average"]["step_time_ms"] = None
+    section["global"]["average"]["traced_step_time_ms"] = None
+    section["global"]["average"]["residual_ms"] = None
+    primary = {
+        "kind": "INSUFFICIENT_STEP_TIME_DATA",
+        "evidence": {"step_time_status": "INCOMPLETE DATA"},
+    }
+
+    tree = step_timing_tree(primary, section, multi=False)
+
+    assert [row.glyph + row.label for row in tree.rows] == [
+        "Input Wait",
+        "Compute",
+        "├─ Forward",
+        "├─ Backward",
+        "└─ Optimizer",
+    ]
+
+
+def test_incomplete_data_multi_rank_selects_traced_step_median() -> None:
+    section = _section(clock="gpu")
+    section["diagnosis"] = {"kind": "INCOMPLETE_DATA"}
+    section["global"]["median"] = {
+        "step_time_ms": {"value": None, "idx": None},
+        "traced_step_time_ms": {"value": 40.0, "idx": "1"},
+    }
+    section["groups"]["rows"]["1"]["metrics"]["step_time_ms"] = None
+    section["groups"]["rows"]["1"]["metrics"]["input_wait_ms"] = None
+    section["groups"]["rows"]["1"]["metrics"]["traced_step_time_ms"] = 40.0
+    primary = {
+        "kind": "INSUFFICIENT_STEP_TIME_DATA",
+        "evidence": {"step_time_status": "INCOMPLETE DATA"},
+    }
+
+    tree = step_timing_tree(primary, section, multi=True)
+
+    assert tree.error is None
+    assert tree.selection == "Median R1/N0"
+    assert tree.rows[0] == StepTimingRow(
+        "Traced Step Time", "traced_step_time_ms", 0, "", 40.0, False
+    )
+    assert all(row.metric != "input_wait_ms" for row in tree.rows)
