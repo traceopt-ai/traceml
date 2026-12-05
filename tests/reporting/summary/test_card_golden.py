@@ -883,6 +883,125 @@ def run_step_timing_incomplete() -> CardDoc:
     )
 
 
+def test_step_timing_incomplete_shows_available_durations() -> None:
+    """Incomplete timing still displays measured durations without shares."""
+    incomplete = _issue(
+        "INCOMPLETE_DATA",
+        "INCOMPLETE DATA",
+        summary="Missing timing signals prevent a reliable diagnosis: input_wait.",
+        action=(
+            "Instrument the missing phases; the Step Time section lists "
+            "the missing signal names."
+        ),
+        evidence={"missing_signals": ["input_wait"]},
+    )
+    text = card_to_plain(
+        _card(
+            profile="run",
+            system=_system_single(),
+            process=_NORMAL_PROCESS,
+            step_time=_step_time_single(
+                diagnosis=incomplete,
+                steps_analyzed=280,
+                step_time_ms=None,
+                input_wait_ms=None,
+                traced_step_time_ms=72.0,
+                compute_ms=68.0,
+                h2d_ms=0.4,
+                residual_ms=3.6,
+                forward_ms=24.0,
+                backward_ms=38.0,
+                optimizer_ms=6.0,
+            ),
+            step_memory=_step_memory_single(2.9e9, 3.2e9),
+            meta=_meta(run_name="cached_batch"),
+            duration_s=20.2,
+            artifact_hint="logs/cached_batch/final_summary.json",
+        )
+    )
+
+    assert "Verdict: INSUFFICIENT STEP-TIME DATA" in text
+    assert "Why: Missing timing signals: input_wait." in text
+    assert (
+        "Next: Instrument the missing phases; the Step Time section lists "
+        "the missing signal names." in text
+    )
+    assert "STEP TIMING (Window Average), GPU Clock" in text
+    assert "Traced Step Time     72.0 ms" in text
+    assert "├─ Compute           68.0 ms" in text
+    assert "│  ├─ Forward        24.0 ms" in text
+    assert "│  ├─ Backward       38.0 ms" in text
+    assert "│  └─ Optimizer       6.0 ms" in text
+    assert "├─ H2D                0.4 ms" in text
+    assert "└─ Residual           3.6 ms" in text
+    upper_block = text.split("SYSTEM METRICS:", 1)[0]
+    timing_pane = "\n".join(
+        line.split("||", 1)[0]
+        for line in upper_block.splitlines()
+        if "||" in line
+    )
+    assert "Input Wait" not in timing_pane
+    assert not re.search(r"(?<!Traced )Step Time\b", timing_pane)
+    assert "%" not in timing_pane
+    assert "n/a" not in timing_pane
+
+
+def test_step_timing_incomplete_promotes_partial_compute_phases() -> None:
+    """Missing optimizer still surfaces measured Forward/Backward durations."""
+    incomplete = _issue(
+        "INCOMPLETE_DATA",
+        "INCOMPLETE DATA",
+        summary=(
+            "Missing timing signals prevent a reliable diagnosis: "
+            "input_wait, optimizer_step."
+        ),
+        action=(
+            "Instrument the missing phases; the Step Time section lists "
+            "the missing signal names."
+        ),
+        evidence={"missing_signals": ["input_wait", "optimizer_step"]},
+    )
+    text = card_to_plain(
+        _card(
+            profile="run",
+            system=_system_single(),
+            process=_NORMAL_PROCESS,
+            step_time=_step_time_single(
+                diagnosis=incomplete,
+                steps_analyzed=60,
+                step_time_ms=None,
+                input_wait_ms=None,
+                traced_step_time_ms=72.0,
+                compute_ms=None,
+                h2d_ms=None,
+                residual_ms=None,
+                forward_ms=24.0,
+                backward_ms=38.0,
+                optimizer_ms=None,
+            ),
+            step_memory=_step_memory_single(2.9e9, 3.2e9),
+            meta=_meta(run_name="no_opt"),
+            duration_s=10.0,
+            artifact_hint="logs/no_opt/final_summary.json",
+        )
+    )
+
+    assert "Verdict: INSUFFICIENT STEP-TIME DATA" in text
+    assert "Why: Missing timing signals: input_wait, optimizer_step." in text
+    assert "Traced Step Time     72.0 ms" in text
+    assert "├─ Forward           24.0 ms" in text
+    assert "└─ Backward          38.0 ms" in text
+    upper_block = text.split("SYSTEM METRICS:", 1)[0]
+    timing_pane = "\n".join(
+        line.split("||", 1)[0]
+        for line in upper_block.splitlines()
+        if "||" in line
+    )
+    assert "Compute" not in timing_pane
+    assert "Optimizer" not in timing_pane
+    assert "%" not in timing_pane
+
+
 def run_multi_input_straggler() -> CardDoc:
     """run x multi rank, input straggler on rank 0."""
     node_ranks = {0: 0, 1: 0, 2: 1, 3: 1}
