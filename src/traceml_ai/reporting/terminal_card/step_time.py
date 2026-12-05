@@ -55,13 +55,22 @@ STRAGGLER_KINDS = frozenset(
     }
 )
 
-# Timing tree rows: (label, metric, depth). Depth drives the tree glyph.
-_TREE_ROWS: Tuple[Tuple[str, str, int], ...] = (
-    ("Step Time", "step_time_ms", 0),
-    ("Input Wait", "input_wait_ms", 1),
-    ("Compute", "compute_ms", 1),
-    ("H2D", "h2d_ms", 1),
-    ("Residual", "residual_ms", 1),
+_COMPUTE_CHILD_SPECS: Tuple[Tuple[str, str], ...] = (
+    ("Forward", "forward_ms"),
+    ("Backward", "backward_ms"),
+    ("Optimizer", "optimizer_ms"),
+)
+_TRACED_CHILD_SPECS: Tuple[Tuple[str, str], ...] = (
+    ("H2D", "h2d_ms"),
+    ("Residual", "residual_ms"),
+)
+_DISPLAY_METRICS: Tuple[str, ...] = (
+    "step_time_ms",
+    "input_wait_ms",
+    "traced_step_time_ms",
+    "compute_ms",
+    *(metric for _label, metric in _COMPUTE_CHILD_SPECS),
+    *(metric for _label, metric in _TRACED_CHILD_SPECS),
 )
 _CULPRIT_METRIC_BY_KIND = {
     "INPUT_BOUND": "input_wait_ms",
@@ -217,6 +226,36 @@ def _why_generic_straggler(
     )
 
 
+def is_incomplete_step_time(
+    primary: Mapping[str, Any],
+    step_time_summary: Mapping[str, Any],
+) -> bool:
+    """Return whether Step Time reports incomplete timing signals."""
+    primary_kind = str(primary.get("kind") or "").strip().upper()
+    if primary_kind == "INSUFFICIENT_STEP_TIME_DATA":
+        status = (
+            str(
+                as_mapping(primary.get("evidence")).get("step_time_status")
+                or ""
+            )
+            .replace("_", " ")
+            .strip()
+            .upper()
+        )
+        if status == "INCOMPLETE DATA":
+            return True
+        if status in {"NO DATA", "WARMUP"}:
+            return False
+    elif primary_kind:
+        return False
+    diag_kind = (
+        str(section_diagnosis(step_time_summary).get("kind") or "")
+        .strip()
+        .upper()
+    )
+    return diag_kind == "INCOMPLETE_DATA"
+
+
 def format_run_why(
     primary: Mapping[str, Any], step_time_summary: Mapping[str, Any]
 ) -> str:
@@ -254,13 +293,7 @@ def format_run_why(
         return "The measured Step Time phases did not identify a material bottleneck."
     if kind == "INSUFFICIENT_STEP_TIME_DATA":
         evidence = as_mapping(primary.get("evidence"))
-        status = (
-            str(evidence.get("step_time_status") or "")
-            .replace("_", " ")
-            .strip()
-            .upper()
-        )
-        if status == "INCOMPLETE DATA":
+        if is_incomplete_step_time(primary, step_time_summary):
             missing = [
                 str(name).strip()
                 for name in as_sequence(
@@ -290,13 +323,18 @@ def run_why_and_next(
 
 
 def _timing_source(
-    step_time_summary: Mapping[str, Any], *, multi: bool
+    step_time_summary: Mapping[str, Any],
+    *,
+    multi: bool,
+    incomplete: bool = False,
 ) -> Tuple[Mapping[str, Any], Mapping[str, Any], Optional[str]]:
     """Return one coherent timing source, its identity, and an error.
 
     A distributed card selects the rank indexed by median Step Time once and
-    reads every displayed phase from that row. It never combines independent
-    per-metric medians into a synthetic median-rank row.
+    reads every displayed phase from that row. When incomplete timing lacks
+    outer Step Time, it falls back to the row indexed by median Traced Step
+    Time. It never combines independent per-metric medians into a synthetic
+    median-rank row.
     """
     if not multi:
         return (
@@ -310,7 +348,31 @@ def _timing_source(
     median_point = point(step_time_summary, "median", "step_time_ms")
     idx = median_point.get("idx")
     if as_float(median_point.get("value")) is None or idx is None:
-        return {}, {}, "STEP TIMING unavailable: no median rank was selected."
+        if not incomplete:
+            return (
+                {},
+                {},
+                "STEP TIMING unavailable: no median rank was selected.",
+            )
+        traced_point = point(
+            step_time_summary, "median", "traced_step_time_ms"
+        )
+        idx = traced_point.get("idx")
+        if as_float(traced_point.get("value")) is None or idx is None:
+            has_any_metric = any(
+                as_float(as_mapping(row.get("metrics")).get(metric))
+                is not None
+                for raw_row in group_rows(step_time_summary).values()
+                for row in (as_mapping(raw_row),)
+                for metric in _DISPLAY_METRICS
+            )
+            if not has_any_metric:
+                return {}, {}, None
+            return (
+                {},
+                {},
+                "STEP TIMING unavailable: no median rank was selected.",
+            )
     row = group_row(step_time_summary, idx)
     metrics = as_mapping(row.get("metrics"))
     row_identity = as_mapping(row.get("identity"))
@@ -373,8 +435,8 @@ class StepTimingTree:
     """The Run step-timing tree read from one coherent stored source.
 
     ``rows`` is empty when ``error`` names why no source was selected, or
-    when the selected source has no positive Step Time. ``clock`` is the
-    raw stored diagnosis clock, ``CPU`` or ``GPU``.
+    when the selected source has no displayable timing durations. ``clock``
+    is the raw stored diagnosis clock, ``CPU`` or ``GPU``.
     """
 
     rows: Tuple[StepTimingRow, ...]
@@ -385,19 +447,14 @@ class StepTimingTree:
 
 
 def _compute_child_rows(
-    source: Mapping[str, Any], *, later_sibling: bool
+    source: Mapping[str, Any], *, depth: int, ancestor: str
 ) -> List[StepTimingRow]:
     """Return coherent Forward/Backward/Optimizer rows below Compute."""
     children: List[Tuple[str, str, float]] = []
-    for label, metric in (
-        ("Forward", "forward_ms"),
-        ("Backward", "backward_ms"),
-        ("Optimizer", "optimizer_ms"),
-    ):
+    for label, metric in _COMPUTE_CHILD_SPECS:
         value = _source_float(source, metric)
         if value is not None:
             children.append((label, metric, value))
-    ancestor = "│  " if later_sibling else "   "
     rows: List[StepTimingRow] = []
     for index, (label, metric, value) in enumerate(children):
         branch = "└─ " if index == len(children) - 1 else "├─ "
@@ -405,7 +462,7 @@ def _compute_child_rows(
             StepTimingRow(
                 label=label,
                 metric=metric,
-                depth=2,
+                depth=depth,
                 glyph=f"{ancestor}{branch}",
                 value_ms=value,
                 is_cause=False,
@@ -414,36 +471,83 @@ def _compute_child_rows(
     return rows
 
 
+def _tree_row_specs(
+    source: Mapping[str, Any], *, incomplete: bool
+) -> Tuple[Tuple[str, str, int], ...]:
+    """Return ordered (label, metric, depth) specs for complete or incomplete data."""
+    step_time = _source_float(source, "step_time_ms")
+    traced_step_time = _source_float(source, "traced_step_time_ms")
+    compute = _source_float(source, "compute_ms")
+
+    if step_time is not None and step_time > 0.0:
+        specs: List[Tuple[str, str, int]] = [
+            ("Step Time", "step_time_ms", 0),
+            ("Input Wait", "input_wait_ms", 1),
+        ]
+        if compute is not None:
+            specs.append(("Compute", "compute_ms", 1))
+        elif incomplete:
+            specs.extend(
+                (label, metric, 1) for label, metric in _COMPUTE_CHILD_SPECS
+            )
+        specs.extend(
+            (label, metric, 1) for label, metric in _TRACED_CHILD_SPECS
+        )
+        return tuple(specs)
+
+    if not incomplete:
+        return ()
+
+    specs = [("Input Wait", "input_wait_ms", 0)]
+    if traced_step_time is not None and traced_step_time > 0.0:
+        specs.append(("Traced Step Time", "traced_step_time_ms", 0))
+        child_depth = 1
+    else:
+        child_depth = 0
+
+    if compute is not None:
+        specs.append(("Compute", "compute_ms", child_depth))
+    else:
+        specs.extend(
+            (label, metric, child_depth)
+            for label, metric in _COMPUTE_CHILD_SPECS
+        )
+    specs.extend(
+        (label, metric, child_depth) for label, metric in _TRACED_CHILD_SPECS
+    )
+    return tuple(specs)
+
+
 def _tree_rows(
-    primary: Mapping[str, Any], source: Mapping[str, Any]
+    primary: Mapping[str, Any],
+    source: Mapping[str, Any],
+    *,
+    incomplete: bool = False,
 ) -> List[StepTimingRow]:
     """Return the timing tree rows in terminal order, cause marked."""
-    values = {
-        metric: _source_float(source, metric)
-        for _label, metric, _depth in _TREE_ROWS
-    }
-    total = values.get("step_time_ms")
-    if total is None or total <= 0.0:
+    specs = _tree_row_specs(source, incomplete=incomplete)
+    if not specs:
         return []
 
+    values = {metric: _source_float(source, metric) for _, metric, _ in specs}
     kind = str(primary.get("kind") or "")
     present = [
         (label, metric, depth)
-        for label, metric, depth in _TREE_ROWS
+        for label, metric, depth in specs
         if values.get(metric) is not None
     ]
     last_by_depth: Dict[int, str] = {}
     for _label, metric, depth in present:
         last_by_depth[depth] = metric
 
-    culprit_metric = _CULPRIT_METRIC_BY_KIND.get(kind)
+    culprit_metric = None if incomplete else _CULPRIT_METRIC_BY_KIND.get(kind)
     if kind in STRAGGLER_KINDS:
         # A diagnosed straggler is not a phase on the median Step Time row.
         # Its culprit/victim evidence is already stated in Why.
         culprit_metric = None
 
     rows: List[StepTimingRow] = []
-    for label, metric, depth in present:
+    for index, (label, metric, depth) in enumerate(present):
         rows.append(
             StepTimingRow(
                 label=label,
@@ -457,13 +561,18 @@ def _tree_rows(
             )
         )
         if metric == "compute_ms":
+            later_sibling = any(
+                sibling_depth == depth
+                for _l, _m, sibling_depth in present[index + 1 :]
+            )
+            ancestor = (
+                "" if depth == 0 else ("│  " if later_sibling else "   ")
+            )
             rows.extend(
                 _compute_child_rows(
                     source,
-                    later_sibling=any(
-                        values.get(name) is not None
-                        for name in ("h2d_ms", "residual_ms")
-                    ),
+                    depth=depth + 1,
+                    ancestor=ancestor,
                 )
             )
     return rows
@@ -480,8 +589,9 @@ def step_timing_tree(
     Shared by the terminal card and the compact tracker card, so both state
     the same rows, order, selection and cause from the stored payload.
     """
+    incomplete = is_incomplete_step_time(primary, step_time_summary)
     source, row_identity, error = _timing_source(
-        step_time_summary, multi=multi
+        step_time_summary, multi=multi, incomplete=incomplete
     )
     selection = (
         _median_rank_selection(step_time_summary, row_identity)
@@ -489,7 +599,11 @@ def step_timing_tree(
         else "Window Average"
     )
     return StepTimingTree(
-        rows=() if error else tuple(_tree_rows(primary, source)),
+        rows=(
+            ()
+            if error
+            else tuple(_tree_rows(primary, source, incomplete=incomplete))
+        ),
         selection=selection,
         clock=clock_label(step_time_summary),
         error=error,
@@ -501,7 +615,9 @@ def _tree_row_text(
     label: str, *, ms_text: str, share: str, suffix: Optional[str]
 ) -> str:
     """Assemble one fixed-column timing tree row."""
-    text = f"{label:<{_TREE_LABEL_WIDTH}}{ms_text} ms  {share:>4}"
+    text = f"{label:<{_TREE_LABEL_WIDTH}}{ms_text} ms"
+    if share:
+        text = f"{text}  {share:>4}"
     if suffix:
         text = f"{text}  {suffix}"
     return text
@@ -528,8 +644,11 @@ def build_run_step_time_pane(
     if not tree.rows:
         return doc
 
-    # The first row is always Step Time: rows exist only when it is positive.
-    total = tree.rows[0].value_ms
+    # Only complete Step Time provides a valid denominator for phase shares.
+    total = next(
+        (row.value_ms for row in tree.rows if row.metric == "step_time_ms"),
+        None,
+    )
     culprit_style = severity_style(primary.get("severity"))
     doc.text(f"STEP TIMING ({tree.selection}), {tree.clock} Clock", STYLE_BOLD)
 
@@ -561,6 +680,7 @@ __all__ = [
     "StepTimingTree",
     "build_run_step_time_pane",
     "format_run_why",
+    "is_incomplete_step_time",
     "run_why_and_next",
     "step_timing_tree",
 ]
