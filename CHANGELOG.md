@@ -7,6 +7,11 @@ which carry the full historical notes for versions predating this file.
 
 ## [Unreleased]
 
+- When ranks do not report finished, the `traceml run` telemetry line now
+  names the missing ranks and points at `aggregator/finalization_warning.json`
+  instead of the aggregator stderr log. Other finalization warnings show their
+  message there too.
+
 - Added `Dockerfile.gpu`, a CUDA variant of the demo image for hosts with the
   NVIDIA Container Toolkit. The README shows how to build and run it.
 
