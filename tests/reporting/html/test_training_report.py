@@ -436,6 +436,66 @@ def test_insufficient_data_card_uses_info_tier_and_claims_no_share(
     assert "Step timing not available." in out
 
 
+def test_incomplete_data_card_shows_available_traced_durations(
+    make_payload, make_section
+) -> None:
+    incomplete_primary = {
+        "kind": "INSUFFICIENT_STEP_TIME_DATA",
+        "status": "INSUFFICIENT STEP-TIME DATA",
+        "severity": "info",
+        "section": "step_time",
+        "scope": "performance",
+        "summary": (
+            "Step timing is missing phase signals, so no reliable "
+            "performance diagnosis is available."
+        ),
+        "action": (
+            "Instrument the missing phases; the Step Time section lists "
+            "the missing signal names."
+        ),
+        "evidence": {
+            "type": "insufficient_data",
+            "step_time_status": "INCOMPLETE DATA",
+        },
+    }
+    average = dict(
+        _INPUT_BOUND_AVERAGE,
+        step_time_ms=None,
+        input_wait_ms=None,
+        traced_step_time_ms=72.0,
+        compute_ms=68.0,
+        forward_ms=24.0,
+        backward_ms=38.0,
+        optimizer_ms=6.0,
+        residual_ms=4.0,
+    )
+    payload = _payload(
+        make_payload,
+        make_section,
+        primary=incomplete_primary,
+        average=average,
+    )
+    payload["step_time"]["diagnosis"] = {
+        "kind": "INCOMPLETE_DATA",
+        "status": "INCOMPLETE DATA",
+        "severity": "info",
+        "evidence": {"missing_signals": ["input_wait"]},
+    }
+    out = render_training_report(payload)
+
+    assert 'class="chip info">INSUFFICIENT STEP-TIME DATA</span>' in out
+    assert "Missing timing signals: input_wait." in out
+    assert _tree(out) == [
+        ("Traced Step Time", "72.0&thinsp;ms"),
+        ("├─ Compute", "68.0&thinsp;ms"),
+        ("│  ├─ Forward", "24.0&thinsp;ms"),
+        ("│  ├─ Backward", "38.0&thinsp;ms"),
+        ("│  └─ Optimizer", "6.0&thinsp;ms"),
+        ("└─ Residual", "4.0&thinsp;ms"),
+    ]
+    assert "%" not in _text(out)
+
+
 def test_card_without_primary_diagnosis_shows_neutral_chip_only(
     make_payload,
 ) -> None:
