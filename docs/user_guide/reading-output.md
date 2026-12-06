@@ -99,6 +99,19 @@ not prove an input bottleneck.
 Read the diagnosis together with its evidence. A memory trend hint or a
 single utilization percentage is not the complete diagnosis.
 
+When computed, trend percentages compare the earlier and recent averages
+within the selected window. Each endpoint uses 10% of usable measurements,
+rounded up, with at least two measurements per average. The default minimum
+is 10 measurements, so the first estimate compares the first two with the
+last two. The calculation does not apply additional warmup trimming or
+select a different history range.
+
+Memory diagnosis also checks the existing middle range, 45–55%, before
+reporting growth. A positive endpoint percentage alone is not a memory-creep
+finding. Diagnosis requirements can be higher than the calculation minimum.
+Short windows remain sensitive to individual measurements; this comparison
+does not establish continuous growth or statistical confidence.
+
 ## Find the saved report
 
 ```text

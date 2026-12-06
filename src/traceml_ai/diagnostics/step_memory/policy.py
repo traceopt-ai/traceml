@@ -5,7 +5,6 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Optional
 
-from traceml_ai.analytics.trends import TrendBands
 from traceml_ai.diagnostics.trends import TrendConfig
 
 
@@ -30,10 +29,7 @@ class StepMemoryDiagnosisThresholds:
     require_mid_ge_baseline: bool = True
 
     trend: TrendConfig = field(
-        default_factory=lambda: TrendConfig(
-            min_points=50,
-            bands=TrendBands(warmup_frac=0.0),
-        )
+        default_factory=lambda: TrendConfig(min_points=50)
     )
 
 
