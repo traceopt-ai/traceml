@@ -28,6 +28,7 @@ class StepMemoryDiagnosisThresholds:
     require_recent_gt_mid: bool = True
     require_mid_ge_baseline: bool = True
 
+    # Share the trend bands; keep memory's 50-step minimum and middle checks.
     trend: TrendConfig = field(
         default_factory=lambda: TrendConfig(min_points=50)
     )
