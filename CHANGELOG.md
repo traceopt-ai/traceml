@@ -7,6 +7,28 @@ which carry the full historical notes for versions predating this file.
 
 ## [Unreleased]
 
+- Trend calculation now compares the first and last 10% of the caller's
+  selected window, rounded up with at least two observations per endpoint,
+  and defaults to a minimum of 10 usable observations. It no longer applies
+  an additional warmup trim or history limit. This makes the live Step Time
+  trend usable within its 100-step window. Calculations behind the dashboard
+  Step Memory `TREND` tile and Diagnostics `trend` percentage also become
+  eligible from 10 observations instead of 222; dashboard formatting is
+  unchanged. Memory growth diagnosis retains its 50-step minimum and
+  middle-band checks, but its earlier reference changes from
+  15–25% to 0–10%, so findings near existing growth thresholds can change.
+
+- **Breaking (advanced Python trend helpers):** The exported types in
+  `traceml_ai.analytics.trends` no longer accept or expose
+  `TrendBands.warmup_frac`, `TrendComputationConfig.history_limit`, or
+  `TrendEvidence.points_seen` and `TrendEvidence.truncated`. Compatibility
+  exports in `traceml_ai.diagnostics.trends`, including the `TrendConfig`
+  alias, are affected too. Select the analysis range and exclude any startup
+  observations before calling the trend helper. Read `TrendEvidence.points_used`
+  for the number of finite
+  observations analyzed; track original counts or truncation at the call
+  site if needed. The stable instrumentation API is unchanged.
+
 - When ranks do not report finished, the `traceml run` telemetry line now
   names the missing ranks and points at `aggregator/finalization_warning.json`
   instead of the aggregator stderr log. Other finalization warnings show their

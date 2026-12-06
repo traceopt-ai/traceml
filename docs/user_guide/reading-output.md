@@ -99,6 +99,30 @@ not prove an input bottleneck.
 Read the diagnosis together with its evidence. A memory trend hint or a
 single utilization percentage is not the complete diagnosis.
 
+When computed, trend percentages compare the earlier and recent averages
+within the selected window. Each endpoint uses 10% of usable measurements,
+rounded up, with at least two measurements per average. The default minimum
+is 10 measurements, so the first estimate compares the first two with the
+last two. The calculation does not apply additional warmup trimming or
+select a different history range.
+
+The calculations behind the dashboard Step Memory `TREND` tile and Diagnostics
+`trend` percentage use this default minimum of 10 usable observations.
+Memory growth diagnosis still requires 50 completed steps and
+checks the existing middle range, 45–55%, before reporting growth. Its
+earlier reference also changes from 15–25% to 0–10%, so findings near existing
+growth thresholds can change. A positive endpoint percentage alone is not
+a memory-creep finding.
+
+Dashboard formatting is unchanged: unavailable trends still fall back to
+`0%`. The Step Memory tile also formats the fractional change directly, so
+a computed `0.10` (10%) currently displays as `+0%`; the Diagnostics `trend`
+percentage applies the conversion correctly. These display issues remain
+follow-up work under [#382](https://github.com/traceopt-ai/traceml/issues/382).
+
+Short windows remain sensitive to individual measurements; this comparison
+does not establish continuous growth or statistical confidence.
+
 ## Find the saved report
 
 ```text
