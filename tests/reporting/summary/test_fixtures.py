@@ -41,6 +41,9 @@ SECTION_KEYS = {
     "card",
 }
 
+# Since schema 2.1 Step Time may add this block when Step Time was measured.
+STEP_TIME_OPTIONAL_KEYS = {"distributions"}
+
 GLOBAL_KEYS = {
     "index_by",
     "window",
@@ -146,8 +149,13 @@ def test_step_totals_use_completed_counter_not_retained_window(
         )
 
 
-def _assert_section_shape(payload: dict, *, group_by: str) -> None:
-    assert set(payload) == SECTION_KEYS
+def _assert_section_shape(
+    payload: dict,
+    *,
+    group_by: str,
+    optional_keys: frozenset[str] | set[str] = frozenset(),
+) -> None:
+    assert SECTION_KEYS <= set(payload) <= SECTION_KEYS | set(optional_keys)
     assert set(payload["metadata"]) == METADATA_KEYS
     assert set(payload["diagnosis"]) == ISSUE_KEYS
     assert isinstance(payload["issues"], list)
@@ -271,6 +279,7 @@ def test_summary_sections_handle_empty_tables_with_stable_schema(
     _assert_section_shape(
         results["step_time"].payload,
         group_by="global_rank",
+        optional_keys=STEP_TIME_OPTIONAL_KEYS,
     )
     _assert_section_shape(
         results["step_memory"].payload,
@@ -332,7 +341,12 @@ def test_summary_sections_cover_single_rank_gpu_run(tmp_path: Path) -> None:
     assert system["global"]["average"]["gpu_util_percent"] is not None
     _assert_section_shape(system, group_by="node_rank")
     _assert_section_shape(process, group_by="global_rank")
-    _assert_section_shape(step_time, group_by="global_rank")
+    _assert_section_shape(
+        step_time,
+        group_by="global_rank",
+        optional_keys=STEP_TIME_OPTIONAL_KEYS,
+    )
+    assert step_time["distributions"]["step_time_ms"]["count"] >= 1
     _assert_section_shape(step_memory, group_by="global_rank")
     assert set(system["groups"]["rows"]) == {"0"}
     assert process["metadata"]["global_ranks_seen"] == 1
