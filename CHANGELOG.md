@@ -7,6 +7,13 @@ which carry the full historical notes for versions predating this file.
 
 ## [Unreleased]
 
+- The final summary now reports p50, p95 and max Step Time across the aligned
+  steps, so occasional slow steps are no longer hidden by the averages. Each
+  step is first averaged across the ranks that measured it. The values are in
+  `step_time.distributions.step_time_ms` (final-summary schema `2.1`) and in
+  the final text report under "Across aligned steps (mean across ranks)". The
+  block is omitted when Step Time is unavailable; older summaries still render.
+
 - When ranks do not report finished, the `traceml run` telemetry line now
   names the missing ranks and points at `aggregator/finalization_warning.json`
   instead of the aggregator stderr log. Other finalization warnings show their

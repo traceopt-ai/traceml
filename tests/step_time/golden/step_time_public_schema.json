@@ -36,6 +36,13 @@
     "diagnosis.skew_pct",
     "diagnosis.status",
     "diagnosis.summary",
+    "distributions",
+    "distributions.step_time_ms",
+    "distributions.step_time_ms.basis",
+    "distributions.step_time_ms.count",
+    "distributions.step_time_ms.max",
+    "distributions.step_time_ms.p50",
+    "distributions.step_time_ms.p95",
     "global",
     "global.average",
     "global.average.backward_ms",
@@ -411,5 +418,5 @@
       "traced_step_time_ms": "average=value median=value worst=value rank0=value rank1=value"
     }
   },
-  "schema_version": 2.0
+  "schema_version": 2.1
 }

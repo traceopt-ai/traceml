@@ -14,7 +14,18 @@ statistics, and diagnosis remain in the central Step Time pipeline.
 from __future__ import annotations
 
 import math
-from typing import TYPE_CHECKING, Any, Dict, Mapping, NamedTuple, Optional
+from itertools import zip_longest
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    Dict,
+    Mapping,
+    NamedTuple,
+    Optional,
+    Sequence,
+)
+
+import numpy as np
 
 from traceml_ai.reporting.schema import (
     BaseGlobal,
@@ -85,6 +96,9 @@ _PUBLIC_METRICS = {
 }
 """Stable schema-1.7 fields projected from the canonical timing contract."""
 
+STEP_DISTRIBUTION_BASIS = "rank_mean_per_step"
+"""How one step value is formed before the distribution is taken."""
+
 
 class _MetricProjection(NamedTuple):
     """One public metric aggregated across ranks that measured it."""
@@ -153,6 +167,56 @@ def _project_metrics(
         )
         for metric, (_field, statistic) in _PUBLIC_METRICS.items()
     }
+
+
+def _step_distribution(
+    rows: Sequence[Sequence[Optional[float]]],
+) -> Optional[Dict[str, Any]]:
+    """Summarize aligned per-step values for one metric.
+
+    Each row is one rank and each column is the same aligned step. A column
+    is averaged over the ranks that measured it, then ``count``, ``p50``,
+    ``p95`` (linear interpolation), and ``max`` are taken over those step
+    means. Metric selection stays with the caller so other phases can reuse
+    this later. Unavailable cells are skipped, measured zeroes are kept, and
+    ``None`` is returned when no step has a measured value.
+    """
+    step_means = []
+    for column in zip_longest(*rows, fillvalue=None):
+        measured = [
+            value
+            for cell in column
+            if (value := _optional_float(cell)) is not None
+        ]
+        if measured:
+            step_means.append(sum(measured) / len(measured))
+    if not step_means:
+        return None
+    values = np.asarray(step_means, dtype=np.float64)
+    return {
+        "count": int(values.size),
+        "p50": float(np.percentile(values, 50)),
+        "p95": float(np.percentile(values, 95)),
+        "max": float(np.max(values)),
+    }
+
+
+def _step_time_distribution(
+    analysis: StepTimeAnalysis,
+) -> Optional[Dict[str, Any]]:
+    """Return the public Step Time distribution, or ``None`` if unmeasured."""
+    window = analysis.window
+    eligible = set(window.ranks_for("step_time"))
+    distribution = _step_distribution(
+        [
+            [step.values.step_time_ms for step in facts.steps]
+            for facts in window.rank_facts
+            if facts.global_rank in eligible
+        ]
+    )
+    if distribution is None:
+        return None
+    return {**distribution, "basis": STEP_DISTRIBUTION_BASIS}
 
 
 def _global_rollup(
@@ -390,6 +454,12 @@ def project_step_time_summary(analysis: StepTimeAnalysis) -> Dict[str, Any]:
         )
         for rank in ranks_used
     }
+    distribution = _step_time_distribution(analysis)
+    extra = (
+        {"distributions": {"step_time_ms": distribution}}
+        if distribution is not None
+        else {}
+    )
     return BaseSectionPayload(
         metadata=metadata.to_json(),
         diagnosis=diagnosis_json,
@@ -398,10 +468,12 @@ def project_step_time_summary(analysis: StepTimeAnalysis) -> Dict[str, Any]:
         groups=BaseGroups(by="global_rank", rows=rank_json).to_json(),
         units={"time": "ms"},
         card=card,
+        extra=extra,
     ).to_json()
 
 
 __all__ = [
+    "STEP_DISTRIBUTION_BASIS",
     "STEP_TIME_METRIC_NAMES",
     "project_step_time_summary",
 ]

@@ -512,6 +512,25 @@ def _culprit_suffix() -> str:
     return f"{_MARKER}  cause"
 
 
+def step_time_distribution_text(
+    step_time_summary: Mapping[str, Any],
+) -> Optional[str]:
+    """Format the stored Step Time distribution across aligned steps.
+
+    Returns ``None`` for older summaries and runs without Step Time, which
+    carry no ``distributions.step_time_ms`` block. Values are read as stored.
+    """
+    stored = as_mapping(
+        as_mapping(step_time_summary.get("distributions")).get("step_time_ms")
+    )
+    p50 = as_float(stored.get("p50"))
+    p95 = as_float(stored.get("p95"))
+    peak = as_float(stored.get("max"))
+    if p50 is None or p95 is None or peak is None:
+        return None
+    return f"p50 {p50:.1f} ms | p95 {p95:.1f} ms | max {peak:.1f} ms"
+
+
 def build_run_step_time_pane(
     primary: Mapping[str, Any],
     step_time_summary: Mapping[str, Any],
@@ -551,6 +570,13 @@ def build_run_step_time_pane(
             f"DataLoader fetch: {tree.dataloader_fetch_ms:.1f} ms "
             "(CPU, supplemental)"
         )
+
+    distribution = step_time_distribution_text(step_time_summary)
+    if distribution is not None:
+        # A separate label: the tree above is one rank's window average,
+        # while these values are spread across aligned steps.
+        doc.text("Across aligned steps (mean across ranks)", STYLE_BOLD)
+        doc.text(distribution)
     return doc
 
 
@@ -562,5 +588,6 @@ __all__ = [
     "build_run_step_time_pane",
     "format_run_why",
     "run_why_and_next",
+    "step_time_distribution_text",
     "step_timing_tree",
 ]
