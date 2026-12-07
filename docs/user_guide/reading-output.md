@@ -99,6 +99,30 @@ not prove an input bottleneck.
 Read the diagnosis together with its evidence. A memory trend hint or a
 single utilization percentage is not the complete diagnosis.
 
+When computed, trend percentages compare the earlier and recent averages
+within the selected window. Each endpoint uses 10% of usable measurements,
+rounded up, with at least two measurements per average. The default minimum
+is 10 measurements, so the first estimate compares the first two with the
+last two. The calculation does not apply additional warmup trimming or
+select a different history range.
+
+The calculations behind the dashboard Step Memory `TREND` tile and Diagnostics
+`trend` percentage use this default minimum of 10 usable observations.
+Memory growth diagnosis still requires 50 completed steps and
+checks the existing middle range, 45–55%, before reporting growth. Its
+earlier reference also changes from 15–25% to 0–10%, so findings near existing
+growth thresholds can change. A positive endpoint percentage alone is not
+a memory-creep finding.
+
+Dashboard formatting is unchanged: unavailable trends still fall back to
+`0%`. The Step Memory tile also formats the fractional change directly, so
+a computed `0.10` (10%) currently displays as `+0%`; the Diagnostics `trend`
+percentage applies the conversion correctly. These display issues remain
+follow-up work under [#382](https://github.com/traceopt-ai/traceml/issues/382).
+
+Short windows remain sensitive to individual measurements; this comparison
+does not establish continuous growth or statistical confidence.
+
 ## Find the saved report
 
 ```text
@@ -225,6 +249,14 @@ keeps it. Nothing is left out
 when history retention has already pruned step 1 or the run set its step
 counter past it. `analysis_window.warmup_steps_excluded` in
 `final_summary.json` gives the number of steps left out.
+
+Live Step Time uses the same one-step startup rule after aligning steps across
+ranks. Its averages, trend row and diagnosis use the resulting window. At
+100 completed steps, that normally means steps 2–100 (99 measurements); at
+101 completed steps, it means steps 2–101 (100 measurements). Later rolling
+windows do not lose additional steps. Live Step Memory selection is unchanged.
+Excluding one startup step does not guarantee that all initialization effects
+have finished.
 
 ```text
 Step Time = Input Wait + Traced Step Time

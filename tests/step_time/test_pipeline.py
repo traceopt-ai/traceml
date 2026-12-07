@@ -61,7 +61,11 @@ def test_run_calls_each_pipeline_stage_once(
     getattr(repository, loader_name).assert_called_once_with(request)
     other_loader = "load_summary" if profile == "live" else "load_live"
     getattr(repository, other_loader).assert_not_called()
-    analyzer.analyze.assert_called_once_with(snapshot, window_size=100)
+    analyzer.analyze.assert_called_once_with(
+        snapshot,
+        window_size=100,
+        warmup_steps=1 if profile == "live" else None,
+    )
     diagnose.assert_called_once_with(
         window,
         policy=expected_policy,

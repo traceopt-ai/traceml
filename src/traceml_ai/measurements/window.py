@@ -16,11 +16,10 @@ from traceml_ai.telemetry.retention import (
     DEFAULT_HISTORY_RETENTION_S,
     parse_history_retention,
 )
-
-# Leading completed steps left out of the report window. The first step of a
-# run usually carries one-off costs (torch.compile, cuDNN autotuning, lazy
-# allocations) that would otherwise dominate the averages of a short run.
-DEFAULT_WARMUP_STEPS = 1
+from traceml_ai.utils.step_windows import (
+    DEFAULT_WARMUP_STEPS,
+    warmup_prefix_length,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -65,13 +64,9 @@ def resolve_analysis_window(
         cutoff = end_time_unix_ns - round(retention * 1_000_000_000)
         selected = [item for item in steps if item[1] >= cutoff]
         start_time_unix_ns = selected[0][1]
-        # Steps are sorted, so the left-out steps are a leading prefix.
-        excluded = 0
-        while (
-            excluded < len(selected) - 1
-            and 1 <= selected[excluded][0] <= warmup_steps
-        ):
-            excluded += 1
+        excluded = warmup_prefix_length(
+            [step for step, _ in selected], warmup_steps=warmup_steps
+        )
         if excluded:
             # The kept steps run from the end of the last left-out step.
             start_time_unix_ns = selected[excluded - 1][1]

@@ -40,6 +40,7 @@ from traceml_ai.step_time.model import (
     StepTimeWindow,
 )
 from traceml_ai.step_time.sqlite import SQLiteStepTimeRepository
+from traceml_ai.utils.step_windows import DEFAULT_WARMUP_STEPS
 
 StepTimeProfile = Literal["live", "summary"]
 LiveStepTimeFreshness = Literal["cold", "live", "bridged", "expired"]
@@ -131,6 +132,9 @@ class StepTimePipeline:
             snapshot=snapshot,
             analyzer=self.analyzer,
             policy=self.policy or default_policy,
+            warmup_steps=(
+                DEFAULT_WARMUP_STEPS if self.profile == "live" else None
+            ),
         )
 
 
@@ -140,11 +144,13 @@ def analyze_step_time_snapshot(
     snapshot: StepTimeRepositorySnapshot,
     analyzer: StepTimeAnalyzer,
     policy: StepTimeDiagnosisPolicy,
+    warmup_steps: Optional[int] = None,
 ) -> StepTimeAnalysis:
-    """Build one analysis from source facts without presentation concerns."""
+    """Analyze source facts; report callers already resolved startup bounds."""
     window = analyzer.analyze(
         snapshot,
         window_size=request.window_size,
+        warmup_steps=warmup_steps,
     )
     diagnosis = diagnose_step_time_window(
         window,

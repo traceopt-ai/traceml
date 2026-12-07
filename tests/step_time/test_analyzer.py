@@ -102,6 +102,63 @@ def _metric(window: StepTimeWindow, name: str):
     return next(metric for metric in window.metrics if metric.metric == name)
 
 
+@pytest.mark.parametrize(
+    ("steps", "warmup_steps", "expected"),
+    [
+        (range(1, 11), 1, range(2, 11)),
+        (range(1, 12), 1, range(2, 12)),
+        (range(201, 301), 1, range(201, 301)),
+        (range(1, 11), 0, range(1, 11)),
+    ],
+)
+def test_startup_selection_uses_actual_step_ids(steps, warmup_steps, expected):
+    window = StepTimeAnalyzer().analyze(
+        _snapshot({0: _COMPLETE, 1: _COMPLETE}, steps=tuple(steps)),
+        window_size=100,
+        warmup_steps=warmup_steps,
+    )
+
+    assert window.steps == list(expected)
+    assert window.coverage.steps_used == len(expected)
+    assert window.coverage.ranks_present == 2
+
+
+def test_startup_is_excluded_before_timing_facts_are_derived():
+    startup = _snapshot(
+        {0: {**_COMPLETE, "forward": 1030.0, "traced_step_time": 1095.0}},
+        steps=(1,),
+    )
+    steady = _snapshot({0: _COMPLETE}, steps=tuple(range(2, 12)))
+    snapshot = StepTimeRepositorySnapshot(
+        rows=startup.rows + steady.rows,
+        global_ranks=(0,),
+    )
+
+    window = StepTimeAnalyzer().analyze(
+        snapshot, window_size=100, warmup_steps=1
+    )
+
+    assert window.steps == list(range(2, 12))
+    assert _metric(window, "step_time").series.worst == [100.0] * 10
+    assert window.rank_facts[0].average.forward_ms == 30.0
+
+
+def test_startup_selection_preserves_rank_alignment_and_the_only_common_step():
+    ahead = _snapshot({0: _COMPLETE}, steps=(1, 2))
+    behind = _snapshot({1: _COMPLETE}, steps=(1,))
+    snapshot = StepTimeRepositorySnapshot(
+        rows=ahead.rows + behind.rows,
+        global_ranks=(0, 1),
+    )
+
+    window = StepTimeAnalyzer().analyze(
+        snapshot, window_size=100, warmup_steps=1
+    )
+
+    assert window.steps == [1]
+    assert window.coverage.ranks_present == 2
+
+
 def test_analyzer_builds_one_typed_fact_set() -> None:
     window = StepTimeAnalyzer().analyze(
         _snapshot({0: _COMPLETE}),
@@ -555,7 +612,12 @@ def test_raw_fixture_adapter_matches_direct_normalized_analysis() -> None:
 
 def test_analyzer_has_one_input_and_no_removed_shapes() -> None:
     signature = inspect.signature(StepTimeAnalyzer.analyze)
-    assert tuple(signature.parameters) == ("self", "snapshot", "window_size")
+    assert tuple(signature.parameters) == (
+        "self",
+        "snapshot",
+        "window_size",
+        "warmup_steps",
+    )
     assert "rank_facts" in {field.name for field in fields(StepTimeWindow)}
     assert "per_rank_timing" not in {
         field.name for field in fields(StepTimeWindow)

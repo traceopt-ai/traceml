@@ -35,7 +35,12 @@ def _avg(values: Sequence[float]) -> float:
     return float(sum(values) / max(1, len(values)))
 
 
-def _band_slice(values: Sequence[float], band: TrendBand) -> list[float]:
+def _band_slice(
+    values: Sequence[float],
+    band: TrendBand,
+    *,
+    min_size: int = 1,
+) -> list[float]:
     n = len(values)
     if n <= 0:
         return []
@@ -45,6 +50,9 @@ def _band_slice(values: Sequence[float], band: TrendBand) -> list[float]:
 
     start = max(0, min(start, n - 1))
     end = max(start + 1, min(end, n))
+    if end - start < min_size:
+        end = min(n, start + min_size)
+        start = max(0, end - min_size)
     return list(values[start:end])
 
 
@@ -54,35 +62,23 @@ def compute_trend_evidence(
     config: TrendComputationConfig = DEFAULT_TREND_CONFIG,
 ) -> Optional[TrendEvidence]:
     """
-    Compute canonical trailing-window trend evidence for one numeric series.
+    Compare earlier and recent averages in the caller's selected window.
 
-    The retained series is:
-    1. filtered to finite numeric values
-    2. truncated to `history_limit` when configured
-    3. warmup-trimmed before baseline/mid/recent bands are measured
+    By default, each endpoint band covers 10% of finite observations, rounded
+    up, with at least two observations per average. At the 10-point minimum,
+    this compares the first two with the last two observations. The middle
+    band retains its existing slicing for memory's direction checks.
+
+    Window selection belongs to the caller; no warmup or history is trimmed
+    here. This measures a band-to-band change, not continuous growth.
     """
     values = _finite_values(series)
     if len(values) < int(config.min_points):
         return None
 
-    truncated = False
-    if config.history_limit is not None and len(values) > int(
-        config.history_limit
-    ):
-        values = values[-int(config.history_limit) :]
-        truncated = True
-
-    if len(values) < int(config.min_points):
-        return None
-
-    warmup_n = int(math.floor(len(values) * float(config.bands.warmup_frac)))
-    stable = values[warmup_n:] if warmup_n > 0 else values
-    if len(stable) < int(config.min_points):
-        return None
-
-    baseline_vals = _band_slice(stable, config.bands.baseline)
-    mid_vals = _band_slice(stable, config.bands.mid)
-    recent_vals = _band_slice(stable, config.bands.recent)
+    baseline_vals = _band_slice(values, config.bands.baseline, min_size=2)
+    mid_vals = _band_slice(values, config.bands.mid)
+    recent_vals = _band_slice(values, config.bands.recent, min_size=2)
 
     if not baseline_vals or not mid_vals or not recent_vals:
         return None
@@ -102,9 +98,7 @@ def compute_trend_evidence(
     pct_vs_mid = None if abs(mid_avg) <= 1e-12 else delta_vs_mid / mid_avg
 
     return TrendEvidence(
-        points_seen=len(_finite_values(series)),
         points_used=len(values),
-        truncated=truncated,
         baseline_avg=baseline_avg,
         mid_avg=mid_avg,
         recent_avg=recent_avg,
