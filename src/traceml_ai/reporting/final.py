@@ -50,8 +50,9 @@ from traceml_ai.sdk.protocol import (
 from traceml_ai.telemetry.retention import DEFAULT_HISTORY_RETENTION_S
 from traceml_ai.utils.atomic_io import write_json_atomic, write_text_atomic
 
-# Version 2.0 uses integer Unix-nanosecond analysis bounds.
-SCHEMA_VERSION = 2.0
+# Version 2.0 uses integer Unix-nanosecond analysis bounds. Version 2.1 adds
+# the optional ``step_time.distributions`` block.
+SCHEMA_VERSION = 2.1
 
 DEFAULT_PROFILE = "run"
 

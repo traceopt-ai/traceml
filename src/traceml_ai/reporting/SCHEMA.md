@@ -1,6 +1,6 @@
 # Final Summary JSON
 
-TraceML writes one end-of-run JSON file. The current schema version is `2.0`.
+TraceML writes one end-of-run JSON file. The current schema version is `2.1`.
 Each section has the same outer shape so the output is easy to store, diff, and
 consume from tooling.
 
@@ -33,7 +33,7 @@ Sections:
 
 ```json
 {
-  "schema_version": 2.0,
+  "schema_version": 2.1,
   "generated_at": "...",
   "duration_s": null,
   "analysis_window": {
@@ -376,10 +376,30 @@ Fallback evidence types are:
       }
     }
   },
+  "distributions": {
+    "step_time_ms": {
+      "count": 0,
+      "p50": 0.0,
+      "p95": 0.0,
+      "max": 0.0,
+      "basis": "rank_mean_per_step"
+    }
+  },
   "units": {},
   "card": ""
 }
 ```
+
+`distributions` is written only by the Step Time section, since schema `2.1`.
+`distributions.step_time_ms` summarizes Step Time across the aligned steps of
+the analysis window: each step is first averaged across the ranks that
+measured Step Time (`window.ranks_for("step_time")`), then `p50`, `p95`
+(linear interpolation), and `max` are taken over those step means. `count`
+is the number of aligned steps used. `max` is the largest step mean and is
+not the same as `global.worst.step_time_ms`, which is the largest rank
+average. A single-rank run uses the same calculation with one rank. Measured
+zeroes are kept. The block is omitted when Step Time is unavailable, and
+readers must accept older summaries without it.
 
 ## Field Rules
 
