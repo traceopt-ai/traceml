@@ -1,0 +1,1231 @@
+{
+  "schema_version": 1,
+  "experiment_id": "20261204T173702Z-M3CaSu",
+  "recorded_date_utc": "2026-12-04",
+  "description": "Measured two-release background DataLoader reproduction. No fixed build was tested.",
+  "provenance": {
+    "source_directory": "logs/pytorch_dataloader_2_10/runs/20261204T173702Z-M3CaSu",
+    "case_checkout": "e8fa0c05c51b004049ec832c280691aa4c7efddd",
+    "traceml_commit": "e8fa0c05c51b004049ec832c280691aa4c7efddd",
+    "measured_script_sha256": {
+      "reproduce.py": "f70e00979d211af6fd4686d5f9f5bec9572bb2319b5c9ea22db486d298c99381",
+      "run.sh": "d5926bdf4fbd46ded69e6dc6a840f4462642539828306c0bf31879d0fba830e0"
+    },
+    "recorded_full_run_command": "env -u LD_LIBRARY_PATH -u LD_PRELOAD bash run.sh",
+    "script_changes_after_measurement": "measured-to-published.patch records all changes from the measured scripts to the current scripts: automatic library-override cleanup, clearer Python/cuDNN setup errors, and preservation of training exceptions when loader cleanup also fails. The workload and measurement windows are unchanged.",
+    "selection": "results contains complete process result JSON objects. traces selects analysis-window bounds, timing sample count, step_time.global.average and diagnosis fields. comparisons selects paired labels, verdict status, reason and comparability. Full raw telemetry is not included."
+  },
+  "environment": {
+    "instance_type_user_reported": "g7e.4xlarge",
+    "kernel": "Linux 7.0.0-1014-aws x86_64",
+    "python": "3.12.16",
+    "cpu": "Intel(R) Xeon(R) Platinum 8559C",
+    "available_cpus": 16,
+    "cuda_visible_devices": "0",
+    "gpu": "NVIDIA RTX PRO 6000 Blackwell Server Edition",
+    "driver": "595.91.07",
+    "page_size_bytes": 4096,
+    "shm_filesystem": "tmpfs",
+    "shm_mount_options": "rw,nosuid,nodev,inode64,usrquota",
+    "shm_available_at_start_df_h": "63G",
+    "shmem_enabled": "always within_size advise [never] deny force",
+    "packages": {
+      "2.9.1": [
+        "filelock==4.3.2",
+        "fsspec==2026.9.0",
+        "Jinja2==3.1.6",
+        "markdown-it-py==4.3.0",
+        "MarkupSafe==3.0.4",
+        "mdurl==0.1.2",
+        "mpmath==1.3.0",
+        "msgspec==0.23.0",
+        "networkx==3.7",
+        "numpy==2.5.5",
+        "nvidia-cublas-cu12==12.8.4.1",
+        "nvidia-cuda-cupti-cu12==12.8.90",
+        "nvidia-cuda-nvrtc-cu12==12.8.93",
+        "nvidia-cuda-runtime-cu12==12.8.90",
+        "nvidia-cudnn-cu12==9.10.2.21",
+        "nvidia-cufft-cu12==11.3.3.83",
+        "nvidia-cufile-cu12==1.13.1.3",
+        "nvidia-curand-cu12==10.3.9.90",
+        "nvidia-cusolver-cu12==11.7.3.90",
+        "nvidia-cusparse-cu12==12.5.8.93",
+        "nvidia-cusparselt-cu12==0.7.1",
+        "nvidia-ml-py==13.615.71",
+        "nvidia-nccl-cu12==2.27.5",
+        "nvidia-nvjitlink-cu12==12.8.93",
+        "nvidia-nvshmem-cu12==3.3.20",
+        "nvidia-nvtx-cu12==12.8.90",
+        "pip==26.3",
+        "psutil==7.2.2",
+        "Pygments==2.21.0",
+        "PyYAML==6.0.4",
+        "rich==15.0.0",
+        "setuptools==84.2.1",
+        "sympy==1.14.0",
+        "torch @ https://download.pytorch.org/whl/cu128/torch-2.9.1%2Bcu128-cp312-cp312-manylinux_2_28_x86_64.whl#sha256=7cb4018f4ce68b61fd3ef87dc1c4ca520731c7b5b200e360ad47b612d7844063",
+        "traceml-ai @ git+https://github.com/traceopt-ai/traceml.git@e8fa0c05c51b004049ec832c280691aa4c7efddd",
+        "triton==3.5.1",
+        "typing_extensions==4.16.0"
+      ],
+      "2.10.0": [
+        "cuda-bindings==12.9.4",
+        "cuda-pathfinder==1.9.1",
+        "filelock==4.3.2",
+        "fsspec==2026.9.0",
+        "Jinja2==3.1.6",
+        "markdown-it-py==4.3.0",
+        "MarkupSafe==3.0.4",
+        "mdurl==0.1.2",
+        "mpmath==1.3.0",
+        "msgspec==0.23.0",
+        "networkx==3.7",
+        "numpy==2.5.5",
+        "nvidia-cublas-cu12==12.8.4.1",
+        "nvidia-cuda-cupti-cu12==12.8.90",
+        "nvidia-cuda-nvrtc-cu12==12.8.93",
+        "nvidia-cuda-runtime-cu12==12.8.90",
+        "nvidia-cudnn-cu12==9.10.2.21",
+        "nvidia-cufft-cu12==11.3.3.83",
+        "nvidia-cufile-cu12==1.13.1.3",
+        "nvidia-curand-cu12==10.3.9.90",
+        "nvidia-cusolver-cu12==11.7.3.90",
+        "nvidia-cusparse-cu12==12.5.8.93",
+        "nvidia-cusparselt-cu12==0.7.1",
+        "nvidia-ml-py==13.615.71",
+        "nvidia-nccl-cu12==2.27.5",
+        "nvidia-nvjitlink-cu12==12.8.93",
+        "nvidia-nvshmem-cu12==3.4.5",
+        "nvidia-nvtx-cu12==12.8.90",
+        "pip==26.3",
+        "psutil==7.2.2",
+        "Pygments==2.21.0",
+        "PyYAML==6.0.4",
+        "rich==15.0.0",
+        "setuptools==84.2.1",
+        "sympy==1.14.0",
+        "torch @ https://download.pytorch.org/whl/cu128/torch-2.10.0%2Bcu128-cp312-cp312-manylinux_2_28_x86_64.whl#sha256=628e89bd5110ced7debee2a57c69959725b7fbc64eab81a39dd70e46c7e28ba5",
+        "traceml-ai @ git+https://github.com/traceopt-ai/traceml.git@e8fa0c05c51b004049ec832c280691aa4c7efddd",
+        "triton==3.6.0",
+        "typing_extensions==4.16.0"
+      ]
+    }
+  },
+  "results": {
+    "r1-2.10.0-native-loader": {
+      "torch": "2.10.0+cu128",
+      "torch_git": "449b1768410104d3ed79d3bcfe4ba1d65c7f22c0",
+      "cuda": "12.8",
+      "cudnn_runtime": 91002,
+      "gpu": "NVIDIA RTX PRO 6000 Blackwell Server Edition",
+      "condition": "loader",
+      "traced": false,
+      "warmup_steps": 30,
+      "steps_per_block": 50,
+      "block_ms_per_step": [
+        39.43051065999953,
+        28.97990641999968,
+        34.78381334000005,
+        49.84892236000178,
+        32.39123738000217
+      ],
+      "median_ms_per_step": 34.78381334000005,
+      "measured_background_batches": 903
+    },
+    "r1-2.10.0-native-none": {
+      "torch": "2.10.0+cu128",
+      "torch_git": "449b1768410104d3ed79d3bcfe4ba1d65c7f22c0",
+      "cuda": "12.8",
+      "cudnn_runtime": 91002,
+      "gpu": "NVIDIA RTX PRO 6000 Blackwell Server Edition",
+      "condition": "none",
+      "traced": false,
+      "warmup_steps": 30,
+      "steps_per_block": 50,
+      "block_ms_per_step": [
+        10.434355039997172,
+        10.426884759999666,
+        10.437461100000291,
+        10.436597699999766,
+        10.438279200002398
+      ],
+      "median_ms_per_step": 10.436597699999766,
+      "measured_background_batches": 0
+    },
+    "r1-2.10.0-traced-loader": {
+      "torch": "2.10.0+cu128",
+      "torch_git": "449b1768410104d3ed79d3bcfe4ba1d65c7f22c0",
+      "cuda": "12.8",
+      "cudnn_runtime": 91002,
+      "gpu": "NVIDIA RTX PRO 6000 Blackwell Server Edition",
+      "condition": "loader",
+      "traced": true,
+      "warmup_steps": 30,
+      "steps_per_block": 50,
+      "block_ms_per_step": [
+        39.46604182000101,
+        42.89636863999931,
+        34.443194259997654,
+        34.50368532000084,
+        53.013146440002856
+      ],
+      "median_ms_per_step": 39.46604182000101,
+      "measured_background_batches": 995
+    },
+    "r1-2.10.0-traced-none": {
+      "torch": "2.10.0+cu128",
+      "torch_git": "449b1768410104d3ed79d3bcfe4ba1d65c7f22c0",
+      "cuda": "12.8",
+      "cudnn_runtime": 91002,
+      "gpu": "NVIDIA RTX PRO 6000 Blackwell Server Edition",
+      "condition": "none",
+      "traced": true,
+      "warmup_steps": 30,
+      "steps_per_block": 50,
+      "block_ms_per_step": [
+        11.078202019998571,
+        11.19172129999697,
+        11.087876819997291,
+        11.105208460003269,
+        11.113218799996503
+      ],
+      "median_ms_per_step": 11.105208460003269,
+      "measured_background_batches": 0
+    },
+    "r1-2.9.1-native-loader": {
+      "torch": "2.9.1+cu128",
+      "torch_git": "5811a8d7da873dd699ff6687092c225caffcf1bb",
+      "cuda": "12.8",
+      "cudnn_runtime": 91002,
+      "gpu": "NVIDIA RTX PRO 6000 Blackwell Server Edition",
+      "condition": "loader",
+      "traced": false,
+      "warmup_steps": 30,
+      "steps_per_block": 50,
+      "block_ms_per_step": [
+        14.180506619995867,
+        13.797240640001291,
+        13.780931679998503,
+        15.370523719998346,
+        14.293333599998732
+      ],
+      "median_ms_per_step": 14.180506619995867,
+      "measured_background_batches": 404
+    },
+    "r1-2.9.1-native-none": {
+      "torch": "2.9.1+cu128",
+      "torch_git": "5811a8d7da873dd699ff6687092c225caffcf1bb",
+      "cuda": "12.8",
+      "cudnn_runtime": 91002,
+      "gpu": "NVIDIA RTX PRO 6000 Blackwell Server Edition",
+      "condition": "none",
+      "traced": false,
+      "warmup_steps": 30,
+      "steps_per_block": 50,
+      "block_ms_per_step": [
+        10.457747860000381,
+        10.4446830400002,
+        10.440010019997317,
+        10.455482780002967,
+        10.454111859999102
+      ],
+      "median_ms_per_step": 10.454111859999102,
+      "measured_background_batches": 0
+    },
+    "r1-2.9.1-traced-loader": {
+      "torch": "2.9.1+cu128",
+      "torch_git": "5811a8d7da873dd699ff6687092c225caffcf1bb",
+      "cuda": "12.8",
+      "cudnn_runtime": 91002,
+      "gpu": "NVIDIA RTX PRO 6000 Blackwell Server Edition",
+      "condition": "loader",
+      "traced": true,
+      "warmup_steps": 30,
+      "steps_per_block": 50,
+      "block_ms_per_step": [
+        15.696463360000052,
+        13.119032019999395,
+        11.732264499996745,
+        14.058752340001774,
+        13.684797740002068
+      ],
+      "median_ms_per_step": 13.684797740002068,
+      "measured_background_batches": 378
+    },
+    "r1-2.9.1-traced-none": {
+      "torch": "2.9.1+cu128",
+      "torch_git": "5811a8d7da873dd699ff6687092c225caffcf1bb",
+      "cuda": "12.8",
+      "cudnn_runtime": 91002,
+      "gpu": "NVIDIA RTX PRO 6000 Blackwell Server Edition",
+      "condition": "none",
+      "traced": true,
+      "warmup_steps": 30,
+      "steps_per_block": 50,
+      "block_ms_per_step": [
+        10.988433100001203,
+        11.120957060002183,
+        10.997545839995837,
+        11.002923219998593,
+        11.022172399998453
+      ],
+      "median_ms_per_step": 11.002923219998593,
+      "measured_background_batches": 0
+    },
+    "r2-2.10.0-native-loader": {
+      "torch": "2.10.0+cu128",
+      "torch_git": "449b1768410104d3ed79d3bcfe4ba1d65c7f22c0",
+      "cuda": "12.8",
+      "cudnn_runtime": 91002,
+      "gpu": "NVIDIA RTX PRO 6000 Blackwell Server Edition",
+      "condition": "loader",
+      "traced": false,
+      "warmup_steps": 30,
+      "steps_per_block": 50,
+      "block_ms_per_step": [
+        56.62583243999961,
+        30.163997580002615,
+        37.015581519999614,
+        39.356112619998385,
+        45.403928480000104
+      ],
+      "median_ms_per_step": 39.356112619998385,
+      "measured_background_batches": 1019
+    },
+    "r2-2.10.0-native-none": {
+      "torch": "2.10.0+cu128",
+      "torch_git": "449b1768410104d3ed79d3bcfe4ba1d65c7f22c0",
+      "cuda": "12.8",
+      "cudnn_runtime": 91002,
+      "gpu": "NVIDIA RTX PRO 6000 Blackwell Server Edition",
+      "condition": "none",
+      "traced": false,
+      "warmup_steps": 30,
+      "steps_per_block": 50,
+      "block_ms_per_step": [
+        10.314666700000998,
+        10.31705374000012,
+        10.320628199997373,
+        10.325262060000568,
+        10.345909020002182
+      ],
+      "median_ms_per_step": 10.320628199997373,
+      "measured_background_batches": 0
+    },
+    "r2-2.10.0-traced-loader": {
+      "torch": "2.10.0+cu128",
+      "torch_git": "449b1768410104d3ed79d3bcfe4ba1d65c7f22c0",
+      "cuda": "12.8",
+      "cudnn_runtime": 91002,
+      "gpu": "NVIDIA RTX PRO 6000 Blackwell Server Edition",
+      "condition": "loader",
+      "traced": true,
+      "warmup_steps": 30,
+      "steps_per_block": 50,
+      "block_ms_per_step": [
+        27.73013355999865,
+        29.321702360002746,
+        29.48042684000029,
+        31.658412979995774,
+        31.844617379997544
+      ],
+      "median_ms_per_step": 29.48042684000029,
+      "measured_background_batches": 698
+    },
+    "r2-2.10.0-traced-none": {
+      "torch": "2.10.0+cu128",
+      "torch_git": "449b1768410104d3ed79d3bcfe4ba1d65c7f22c0",
+      "cuda": "12.8",
+      "cudnn_runtime": 91002,
+      "gpu": "NVIDIA RTX PRO 6000 Blackwell Server Edition",
+      "condition": "none",
+      "traced": true,
+      "warmup_steps": 30,
+      "steps_per_block": 50,
+      "block_ms_per_step": [
+        10.85053598000286,
+        10.994936619999862,
+        10.98731188000329,
+        11.00236318000043,
+        11.000671480001074
+      ],
+      "median_ms_per_step": 10.994936619999862,
+      "measured_background_batches": 0
+    },
+    "r2-2.9.1-native-loader": {
+      "torch": "2.9.1+cu128",
+      "torch_git": "5811a8d7da873dd699ff6687092c225caffcf1bb",
+      "cuda": "12.8",
+      "cudnn_runtime": 91002,
+      "gpu": "NVIDIA RTX PRO 6000 Blackwell Server Edition",
+      "condition": "loader",
+      "traced": false,
+      "warmup_steps": 30,
+      "steps_per_block": 50,
+      "block_ms_per_step": [
+        13.817591239999274,
+        13.94320486000197,
+        13.045417999996971,
+        12.513679600001524,
+        13.883008000002519
+      ],
+      "median_ms_per_step": 13.817591239999274,
+      "measured_background_batches": 363
+    },
+    "r2-2.9.1-native-none": {
+      "torch": "2.9.1+cu128",
+      "torch_git": "5811a8d7da873dd699ff6687092c225caffcf1bb",
+      "cuda": "12.8",
+      "cudnn_runtime": 91002,
+      "gpu": "NVIDIA RTX PRO 6000 Blackwell Server Edition",
+      "condition": "none",
+      "traced": false,
+      "warmup_steps": 30,
+      "steps_per_block": 50,
+      "block_ms_per_step": [
+        10.30388443999982,
+        10.329919040000277,
+        10.378622379998887,
+        10.46145943999818,
+        10.462544759998309
+      ],
+      "median_ms_per_step": 10.378622379998887,
+      "measured_background_batches": 0
+    },
+    "r2-2.9.1-traced-loader": {
+      "torch": "2.9.1+cu128",
+      "torch_git": "5811a8d7da873dd699ff6687092c225caffcf1bb",
+      "cuda": "12.8",
+      "cudnn_runtime": 91002,
+      "gpu": "NVIDIA RTX PRO 6000 Blackwell Server Edition",
+      "condition": "loader",
+      "traced": true,
+      "warmup_steps": 30,
+      "steps_per_block": 50,
+      "block_ms_per_step": [
+        15.50408520000019,
+        16.99600928000109,
+        15.908083119998082,
+        14.648744680002892,
+        15.676029780001954
+      ],
+      "median_ms_per_step": 15.676029780001954,
+      "measured_background_batches": 453
+    },
+    "r2-2.9.1-traced-none": {
+      "torch": "2.9.1+cu128",
+      "torch_git": "5811a8d7da873dd699ff6687092c225caffcf1bb",
+      "cuda": "12.8",
+      "cudnn_runtime": 91002,
+      "gpu": "NVIDIA RTX PRO 6000 Blackwell Server Edition",
+      "condition": "none",
+      "traced": true,
+      "warmup_steps": 30,
+      "steps_per_block": 50,
+      "block_ms_per_step": [
+        10.90695414000038,
+        11.029098139997586,
+        10.903505480000604,
+        11.048113440001543,
+        11.070075040001939
+      ],
+      "median_ms_per_step": 11.029098139997586,
+      "measured_background_batches": 0
+    },
+    "r3-2.10.0-native-loader": {
+      "torch": "2.10.0+cu128",
+      "torch_git": "449b1768410104d3ed79d3bcfe4ba1d65c7f22c0",
+      "cuda": "12.8",
+      "cudnn_runtime": 91002,
+      "gpu": "NVIDIA RTX PRO 6000 Blackwell Server Edition",
+      "condition": "loader",
+      "traced": false,
+      "warmup_steps": 30,
+      "steps_per_block": 50,
+      "block_ms_per_step": [
+        34.6148548400015,
+        27.13751716000388,
+        38.246218140002384,
+        24.320499360001122,
+        44.39290608000192
+      ],
+      "median_ms_per_step": 34.6148548400015,
+      "measured_background_batches": 797
+    },
+    "r3-2.10.0-native-none": {
+      "torch": "2.10.0+cu128",
+      "torch_git": "449b1768410104d3ed79d3bcfe4ba1d65c7f22c0",
+      "cuda": "12.8",
+      "cudnn_runtime": 91002,
+      "gpu": "NVIDIA RTX PRO 6000 Blackwell Server Edition",
+      "condition": "none",
+      "traced": false,
+      "warmup_steps": 30,
+      "steps_per_block": 50,
+      "block_ms_per_step": [
+        10.335328080000181,
+        10.326956060002885,
+        10.33318257999781,
+        10.320814240003529,
+        10.35532487999717
+      ],
+      "median_ms_per_step": 10.33318257999781,
+      "measured_background_batches": 0
+    },
+    "r3-2.10.0-traced-loader": {
+      "torch": "2.10.0+cu128",
+      "torch_git": "449b1768410104d3ed79d3bcfe4ba1d65c7f22c0",
+      "cuda": "12.8",
+      "cudnn_runtime": 91002,
+      "gpu": "NVIDIA RTX PRO 6000 Blackwell Server Edition",
+      "condition": "loader",
+      "traced": true,
+      "warmup_steps": 30,
+      "steps_per_block": 50,
+      "block_ms_per_step": [
+        33.58260359999804,
+        36.6435107999996,
+        45.24416642000233,
+        30.491791340000418,
+        33.04544287999761
+      ],
+      "median_ms_per_step": 33.58260359999804,
+      "measured_background_batches": 850
+    },
+    "r3-2.10.0-traced-none": {
+      "torch": "2.10.0+cu128",
+      "torch_git": "449b1768410104d3ed79d3bcfe4ba1d65c7f22c0",
+      "cuda": "12.8",
+      "cudnn_runtime": 91002,
+      "gpu": "NVIDIA RTX PRO 6000 Blackwell Server Edition",
+      "condition": "none",
+      "traced": true,
+      "warmup_steps": 30,
+      "steps_per_block": 50,
+      "block_ms_per_step": [
+        10.897473739996713,
+        11.028137620000962,
+        10.983652280001479,
+        11.05903059999946,
+        11.066999139998188
+      ],
+      "median_ms_per_step": 11.028137620000962,
+      "measured_background_batches": 0
+    },
+    "r3-2.9.1-native-loader": {
+      "torch": "2.9.1+cu128",
+      "torch_git": "5811a8d7da873dd699ff6687092c225caffcf1bb",
+      "cuda": "12.8",
+      "cudnn_runtime": 91002,
+      "gpu": "NVIDIA RTX PRO 6000 Blackwell Server Edition",
+      "condition": "loader",
+      "traced": false,
+      "warmup_steps": 30,
+      "steps_per_block": 50,
+      "block_ms_per_step": [
+        12.947324440001466,
+        12.177347799997733,
+        11.719907860001513,
+        11.571420139998736,
+        12.235611319997588
+      ],
+      "median_ms_per_step": 12.177347799997733,
+      "measured_background_batches": 318
+    },
+    "r3-2.9.1-native-none": {
+      "torch": "2.9.1+cu128",
+      "torch_git": "5811a8d7da873dd699ff6687092c225caffcf1bb",
+      "cuda": "12.8",
+      "cudnn_runtime": 91002,
+      "gpu": "NVIDIA RTX PRO 6000 Blackwell Server Edition",
+      "condition": "none",
+      "traced": false,
+      "warmup_steps": 30,
+      "steps_per_block": 50,
+      "block_ms_per_step": [
+        10.328425239999888,
+        10.322108279997337,
+        10.332376400001522,
+        10.327284439999858,
+        10.324039140000423
+      ],
+      "median_ms_per_step": 10.327284439999858,
+      "measured_background_batches": 0
+    },
+    "r3-2.9.1-traced-loader": {
+      "torch": "2.9.1+cu128",
+      "torch_git": "5811a8d7da873dd699ff6687092c225caffcf1bb",
+      "cuda": "12.8",
+      "cudnn_runtime": 91002,
+      "gpu": "NVIDIA RTX PRO 6000 Blackwell Server Edition",
+      "condition": "loader",
+      "traced": true,
+      "warmup_steps": 30,
+      "steps_per_block": 50,
+      "block_ms_per_step": [
+        15.752731600000516,
+        14.976749080001355,
+        11.981222180002078,
+        12.26371964000009,
+        15.590338699998938
+      ],
+      "median_ms_per_step": 14.976749080001355,
+      "measured_background_batches": 371
+    },
+    "r3-2.9.1-traced-none": {
+      "torch": "2.9.1+cu128",
+      "torch_git": "5811a8d7da873dd699ff6687092c225caffcf1bb",
+      "cuda": "12.8",
+      "cudnn_runtime": 91002,
+      "gpu": "NVIDIA RTX PRO 6000 Blackwell Server Edition",
+      "condition": "none",
+      "traced": true,
+      "warmup_steps": 30,
+      "steps_per_block": 50,
+      "block_ms_per_step": [
+        11.03455612000289,
+        11.160523979997379,
+        11.037797879998834,
+        11.040545180003392,
+        11.052876580001794
+      ],
+      "median_ms_per_step": 11.040545180003392,
+      "measured_background_batches": 0
+    }
+  },
+  "traces": {
+    "r1-2.10.0-traced-loader": {
+      "source": "traces/r1-2.10.0-traced-loader/final_summary.json",
+      "analysis_window": {
+        "anchor": "step_time",
+        "start_step": 1,
+        "end_step": 280
+      },
+      "step_time_samples": 280,
+      "step_time_average": {
+        "input_wait_ms": null,
+        "step_time_ms": null,
+        "traced_step_time_ms": 40.30887910297939,
+        "step_time_cpu_ms": null,
+        "step_time_gpu_ms": null,
+        "traced_step_time_cpu_ms": 40.30887910297939,
+        "traced_step_time_gpu_ms": 40.302261277607506,
+        "dataloader_fetch_cpu_ms": null,
+        "h2d_ms": null,
+        "compute_ms": 36.730159180504934,
+        "residual_ms": 3.5787199224744524,
+        "forward_ms": 17.473445619855607,
+        "backward_ms": 18.658815111432755,
+        "optimizer_ms": 0.5978984492165702
+      },
+      "step_time_diagnosis": {
+        "kind": "INCOMPLETE_DATA",
+        "summary": "Missing timing signals prevent a reliable diagnosis: input_wait.",
+        "evidence": {
+          "missing_signals": [
+            "input_wait"
+          ],
+          "signal_coverage": {
+            "input_wait": "0/1"
+          }
+        }
+      },
+      "primary_diagnosis": "INSUFFICIENT_STEP_TIME_DATA"
+    },
+    "r1-2.10.0-traced-none": {
+      "source": "traces/r1-2.10.0-traced-none/final_summary.json",
+      "analysis_window": {
+        "anchor": "step_time",
+        "start_step": 1,
+        "end_step": 280
+      },
+      "step_time_samples": 280,
+      "step_time_average": {
+        "input_wait_ms": null,
+        "step_time_ms": null,
+        "traced_step_time_ms": 11.632229467800686,
+        "step_time_cpu_ms": null,
+        "step_time_gpu_ms": null,
+        "traced_step_time_cpu_ms": 11.637745584760394,
+        "traced_step_time_gpu_ms": 11.632229467800686,
+        "dataloader_fetch_cpu_ms": null,
+        "h2d_ms": null,
+        "compute_ms": 11.411825923315648,
+        "residual_ms": 0.22040354448503682,
+        "forward_ms": 4.165615872825895,
+        "backward_ms": 7.196744108200074,
+        "optimizer_ms": 0.049465942289680244
+      },
+      "step_time_diagnosis": {
+        "kind": "INCOMPLETE_DATA",
+        "summary": "Missing timing signals prevent a reliable diagnosis: input_wait.",
+        "evidence": {
+          "missing_signals": [
+            "input_wait"
+          ],
+          "signal_coverage": {
+            "input_wait": "0/1"
+          }
+        }
+      },
+      "primary_diagnosis": "INSUFFICIENT_STEP_TIME_DATA"
+    },
+    "r1-2.9.1-traced-loader": {
+      "source": "traces/r1-2.9.1-traced-loader/final_summary.json",
+      "analysis_window": {
+        "anchor": "step_time",
+        "start_step": 1,
+        "end_step": 280
+      },
+      "step_time_samples": 280,
+      "step_time_average": {
+        "input_wait_ms": null,
+        "step_time_ms": null,
+        "traced_step_time_ms": 14.238918679101127,
+        "step_time_cpu_ms": null,
+        "step_time_gpu_ms": null,
+        "traced_step_time_cpu_ms": 14.238918679101127,
+        "traced_step_time_gpu_ms": 14.233303795542035,
+        "dataloader_fetch_cpu_ms": null,
+        "h2d_ms": null,
+        "compute_ms": 12.516908986227852,
+        "residual_ms": 1.7220096928732735,
+        "forward_ms": 5.716627836227417,
+        "backward_ms": 6.328369889940534,
+        "optimizer_ms": 0.47191126005990164
+      },
+      "step_time_diagnosis": {
+        "kind": "INCOMPLETE_DATA",
+        "summary": "Missing timing signals prevent a reliable diagnosis: input_wait.",
+        "evidence": {
+          "missing_signals": [
+            "input_wait"
+          ],
+          "signal_coverage": {
+            "input_wait": "0/1"
+          }
+        }
+      },
+      "primary_diagnosis": "INSUFFICIENT_STEP_TIME_DATA"
+    },
+    "r1-2.9.1-traced-none": {
+      "source": "traces/r1-2.9.1-traced-none/final_summary.json",
+      "analysis_window": {
+        "anchor": "step_time",
+        "start_step": 1,
+        "end_step": 280
+      },
+      "step_time_samples": 280,
+      "step_time_average": {
+        "input_wait_ms": null,
+        "step_time_ms": null,
+        "traced_step_time_ms": 11.577684630666461,
+        "step_time_cpu_ms": null,
+        "step_time_gpu_ms": null,
+        "traced_step_time_cpu_ms": 11.582729646137782,
+        "traced_step_time_gpu_ms": 11.577684630666461,
+        "dataloader_fetch_cpu_ms": null,
+        "h2d_ms": null,
+        "compute_ms": 11.335963876402404,
+        "residual_ms": 0.24172075426405562,
+        "forward_ms": 4.074068231242044,
+        "backward_ms": 7.213863875184741,
+        "optimizer_ms": 0.04803176997562072
+      },
+      "step_time_diagnosis": {
+        "kind": "INCOMPLETE_DATA",
+        "summary": "Missing timing signals prevent a reliable diagnosis: input_wait.",
+        "evidence": {
+          "missing_signals": [
+            "input_wait"
+          ],
+          "signal_coverage": {
+            "input_wait": "0/1"
+          }
+        }
+      },
+      "primary_diagnosis": "INSUFFICIENT_STEP_TIME_DATA"
+    },
+    "r2-2.10.0-traced-loader": {
+      "source": "traces/r2-2.10.0-traced-loader/final_summary.json",
+      "analysis_window": {
+        "anchor": "step_time",
+        "start_step": 1,
+        "end_step": 280
+      },
+      "step_time_samples": 280,
+      "step_time_average": {
+        "input_wait_ms": null,
+        "step_time_ms": null,
+        "traced_step_time_ms": 28.93591778618949,
+        "step_time_cpu_ms": null,
+        "step_time_gpu_ms": null,
+        "traced_step_time_cpu_ms": 28.93591778618949,
+        "traced_step_time_gpu_ms": 28.929713944026403,
+        "dataloader_fetch_cpu_ms": null,
+        "h2d_ms": null,
+        "compute_ms": 25.61085053852626,
+        "residual_ms": 3.3250672476632253,
+        "forward_ms": 12.290483713150024,
+        "backward_ms": 12.836946759905134,
+        "optimizer_ms": 0.4834200654711042
+      },
+      "step_time_diagnosis": {
+        "kind": "INCOMPLETE_DATA",
+        "summary": "Missing timing signals prevent a reliable diagnosis: input_wait.",
+        "evidence": {
+          "missing_signals": [
+            "input_wait"
+          ],
+          "signal_coverage": {
+            "input_wait": "0/1"
+          }
+        }
+      },
+      "primary_diagnosis": "INSUFFICIENT_STEP_TIME_DATA"
+    },
+    "r2-2.10.0-traced-none": {
+      "source": "traces/r2-2.10.0-traced-none/final_summary.json",
+      "analysis_window": {
+        "anchor": "step_time",
+        "start_step": 1,
+        "end_step": 280
+      },
+      "step_time_samples": 280,
+      "step_time_average": {
+        "input_wait_ms": null,
+        "step_time_ms": null,
+        "traced_step_time_ms": 11.489036011695863,
+        "step_time_cpu_ms": null,
+        "step_time_gpu_ms": null,
+        "traced_step_time_cpu_ms": 11.493878705160958,
+        "traced_step_time_gpu_ms": 11.489036011695863,
+        "dataloader_fetch_cpu_ms": null,
+        "h2d_ms": null,
+        "compute_ms": 11.27439647746339,
+        "residual_ms": 0.21463953423247273,
+        "forward_ms": 4.019337949582509,
+        "backward_ms": 7.207380814211709,
+        "optimizer_ms": 0.04767771366917129
+      },
+      "step_time_diagnosis": {
+        "kind": "INCOMPLETE_DATA",
+        "summary": "Missing timing signals prevent a reliable diagnosis: input_wait.",
+        "evidence": {
+          "missing_signals": [
+            "input_wait"
+          ],
+          "signal_coverage": {
+            "input_wait": "0/1"
+          }
+        }
+      },
+      "primary_diagnosis": "INSUFFICIENT_STEP_TIME_DATA"
+    },
+    "r2-2.9.1-traced-loader": {
+      "source": "traces/r2-2.9.1-traced-loader/final_summary.json",
+      "analysis_window": {
+        "anchor": "step_time",
+        "start_step": 1,
+        "end_step": 280
+      },
+      "step_time_samples": 280,
+      "step_time_average": {
+        "input_wait_ms": null,
+        "step_time_ms": null,
+        "traced_step_time_ms": 16.098662785121373,
+        "step_time_cpu_ms": null,
+        "step_time_gpu_ms": null,
+        "traced_step_time_cpu_ms": 16.098662785121373,
+        "traced_step_time_gpu_ms": 16.092171498707362,
+        "dataloader_fetch_cpu_ms": null,
+        "h2d_ms": null,
+        "compute_ms": 14.911096436636788,
+        "residual_ms": 1.1875663484845842,
+        "forward_ms": 6.470916100910732,
+        "backward_ms": 7.9427361488342285,
+        "optimizer_ms": 0.4974441868918283
+      },
+      "step_time_diagnosis": {
+        "kind": "INCOMPLETE_DATA",
+        "summary": "Missing timing signals prevent a reliable diagnosis: input_wait.",
+        "evidence": {
+          "missing_signals": [
+            "input_wait"
+          ],
+          "signal_coverage": {
+            "input_wait": "0/1"
+          }
+        }
+      },
+      "primary_diagnosis": "INSUFFICIENT_STEP_TIME_DATA"
+    },
+    "r2-2.9.1-traced-none": {
+      "source": "traces/r2-2.9.1-traced-none/final_summary.json",
+      "analysis_window": {
+        "anchor": "step_time",
+        "start_step": 1,
+        "end_step": 280
+      },
+      "step_time_samples": 280,
+      "step_time_average": {
+        "input_wait_ms": null,
+        "step_time_ms": null,
+        "traced_step_time_ms": 11.540658521652222,
+        "step_time_cpu_ms": null,
+        "step_time_gpu_ms": null,
+        "traced_step_time_cpu_ms": 11.545142105647496,
+        "traced_step_time_gpu_ms": 11.540658521652222,
+        "dataloader_fetch_cpu_ms": null,
+        "h2d_ms": null,
+        "compute_ms": 11.315355321868058,
+        "residual_ms": 0.225303199784165,
+        "forward_ms": 4.054375900541033,
+        "backward_ms": 7.212655993870326,
+        "optimizer_ms": 0.04832342745669718
+      },
+      "step_time_diagnosis": {
+        "kind": "INCOMPLETE_DATA",
+        "summary": "Missing timing signals prevent a reliable diagnosis: input_wait.",
+        "evidence": {
+          "missing_signals": [
+            "input_wait"
+          ],
+          "signal_coverage": {
+            "input_wait": "0/1"
+          }
+        }
+      },
+      "primary_diagnosis": "INSUFFICIENT_STEP_TIME_DATA"
+    },
+    "r3-2.10.0-traced-loader": {
+      "source": "traces/r3-2.10.0-traced-loader/final_summary.json",
+      "analysis_window": {
+        "anchor": "step_time",
+        "start_step": 1,
+        "end_step": 280
+      },
+      "step_time_samples": 280,
+      "step_time_average": {
+        "input_wait_ms": null,
+        "step_time_ms": null,
+        "traced_step_time_ms": 36.00687640053885,
+        "step_time_cpu_ms": null,
+        "step_time_gpu_ms": null,
+        "traced_step_time_cpu_ms": 36.00687640053885,
+        "traced_step_time_gpu_ms": 35.998311448097226,
+        "dataloader_fetch_cpu_ms": null,
+        "h2d_ms": null,
+        "compute_ms": 33.788721050534924,
+        "residual_ms": 2.2181553500039235,
+        "forward_ms": 15.382538522992816,
+        "backward_ms": 17.91050178664071,
+        "optimizer_ms": 0.4956807409014021
+      },
+      "step_time_diagnosis": {
+        "kind": "INCOMPLETE_DATA",
+        "summary": "Missing timing signals prevent a reliable diagnosis: input_wait.",
+        "evidence": {
+          "missing_signals": [
+            "input_wait"
+          ],
+          "signal_coverage": {
+            "input_wait": "0/1"
+          }
+        }
+      },
+      "primary_diagnosis": "INSUFFICIENT_STEP_TIME_DATA"
+    },
+    "r3-2.10.0-traced-none": {
+      "source": "traces/r3-2.10.0-traced-none/final_summary.json",
+      "analysis_window": {
+        "anchor": "step_time",
+        "start_step": 1,
+        "end_step": 280
+      },
+      "step_time_samples": 280,
+      "step_time_average": {
+        "input_wait_ms": null,
+        "step_time_ms": null,
+        "traced_step_time_ms": 11.543934270313807,
+        "step_time_cpu_ms": null,
+        "step_time_gpu_ms": null,
+        "traced_step_time_cpu_ms": 11.548615353448051,
+        "traced_step_time_gpu_ms": 11.543934270313807,
+        "dataloader_fetch_cpu_ms": null,
+        "h2d_ms": null,
+        "compute_ms": 11.324424444647907,
+        "residual_ms": 0.21950982566590288,
+        "forward_ms": 4.0678748513971055,
+        "backward_ms": 7.207914963790349,
+        "optimizer_ms": 0.048634629460450794
+      },
+      "step_time_diagnosis": {
+        "kind": "INCOMPLETE_DATA",
+        "summary": "Missing timing signals prevent a reliable diagnosis: input_wait.",
+        "evidence": {
+          "missing_signals": [
+            "input_wait"
+          ],
+          "signal_coverage": {
+            "input_wait": "0/1"
+          }
+        }
+      },
+      "primary_diagnosis": "INSUFFICIENT_STEP_TIME_DATA"
+    },
+    "r3-2.9.1-traced-loader": {
+      "source": "traces/r3-2.9.1-traced-loader/final_summary.json",
+      "analysis_window": {
+        "anchor": "step_time",
+        "start_step": 1,
+        "end_step": 280
+      },
+      "step_time_samples": 280,
+      "step_time_average": {
+        "input_wait_ms": null,
+        "step_time_ms": null,
+        "traced_step_time_ms": 14.536501680101667,
+        "step_time_cpu_ms": null,
+        "step_time_gpu_ms": null,
+        "traced_step_time_cpu_ms": 14.536501680101667,
+        "traced_step_time_gpu_ms": 14.529421779087611,
+        "dataloader_fetch_cpu_ms": null,
+        "h2d_ms": null,
+        "compute_ms": 13.18020054272243,
+        "residual_ms": 1.3563011373792375,
+        "forward_ms": 5.719535691397531,
+        "backward_ms": 7.005361999784197,
+        "optimizer_ms": 0.4553028515407017
+      },
+      "step_time_diagnosis": {
+        "kind": "INCOMPLETE_DATA",
+        "summary": "Missing timing signals prevent a reliable diagnosis: input_wait.",
+        "evidence": {
+          "missing_signals": [
+            "input_wait"
+          ],
+          "signal_coverage": {
+            "input_wait": "0/1"
+          }
+        }
+      },
+      "primary_diagnosis": "INSUFFICIENT_STEP_TIME_DATA"
+    },
+    "r3-2.9.1-traced-none": {
+      "source": "traces/r3-2.9.1-traced-none/final_summary.json",
+      "analysis_window": {
+        "anchor": "step_time",
+        "start_step": 1,
+        "end_step": 280
+      },
+      "step_time_samples": 280,
+      "step_time_average": {
+        "input_wait_ms": null,
+        "step_time_ms": null,
+        "traced_step_time_ms": 11.637163989884513,
+        "step_time_cpu_ms": null,
+        "step_time_gpu_ms": null,
+        "traced_step_time_cpu_ms": 11.643142359597343,
+        "traced_step_time_gpu_ms": 11.637163989884513,
+        "dataloader_fetch_cpu_ms": null,
+        "h2d_ms": null,
+        "compute_ms": 11.407042483689395,
+        "residual_ms": 0.23012150619511626,
+        "forward_ms": 4.1060770179544175,
+        "backward_ms": 7.251910608155387,
+        "optimizer_ms": 0.04905485757959208
+      },
+      "step_time_diagnosis": {
+        "kind": "INCOMPLETE_DATA",
+        "summary": "Missing timing signals prevent a reliable diagnosis: input_wait.",
+        "evidence": {
+          "missing_signals": [
+            "input_wait"
+          ],
+          "signal_coverage": {
+            "input_wait": "0/1"
+          }
+        }
+      },
+      "primary_diagnosis": "INSUFFICIENT_STEP_TIME_DATA"
+    }
+  },
+  "comparisons": {
+    "r1-loader": {
+      "source": "comparisons/r1-loader.json",
+      "lhs": "r1-2.9.1-traced-loader",
+      "rhs": "r1-2.10.0-traced-loader",
+      "verdict": {
+        "status": "INCONCLUSIVE",
+        "why": "Primary compare sections are only partially comparable.",
+        "comparability": {
+          "overall": {
+            "state": "partial",
+            "reason": "Primary compare sections are only partially comparable."
+          },
+          "step_time": {
+            "state": "missing_both"
+          },
+          "step_memory": {
+            "state": "comparable"
+          }
+        }
+      }
+    },
+    "r1-none": {
+      "source": "comparisons/r1-none.json",
+      "lhs": "r1-2.9.1-traced-none",
+      "rhs": "r1-2.10.0-traced-none",
+      "verdict": {
+        "status": "INCONCLUSIVE",
+        "why": "Primary compare sections are only partially comparable.",
+        "comparability": {
+          "overall": {
+            "state": "partial",
+            "reason": "Primary compare sections are only partially comparable."
+          },
+          "step_time": {
+            "state": "missing_both"
+          },
+          "step_memory": {
+            "state": "comparable"
+          }
+        }
+      }
+    },
+    "r2-loader": {
+      "source": "comparisons/r2-loader.json",
+      "lhs": "r2-2.9.1-traced-loader",
+      "rhs": "r2-2.10.0-traced-loader",
+      "verdict": {
+        "status": "INCONCLUSIVE",
+        "why": "Primary compare sections are only partially comparable.",
+        "comparability": {
+          "overall": {
+            "state": "partial",
+            "reason": "Primary compare sections are only partially comparable."
+          },
+          "step_time": {
+            "state": "missing_both"
+          },
+          "step_memory": {
+            "state": "comparable"
+          }
+        }
+      }
+    },
+    "r2-none": {
+      "source": "comparisons/r2-none.json",
+      "lhs": "r2-2.9.1-traced-none",
+      "rhs": "r2-2.10.0-traced-none",
+      "verdict": {
+        "status": "INCONCLUSIVE",
+        "why": "Primary compare sections are only partially comparable.",
+        "comparability": {
+          "overall": {
+            "state": "partial",
+            "reason": "Primary compare sections are only partially comparable."
+          },
+          "step_time": {
+            "state": "missing_both"
+          },
+          "step_memory": {
+            "state": "comparable"
+          }
+        }
+      }
+    },
+    "r3-loader": {
+      "source": "comparisons/r3-loader.json",
+      "lhs": "r3-2.9.1-traced-loader",
+      "rhs": "r3-2.10.0-traced-loader",
+      "verdict": {
+        "status": "INCONCLUSIVE",
+        "why": "Primary compare sections are only partially comparable.",
+        "comparability": {
+          "overall": {
+            "state": "partial",
+            "reason": "Primary compare sections are only partially comparable."
+          },
+          "step_time": {
+            "state": "missing_both"
+          },
+          "step_memory": {
+            "state": "comparable"
+          }
+        }
+      }
+    },
+    "r3-none": {
+      "source": "comparisons/r3-none.json",
+      "lhs": "r3-2.9.1-traced-none",
+      "rhs": "r3-2.10.0-traced-none",
+      "verdict": {
+        "status": "INCONCLUSIVE",
+        "why": "Primary compare sections are only partially comparable.",
+        "comparability": {
+          "overall": {
+            "state": "partial",
+            "reason": "Primary compare sections are only partially comparable."
+          },
+          "step_time": {
+            "state": "missing_both"
+          },
+          "step_memory": {
+            "state": "comparable"
+          }
+        }
+      }
+    }
+  },
+  "source_artifact_sha256": {
+    "results/r1-2.10.0-native-loader.json": "7cd4f57c746dd397fff7a30e386fc4a8d22225b5f6c5589792761cd30bb098b1",
+    "results/r1-2.10.0-native-none.json": "a978049fcd52f7b1eab2920bef299e529e0e99f4c3da491a0b2f2d1c8217e7a3",
+    "results/r1-2.10.0-traced-loader.json": "6ed0ec804d51e48f7033876feafa115a5d3ba5c84febd5ec44a2a8f4efb2bb13",
+    "results/r1-2.10.0-traced-none.json": "a92de080e47ce42f0635016ad6e2e11e37038391de15c00ab2d349cf5ad20be5",
+    "results/r1-2.9.1-native-loader.json": "bd6d630697981a4cc939e2a4947dd45a4bb0ce070624ced248e5d30817dcbaed",
+    "results/r1-2.9.1-native-none.json": "ff0ce196898f61bf8c61a5495bd770f357f7d844004d516d0ceab245dbbec8c6",
+    "results/r1-2.9.1-traced-loader.json": "41cb2b62092164d88caa1689efa89c39947c6cf95a55f9a17e6c6b9da2c8d20b",
+    "results/r1-2.9.1-traced-none.json": "13e767671d1f005e91a5fb1292775be16db2dac9cc560cafa7caf702bba62e61",
+    "results/r2-2.10.0-native-loader.json": "668c2e615e8b54afdd2756d73a98336593e58305d2d1f051332467b0d711370b",
+    "results/r2-2.10.0-native-none.json": "0f746287886fadc8e371d19f38954c76c8a14cd34db5054129866dcba5a5719d",
+    "results/r2-2.10.0-traced-loader.json": "964fe1fd5ac1c957670a73b1eefc33181f4b1046aeb8f6b55fc19955a35a0808",
+    "results/r2-2.10.0-traced-none.json": "89aa1685ca19fb81c76c7bb3c9a199c2c0fa331f34d1072f4cf9dd1048f46711",
+    "results/r2-2.9.1-native-loader.json": "f34dbdca14aa195976ca16c658a324535da1184f7150f485cd12198d4591b3b0",
+    "results/r2-2.9.1-native-none.json": "1f13e4b2acdf411a43edfff19996b82282c180d21d29a57a2064e69618066a5e",
+    "results/r2-2.9.1-traced-loader.json": "7f0c7d86796466202892c599d5bbc9ebb0e762d8a8ce862d7e39211fa446798c",
+    "results/r2-2.9.1-traced-none.json": "6a4fba7dcb1db84da20ae6753a7d8c7fb2222df12d317321064f0e405419f0aa",
+    "results/r3-2.10.0-native-loader.json": "489b0a76c82a50ad2c6644d47605227e9eeaf2c9d463ef13e95c596786c06b85",
+    "results/r3-2.10.0-native-none.json": "fc5ae0a83348cd93d48d1f0ed11cae7df1b670820baa7bf2affb25dc82492055",
+    "results/r3-2.10.0-traced-loader.json": "e03682422708360110d95081a100ce77d176d7095cb42027922ff0c8fdab62c4",
+    "results/r3-2.10.0-traced-none.json": "24fa379491b57c6c0efcf4f5be7e80eb4660682f1816adc9447a7df8876c6ac1",
+    "results/r3-2.9.1-native-loader.json": "b7650f30bccab64505cb9e36092ba7d8cb2385aceb58d6be15880cc5d0a8ffde",
+    "results/r3-2.9.1-native-none.json": "4d20d18d05ac8bfaf860b5fc1fc17ed8f23119ffbe62dc83734cfc0e28c1cbad",
+    "results/r3-2.9.1-traced-loader.json": "444d39518fc6e65390cc887d898ba1a49f946d7543893d86e79523d6aa555481",
+    "results/r3-2.9.1-traced-none.json": "943e3df346441189d3a07ad156033d8838de162e8770f08138ce35912ae4a774",
+    "traces/r1-2.10.0-traced-loader/final_summary.json": "b2c4ee3f4e13a25ce08d5adbfcee9c9fe52c37cf06c23280489edc8407484040",
+    "traces/r1-2.10.0-traced-none/final_summary.json": "fc0d745b6d2c5a5be907caa7fefb7bf41bd9b146310f8392fb9f6a2088ac7633",
+    "traces/r1-2.9.1-traced-loader/final_summary.json": "01e17cca5c032bbcc61082a0997305fea8d930db799c9c8575ae94d69a9d2e41",
+    "traces/r1-2.9.1-traced-none/final_summary.json": "969856b2abf91f9de89f8f83299e2322ec139bd1bcabe796cf31f01d6e6c8300",
+    "traces/r2-2.10.0-traced-loader/final_summary.json": "afdba394d6d29a7267e9cc7a6073d3c4b2ad52ff1f458f1a1b5756526ffeb2d8",
+    "traces/r2-2.10.0-traced-none/final_summary.json": "3df5e060800a67a8ae3ff0367003da64354cf13548083bebf8396bcd9e70635f",
+    "traces/r2-2.9.1-traced-loader/final_summary.json": "77293ec00aa474a23d38e3612057db6468bd854e22164f2ca3adf971de1b74da",
+    "traces/r2-2.9.1-traced-none/final_summary.json": "6fff93bbfb5ea0914acd62a7ab72f1b829ac16d5001521951b846c6c6c07a39c",
+    "traces/r3-2.10.0-traced-loader/final_summary.json": "71291d049cced184eac1be078e2127b8da19a66e0648113cce08b2bc56137a40",
+    "traces/r3-2.10.0-traced-none/final_summary.json": "132a3b9645162c47c40cb62f08aed56ede74cf7dd7b9b11f7f6a5aef908d5ef4",
+    "traces/r3-2.9.1-traced-loader/final_summary.json": "5edc56f31ea0ba7726d7bcaa70c02b65de4aae001b7f8843f6709c9bc356883b",
+    "traces/r3-2.9.1-traced-none/final_summary.json": "ba5001660c162b75db7239c1def9e11d1a7df0d87f41ef3cdfb68a1c027c1256",
+    "comparisons/r1-loader.json": "8d07217e3c3690af7a6519b82e9e65fdb830dfb168071a33456bb3227ea30cde",
+    "comparisons/r1-none.json": "7957da338db99cc17405ef3443998857cea6e9810c60ca1757ea05991418df95",
+    "comparisons/r2-loader.json": "1b7be559a01360083f3e7af32214e3ed6a325f4e738ffee02cc75ea366bf39da",
+    "comparisons/r2-none.json": "0500d076a8b89032804c8d666353adab350ccc108eab684133400bb965c80ee7",
+    "comparisons/r3-loader.json": "38fd4cde91e75e9af3ea8683c4d79897b2b1f8dee9abe17eab00a9715c5c2691",
+    "comparisons/r3-none.json": "2eda5ce9fa1f3eae3414ba802d8e4371763c885bd9dd9236b0d40b0e70715952",
+    "host.txt": "70d390ae3ef7213f21ab7705b132a161cb8c77a92fdb5e384e1b95f42c23d425",
+    "packages-2.9.1.txt": "39d2aa8b93f52982a6a601f296e9d84ca7e4a6da68afae460cf965c87dcbb895",
+    "packages-2.10.0.txt": "66aa4e021d5cee7dd4eda5c15e82e4a7e09bf5d42c3fbde657b1b570d44abc8f",
+    "report.md": "e0cfa0632ea9ad4f68f8ebde7399d494521578217959b3b76ec18e40033d6e24"
+  }
+}

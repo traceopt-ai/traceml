@@ -6,6 +6,16 @@ with the executable examples in the TraceML repository.
 
 ## Measured investigations
 
+### Measuring the PyTorch 2.10 DataLoader slowdown
+
+We ran the same CNN on PyTorch 2.9.1 and 2.10.0 with a background DataLoader
+switched off and on. On one RTX PRO 6000 Blackwell Server Edition, native step
+time with the loader running rose from **13.818 ms to 34.784 ms (2.52×)**.
+With the loader off, both releases stayed near 10.3 ms. TraceML recorded phase
+timings and exposed a reporting gap for partially available timing data.
+
+[Read the complete case study and reproduce it](https://github.com/traceopt-ai/traceml/tree/main/examples/case_studies/pytorch_dataloader_2_10)
+
 ### LeRobot v3 image-loading regression
 
 Across two broken/fixed pairs run in opposite orders on one NVIDIA L4, the
