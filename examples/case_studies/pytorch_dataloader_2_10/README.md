@@ -6,8 +6,9 @@ We measured training with a background DataLoader switched off and on, then
 repeated the experiment with TraceML to inspect the training phases.
 
 With the loader running, median native step time increased from **13.818 ms to
-34.784 ms**, a **2.52× increase**. With the loader off, both releases stayed near
-10.3 ms. We recorded these results on one AWS `g7e.4xlarge` on December 4, 2026.
+34.784 ms**, taking **2.52 times as long**. With the loader off, both releases
+stayed near 10.3 ms. We recorded these results on one AWS `g7e.4xlarge` on
+December 4, 2026.
 
 The model trained on a fixed tensor already on the GPU. A separate thread
 consumed generated image batches. This setup measures how background loading
@@ -57,8 +58,9 @@ directly. Traced runs add TraceML to the same workload.
 The script creates the model and synthetic data locally, following the upstream
 reproduction. A background thread consumes and releases CPU
 batches while the main thread trains on its fixed GPU tensor. Training starts
-after the first background batch arrives. The runner checks continued loader
-progress during measurement and shuts the workers down cleanly.
+after the first background batch arrives. The runner checks that background
+batches were drained across the timed blocks and shuts the workers down cleanly.
+It does not require progress in every block.
 
 Wall timing synchronizes CUDA at block boundaries and retains the upstream
 loop’s `loss.item()` synchronization each step. The matrix contains two releases
@@ -99,8 +101,14 @@ full run for the release comparison. Environments are reused between invocations
 The runner clears `LD_LIBRARY_PATH` and `LD_PRELOAD` so each environment uses
 its wheel’s CUDA libraries. Each process checks the loaded runtime. The recorded
 experiment used `env -u LD_LIBRARY_PATH -u LD_PRELOAD bash run.sh`; this cleanup
-is now built into the runner. The current scripts retain the measured workload
-and include clearer setup errors. The evidence records the original script hashes.
+is now built into the runner. The current scripts retain the measured workload,
+report clearer setup errors, and preserve training exceptions if loader
+cleanup also fails. The evidence records the original script hashes.
+[measured-to-published.patch](measured-to-published.patch) contains all changes
+from the measured scripts to the current scripts. Reverse-applying it from the
+repository root reconstructs the measured versions for checking against those
+hashes. The report verdict describes the ordering of the three observed ratios
+per release; it is not a statistical significance test.
 
 Each invocation prints a fresh directory under
 `logs/pytorch_dataloader_2_10/runs/`. Open its `report.md` for the result.

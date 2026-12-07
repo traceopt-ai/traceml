@@ -1,0 +1,80 @@
+--- a/examples/case_studies/pytorch_dataloader_2_10/reproduce.py
++++ b/examples/case_studies/pytorch_dataloader_2_10/reproduce.py
+@@ -63,19 +63,28 @@
+
+     thread = threading.Thread(target=consume, name="batch-drain", daemon=True)
+     thread.start()
++    failure = None
+     try:
+         if not ready.wait(timeout=120):
+             raise RuntimeError("timed out waiting for the first loader batch")
+         if progress.batches == 0:
+             raise RuntimeError("background loader produced no batches")
+         yield progress
++    except BaseException as exc:
++        failure = exc
++        raise
+     finally:
+         stop.set()
+         thread.join(timeout=120)
++        cleanup_error = ""
+         if thread.is_alive():
+-            raise RuntimeError("background loader failed to shut down")
+-        if progress.error:
+-            raise RuntimeError(f"background loader failed: {progress.error}")
++            cleanup_error = "background loader failed to shut down"
++        elif progress.error:
++            cleanup_error = f"background loader failed: {progress.error}"
++        if cleanup_error:
++            if failure is None:
++                raise RuntimeError(cleanup_error)
++            failure.add_note(cleanup_error)
+
+
+ def measure(step, synchronize, progress, warmup, blocks, steps_per_block):
+@@ -105,14 +114,17 @@
+     if torch.__version__ != f"{args.release}+cu128":
+         raise RuntimeError(f"unexpected PyTorch build: {torch.__version__}")
+     cudnn = torch.backends.cudnn.version()
+-    if (torch.version.cuda, version("nvidia-cudnn-cu12"), cudnn) != (
++    cudnn_package = version("nvidia-cudnn-cu12")
++    if (torch.version.cuda, cudnn_package, cudnn) != (
+         "12.8",
+         "9.10.2.21",
+         91002,
+     ):
+         raise RuntimeError(
+             f"expected CUDA 12.8 and stock cuDNN 9.10.2.21, got "
+-            f"CUDA {torch.version.cuda}, cuDNN {cudnn}"
++            f"CUDA {torch.version.cuda}, cuDNN package {cudnn_package}, "
++            f"loaded runtime {cudnn}. Run through run.sh to clear inherited "
++            "library overrides."
+         )
+     if args.trace:
+         import traceml_ai as traceml
+--- a/examples/case_studies/pytorch_dataloader_2_10/run.sh
++++ b/examples/case_studies/pytorch_dataloader_2_10/run.sh
+@@ -14,11 +14,13 @@
+ esac
+
+ [[ "$(uname -sm)" == "Linux x86_64" ]] || die "use an x86-64 Linux VM with a CUDA GPU"
+-for tool in python3.12 git nvidia-smi findmnt flock; do
++command -v python3.12 >/dev/null || die "python3.12 is required for the pinned wheels. See the Python installation commands in README.md."
++for tool in git nvidia-smi findmnt flock; do
+   command -v "$tool" >/dev/null || die "$tool is required"
+ done
+ export LC_ALL=C
+-unset PYTHONPATH
++# Use the CUDA libraries installed with each pinned PyTorch wheel.
++unset PYTHONPATH LD_LIBRARY_PATH LD_PRELOAD
+ export CUDA_VISIBLE_DEVICES="${CUDA_VISIBLE_DEVICES-0}"
+ nvidia-smi --query-gpu=name --format=csv,noheader >/dev/null || die "NVIDIA driver unavailable"
+ shm_free=$(df -B1 --output=avail /dev/shm | tail -1)
+@@ -48,6 +50,7 @@
+   lscpu | sed -n '/^Model name:/p'
+   echo "Available CPUs: $(nproc)"
+   echo "CUDA_VISIBLE_DEVICES=$CUDA_VISIBLE_DEVICES"
++  echo "Library search uses wheel defaults. LD_LIBRARY_PATH and LD_PRELOAD are unset."
+   nvidia-smi --query-gpu=name,driver_version --format=csv
+   echo "Page size: $(getconf PAGESIZE)"
+   findmnt -T /dev/shm -o TARGET,FSTYPE,OPTIONS

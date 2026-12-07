@@ -63,19 +63,28 @@ def background_drain(loader):
 
     thread = threading.Thread(target=consume, name="batch-drain", daemon=True)
     thread.start()
+    failure = None
     try:
         if not ready.wait(timeout=120):
             raise RuntimeError("timed out waiting for the first loader batch")
         if progress.batches == 0:
             raise RuntimeError("background loader produced no batches")
         yield progress
+    except BaseException as exc:
+        failure = exc
+        raise
     finally:
         stop.set()
         thread.join(timeout=120)
+        cleanup_error = ""
         if thread.is_alive():
-            raise RuntimeError("background loader failed to shut down")
-        if progress.error:
-            raise RuntimeError(f"background loader failed: {progress.error}")
+            cleanup_error = "background loader failed to shut down"
+        elif progress.error:
+            cleanup_error = f"background loader failed: {progress.error}"
+        if cleanup_error:
+            if failure is None:
+                raise RuntimeError(cleanup_error)
+            failure.add_note(cleanup_error)
 
 
 def measure(step, synchronize, progress, warmup, blocks, steps_per_block):

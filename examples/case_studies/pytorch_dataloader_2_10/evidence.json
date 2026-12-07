@@ -12,7 +12,7 @@
       "run.sh": "d5926bdf4fbd46ded69e6dc6a840f4462642539828306c0bf31879d0fba830e0"
     },
     "recorded_full_run_command": "env -u LD_LIBRARY_PATH -u LD_PRELOAD bash run.sh",
-    "script_changes_after_measurement": "The current runner clears library overrides automatically and gives more specific Python/cuDNN setup errors. The workload and measurement windows are unchanged.",
+    "script_changes_after_measurement": "measured-to-published.patch records all changes from the measured scripts to the current scripts: automatic library-override cleanup, clearer Python/cuDNN setup errors, and preservation of training exceptions when loader cleanup also fails. The workload and measurement windows are unchanged.",
     "selection": "results contains complete process result JSON objects. traces selects analysis-window bounds, timing sample count, step_time.global.average and diagnosis fields. comparisons selects paired labels, verdict status, reason and comparability. Full raw telemetry is not included."
   },
   "environment": {
