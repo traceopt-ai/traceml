@@ -25,6 +25,7 @@ from traceml_ai.step_time.model import (
     StepTimeValues,
     StepTimeWindow,
 )
+from traceml_ai.utils.step_windows import warmup_prefix_length
 
 INPUT_WAIT_KEY = "input_wait"
 DATALOADER_FETCH_KEY = "dataloader_fetch"
@@ -105,6 +106,7 @@ class StepTimeAnalyzer:
         snapshot: StepTimeRepositorySnapshot,
         *,
         window_size: Optional[int],
+        warmup_steps: Optional[int] = None,
     ) -> StepTimeWindow:
         """Analyze a bounded source snapshot without mutating source facts."""
         declared_ranks = {int(rank) for rank in snapshot.global_ranks}
@@ -127,6 +129,10 @@ class StepTimeAnalyzer:
             else max(1, common_count)
         )
         steps = _common_suffix(steps_by_rank, limit)
+        if warmup_steps is not None:
+            # Filter aligned IDs before deriving clocks, metrics or diagnosis.
+            excluded = warmup_prefix_length(steps, warmup_steps=warmup_steps)
+            steps = steps[excluded:]
         if not steps:
             return StepTimeWindow(
                 expected_ranks=expected_ranks,

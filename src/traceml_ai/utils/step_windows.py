@@ -8,7 +8,26 @@
 
 from __future__ import annotations
 
-from typing import Mapping, Optional
+from typing import Mapping, Optional, Sequence
+
+# Step 1 usually includes one-off initialization such as compilation or autotuning.
+DEFAULT_WARMUP_STEPS = 1
+
+
+def warmup_prefix_length(
+    steps: Sequence[int],
+    *,
+    warmup_steps: int = DEFAULT_WARMUP_STEPS,
+) -> int:
+    """Count leading startup step IDs, retaining at least one observation.
+
+    Steps must be sorted. Match actual IDs 1..N, not the first N retained
+    observations, so pruned and resumed windows keep their steady-state data.
+    """
+    excluded = 0
+    while excluded < len(steps) - 1 and 1 <= steps[excluded] <= warmup_steps:
+        excluded += 1
+    return excluded
 
 
 def common_suffix_steps(
@@ -35,4 +54,8 @@ def common_suffix_steps(
     return steps[-max(1, int(max_rows)) :]
 
 
-__all__ = ["common_suffix_steps"]
+__all__ = [
+    "DEFAULT_WARMUP_STEPS",
+    "warmup_prefix_length",
+    "common_suffix_steps",
+]

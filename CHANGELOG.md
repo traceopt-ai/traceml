@@ -7,6 +7,12 @@ which carry the full historical notes for versions predating this file.
 
 ## [Unreleased]
 
+- Live Step Time now shares the final report's one-step startup policy.
+  Startup step IDs are excluded after rank alignment, before calculating
+  timing metrics and trends. A window containing only one step keeps it;
+  pruned or resumed windows do not lose their first retained step. Final-report
+  startup overrides and timestamp bounds are unchanged.
+
 - Trend calculation now compares the first and last 10% of the caller's
   selected window, rounded up with at least two observations per endpoint,
   and defaults to a minimum of 10 usable observations. It no longer applies

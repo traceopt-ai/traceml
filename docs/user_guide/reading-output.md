@@ -250,6 +250,14 @@ when history retention has already pruned step 1 or the run set its step
 counter past it. `analysis_window.warmup_steps_excluded` in
 `final_summary.json` gives the number of steps left out.
 
+Live Step Time uses the same one-step startup rule after aligning steps across
+ranks. Its averages, trend row and diagnosis use the resulting window. At
+100 completed steps, that normally means steps 2–100 (99 measurements); at
+101 completed steps, it means steps 2–101 (100 measurements). Later rolling
+windows do not lose additional steps. Live Step Memory selection is unchanged.
+Excluding one startup step does not guarantee that all initialization effects
+have finished.
+
 ```text
 Step Time = Input Wait + Traced Step Time
 Residual = Traced Step Time − H2D − Forward − Backward − Optimizer

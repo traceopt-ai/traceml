@@ -203,8 +203,10 @@ diagnosis, reporting, Rich, NiceGUI, and Plotly depend on these contracts;
 the model never depends on them. Shared Step Time types belong in this central
 module.
 
-`traceml_ai.step_time.analysis` depends only on the central model and NumPy.
-It does not import SQLite, diagnosis policies, reporting, Rich, or NiceGUI.
+`traceml_ai.step_time.analysis` depends on the central model, NumPy, and pure
+step-window helpers from `utils/step_windows.py`. It does not import SQLite,
+diagnosis policies, reporting, Rich, or NiceGUI. The live pipeline supplies the
+shared startup default; report callers have already resolved their bounds.
 The package root deliberately exports model types only, so importing a source
 contract does not load the analyzer or NumPy.
 
