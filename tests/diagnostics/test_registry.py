@@ -1,5 +1,7 @@
 from types import SimpleNamespace
 
+import pytest
+
 from tests.step_time.factories import window_from_rank_averages
 from traceml_ai.diagnostics import model_diagnostics
 from traceml_ai.diagnostics.model_diagnostics import (
@@ -24,28 +26,31 @@ from traceml_ai.step_time.model import (
 )
 
 
-def _step_memory_metric() -> StepMemoryCombinedMetric:
+def _step_memory_metric(
+    values=(100.0, 100.0, 100.0),
+) -> StepMemoryCombinedMetric:
+    count = len(values)
     return StepMemoryCombinedMetric(
         metric="peak_reserved",
         device="cuda:0",
         series=StepMemoryCombinedSeries(
-            steps=[1, 2, 3],
-            median=[100.0, 100.0, 100.0],
-            worst=[100.0, 100.0, 100.0],
+            steps=list(range(1, count + 1)),
+            median=list(values),
+            worst=list(values),
         ),
         summary=StepMemoryCombinedSummary(
-            window_size=3,
-            steps_used=3,
-            median_peak=100.0,
-            worst_peak=100.0,
+            window_size=count,
+            steps_used=count,
+            median_peak=max(values),
+            worst_peak=max(values),
             worst_rank=0,
             skew_ratio=0.0,
             skew_pct=0.0,
         ),
         coverage=StepMemoryCombinedCoverage(
-            expected_steps=3,
-            steps_used=3,
-            completed_step=3,
+            expected_steps=count,
+            steps_used=count,
+            completed_step=count,
             world_size=1,
             ranks_present=1,
             incomplete=False,
@@ -302,6 +307,29 @@ def test_default_model_diagnostics_payload_keeps_existing_sources():
         "step_memory",
     ]
     assert [item.status for item in payload.items] == ["NO DATA", "NO DATA"]
+
+
+@pytest.mark.parametrize(
+    ("earlier", "recent", "count", "expected"),
+    [
+        (100.0, 110.0, 10, "+10.0%"),
+        (100.0, 90.0, 10, "-10.0%"),
+        (100.0, 100.0, 10, "+0.0%"),
+        (100.0, 100.0, 9, "—"),
+        (0.0, 1.0, 10, "—"),
+    ],
+)
+def test_memory_trend_evidence_preserves_unavailable_values(
+    earlier, recent, count, expected
+):
+    values = [earlier] * (count - 2) + [recent] * 2
+    payload = build_model_diagnostics_payload(
+        step_memory_metrics=(_step_memory_metric(values),),
+    )
+    memory = next(
+        item for item in payload.items if item.source == "step_memory"
+    )
+    assert memory.evidence["trend"] == expected
 
 
 def test_model_step_memory_diagnostics_use_live_policy(monkeypatch):

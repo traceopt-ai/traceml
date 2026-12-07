@@ -108,17 +108,16 @@ select a different history range.
 
 The calculations behind the dashboard Step Memory `TREND` tile and Diagnostics
 `trend` percentage use this default minimum of 10 usable observations.
-Memory growth diagnosis still requires 50 completed steps and
-checks the existing middle range, 45–55%, before reporting growth. Its
-earlier reference also changes from 15–25% to 0–10%, so findings near existing
-growth thresholds can change. A positive endpoint percentage alone is not
-a memory-creep finding.
+Memory growth diagnosis requires 50 completed steps and checks the middle
+range, 45–55%, before reporting growth. Its earlier reference is the first
+10% of the selected window. A positive endpoint percentage alone is not a
+memory-creep finding.
 
-Dashboard formatting is unchanged: unavailable trends still fall back to
-`0%`. The Step Memory tile also formats the fractional change directly, so
-a computed `0.10` (10%) currently displays as `+0%`; the Diagnostics `trend`
-percentage applies the conversion correctly. These display issues remain
-follow-up work under [#382](https://github.com/traceopt-ai/traceml/issues/382).
+The dashboard Step Memory `TREND` tile and Diagnostics `trend` percentage
+show `—` when the percentage cannot be calculated, including insufficient
+observations or a zero earlier average. Valid flat measurements remain a
+zero percentage. Displayed percentages include a sign and are rounded to
+one decimal place.
 
 Short windows remain sensitive to individual measurements; this comparison
 does not establish continuous growth or statistical confidence.
