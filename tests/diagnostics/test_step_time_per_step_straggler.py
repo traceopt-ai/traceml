@@ -22,8 +22,10 @@ detector.
 
 from __future__ import annotations
 
+import math
 import re
 from dataclasses import replace
+from itertools import accumulate
 from typing import Callable, Iterable, Mapping, Optional, Sequence
 
 import pytest
@@ -147,6 +149,33 @@ def _events(
     return per_rank
 
 
+def _raw_events(
+    per_step: Callable[[int], Mapping[int, Mapping[str, float]]],
+    *,
+    ranks: int = RANKS,
+    steps: int = STEPS,
+) -> dict[int, dict[int, dict]]:
+    """Raw events from explicit per-rank values; absent metrics are unmeasured.
+
+    Traced Step Time is H2D + Forward + Backward + Optimizer.
+    """
+    per_rank: dict[int, dict[int, dict]] = {rank: {} for rank in range(ranks)}
+    for step in range(steps):
+        for rank, values in per_step(step).items():
+            traced = sum(
+                values.get(metric, 0.0)
+                for metric in ("h2d", "forward", "backward", "optimizer_step")
+            )
+            per_rank[rank][step] = {
+                EVENT_NAMES[metric]: event_stats(cpu_ms=value)
+                for metric, value in {
+                    **values,
+                    "traced_step_time": traced,
+                }.items()
+            }
+    return per_rank
+
+
 def _window(
     delays: Delays,
     *,
@@ -199,8 +228,9 @@ def _without(
     rank: int,
     field: str,
     steps: Iterable[int],
+    value: Optional[float] = None,
 ) -> StepTimeWindow:
-    """Make one rank's per-step value unmeasured; averages stay as built."""
+    """Set one rank's per-step value, unmeasured by default; averages stay."""
     dropped = set(steps)
     rank_facts = tuple(
         (
@@ -210,7 +240,7 @@ def _without(
                     (
                         replace(
                             step,
-                            values=replace(step.values, **{field: None}),
+                            values=replace(step.values, **{field: value}),
                         )
                         if step.step in dropped
                         else step
@@ -234,7 +264,7 @@ def _assert_no_rank_named(issue) -> None:
         assert RANK_TOKEN.search(text) is None, text
         assert "culprit" not in text.lower()
         assert "victim" not in text.lower()
-    assert "changes from step to step" in issue.summary
+    assert "no single rank is named for the window" in issue.summary
 
 
 def _runs(*runs: tuple[int, Mapping[int, float]]) -> Delays:
@@ -266,6 +296,92 @@ def _single_stall(step: int) -> Mapping[int, float]:
 def _intermittent(delay: float) -> Delays:
     """Rank 2 is delayed on 30 of every 100 steps."""
     return lambda step: {2: delay} if step % 10 < 3 else {}
+
+
+def _phases(
+    input_wait: float, h2d: Optional[float], forward: float, backward: float
+) -> dict[str, float]:
+    """One rank's step values; ``h2d=None`` means H2D was not measured."""
+    values = {
+        "input_wait": input_wait,
+        "forward": forward,
+        "backward": backward,
+        "optimizer_step": OPTIMIZER,
+    }
+    if h2d is not None:
+        values["h2d"] = h2d
+    return values
+
+
+def _two_rank_component_inversion(step: int) -> Mapping[int, dict]:
+    """r0 is the slow rank on 60 steps (50 ms gap) and r1 on 40 (10 ms gap).
+
+    On its own steps r1 waits 100 ms longer for input, more than its gap,
+    so r1 averages more input wait than r0 although r0 carries the gap.
+    """
+    if step < 60:
+        return {
+            0: _phases(55.0, H2D, 30.0, 45.0),
+            1: _phases(5.0, H2D, 30.0, 95.0),
+        }
+    return {
+        0: _phases(5.0, H2D, 30.0, 55.0),
+        1: _phases(105.0, H2D, 30.0, 45.0),
+    }
+
+
+def _reference_rank_without_h2d(step: int) -> Mapping[int, dict]:
+    """r2 is 45 ms late on H2D for 90 steps; r3 never measured H2D."""
+    if step < 90:
+        backward, h2d = (90.0, 90.0, 45.0, 95.0), (5.0, 5.0, 50.0, None)
+    else:
+        backward, h2d = (90.0, 150.0, 90.0, 95.0), (5.0, 5.0, 5.0, None)
+    return {
+        rank: _phases(INPUT_WAIT, h2d[rank], FORWARD, backward[rank])
+        for rank in range(RANKS)
+    }
+
+
+def _zero_gap_steps_with_input_excess(step: int) -> Mapping[int, dict]:
+    """Each rank is 100 ms late on input on 5 of the first 20 steps.
+
+    On the other 80 steps every rank has the same Backward, so the gap is
+    zero, while r0 waits 50 ms longer for input than the reference rank.
+    """
+    if step < 20:
+        late = step // 5
+        return {
+            rank: (
+                _phases(105.0, H2D, FORWARD, OWN_BACKWARD)
+                if rank == late
+                else _phases(INPUT_WAIT, H2D, FORWARD, 145.0)
+            )
+            for rank in range(RANKS)
+        }
+    return {
+        rank: (
+            _phases(55.0, H2D, 10.0, OWN_BACKWARD)
+            if rank == 0
+            else _phases(INPUT_WAIT, H2D, 60.0, OWN_BACKWARD)
+        )
+        for rank in range(RANKS)
+    }
+
+
+# Equal multisets of per-step gaps on r1 and r2, in different orders.
+_R1_GAPS = (8.0 + 2.0**-49, 8.0 - 2.0**-49, 16.0 + 2.0**-48)
+_R2_GAPS = (16.0 + 2.0**-48, 8.0 + 2.0**-49, 8.0 - 2.0**-49)
+
+
+def _reordered_equal_gaps(step: int) -> Mapping[int, dict]:
+    """r1 is the slow rank on steps 0 to 2 and r2 on steps 3 to 5."""
+    slow, gap = (1, _R1_GAPS[step]) if step < 3 else (2, _R2_GAPS[step - 3])
+    return {
+        rank: _phases(
+            INPUT_WAIT, H2D, FORWARD, 1.0 if rank == slow else 1.0 + gap
+        )
+        for rank in range(RANKS)
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -366,6 +482,10 @@ def _alternate(first: float, second: float) -> Delays:
         (2, STEPS + 1, _alternate(30.0, 30.0), None, 1),
         # r0 carries 50.1% of the gap; the average pair gap is 0.05 ms.
         (2, STEPS, _alternate(20.1, 20.0), None, 1),
+        # At 30 ms the score is 0.24, so the average pair reaches 10% only
+        # from a share of 0.5 + 0.05 / 0.24 = 0.708.
+        (2, STEPS, _runs((60, {0: 30.0}), (40, {1: 30.0})), None, 1),
+        (2, STEPS, _runs((80, {0: 30.0}), (20, {1: 30.0})), 0, 1),
         # Four ranks: largest gap share against the 50% setting.
         (4, STEPS, _turns({2: 51, 1: 49}), 2, 0),
         (4, STEPS, _turns({2: 50, 1: 30, 3: 20}), 2, 3),
@@ -382,6 +502,8 @@ def _alternate(first: float, second: float) -> Delays:
         "two_ranks_even_50_50_names_no_rank",
         "two_ranks_odd_51_50_names_no_rank",
         "two_ranks_unequal_20_1_vs_20_0_names_no_rank",
+        "two_ranks_60_40_below_share_0_708_names_no_rank",
+        "two_ranks_80_20_above_share_0_708_named",
         "share_0_51_just_above_named",
         "share_0_50_0_30_0_20_at_setting_named",
         "share_0_49_just_below_names_no_rank",
@@ -415,11 +537,12 @@ def test_naming_gate_keeps_score_and_reference_rank(
 def test_victim_falls_back_when_the_reference_rank_is_named() -> None:
     # r2 is the only suspect with a gap (20 steps). On the other steps
     # three ranks are late together, so their steps carry no gap but they
-    # push r2 to the upper median of the window averages.
+    # push r2 to the upper median of the window averages. r1 is late least
+    # often, so it averages the most Backward.
     delays = _runs(
         (20, {2: 150.0}),
-        (40, {0: 100.0, 1: 100.0, 3: 100.0}),
-        (40, {0: 30.0, 1: 30.0, 2: 30.0}),
+        (40, {0: 80.0, 1: 80.0, 3: 80.0}),
+        (40, {0: 30.0, 2: 30.0, 3: 30.0}),
     )
     result = _diagnose(_window(delays))
     issue = _straggler_issue(result)
@@ -427,11 +550,75 @@ def test_victim_falls_back_when_the_reference_rank_is_named() -> None:
     assert result.reference_rank == 2
     assert issue is not None
     assert issue.score == pytest.approx(
-        (20 * 150.0) / (20 * 245.0 + 40 * 195.0 + 40 * 125.0)
+        (20 * 150.0) / (20 * 245.0 + 40 * 175.0 + 40 * 125.0)
     )
     assert issue.ranks == (2,)
-    # r1 is the reference of every step on which r2 is the suspect.
+    # r1 is the reference of every step on which r2 is the suspect, and
+    # its window averages point the same way as the finding.
     assert issue.evidence["victim_rank"] == 1
+    assert issue.evidence["visible_victim_ms"] == pytest.approx(87.0)
+    assert issue.evidence["visible_culprit_ms"] == pytest.approx(77.0)
+    assert issue.summary == (
+        "r2 waited 47.0 ms for input, compared with 37.0 ms on r1."
+    )
+
+
+# The fallback victim r1 averages less Backward (75 against 85 ms) and more
+# input wait (57 against 47 ms) than r2, the rank that carries the gap.
+_INVERTED_FALLBACK = _runs(
+    (20, {2: 150.0}),
+    (40, {0: 100.0, 1: 100.0, 3: 100.0}),
+    (40, {0: 30.0, 1: 30.0, 2: 30.0}),
+)
+
+
+@pytest.mark.parametrize(
+    ("build", "kind", "score"),
+    [
+        pytest.param(
+            lambda: _window(_INVERTED_FALLBACK),
+            "INPUT_STRAGGLER",
+            3000.0 / 17700.0,
+            id="fallback_victim_inverted",
+        ),
+        # Without a measured cause only the visible values are printed.
+        pytest.param(
+            lambda: _window(_INVERTED_FALLBACK, carriers=()),
+            "STRAGGLER",
+            3000.0 / 17700.0,
+            id="fallback_victim_visible_inverted",
+        ),
+        # The victim r3 averages 64.4 ms of input wait against 45.0 ms.
+        pytest.param(
+            lambda: _window(
+                _runs((40, {2: 100.0}), (60, {0: 100.0, 1: 99.0, 3: 99.0}))
+            ),
+            "INPUT_STRAGGLER",
+            4060.0 / 19500.0,
+            id="reference_victim_inverted",
+        ),
+        pytest.param(
+            lambda: window_from_events(
+                _raw_events(_two_rank_component_inversion, ranks=2),
+                max_rows=STEPS,
+            ),
+            "INPUT_STRAGGLER",
+            3400.0 / 12900.0,
+            id="two_ranks_component_inverted",
+        ),
+    ],
+)
+def test_named_pair_must_agree_with_its_window_averages(
+    build: Callable[[], StepTimeWindow],
+    kind: str,
+    score: float,
+) -> None:
+    issue = _straggler_issue(_diagnose(build()))
+
+    assert issue is not None
+    assert issue.kind == kind
+    assert issue.score == pytest.approx(score)
+    _assert_no_rank_named(issue)
 
 
 @pytest.mark.parametrize(
@@ -551,10 +738,18 @@ def test_fsdp_rotating_delay_is_capped_at_warning() -> None:
 
 
 @pytest.mark.parametrize(
-    ("rank", "field", "dropped", "scorable"),
+    ("rank", "field", "dropped", "scorable", "value"),
     [
-        pytest.param(0, "backward_ms", range(10), 90, id="visible_metric"),
-        pytest.param(1, "step_time_ms", range(5), 95, id="reference_time"),
+        pytest.param(
+            0, "backward_ms", range(10), 90, None, id="visible_metric"
+        ),
+        pytest.param(
+            1, "step_time_ms", range(5), 95, None, id="reference_time"
+        ),
+        # A non-finite value is not a measurement either.
+        pytest.param(
+            0, "backward_ms", range(10), 90, math.nan, id="visible_metric_nan"
+        ),
     ],
 )
 def test_unmeasured_step_is_not_scorable(
@@ -562,8 +757,11 @@ def test_unmeasured_step_is_not_scorable(
     field: str,
     dropped: range,
     scorable: int,
+    value: Optional[float],
 ) -> None:
-    window = _without(_window(_fixed), rank=rank, field=field, steps=dropped)
+    window = _without(
+        _window(_fixed), rank=rank, field=field, steps=dropped, value=value
+    )
 
     evidence = _context(window).rank_straggler
 
@@ -605,9 +803,9 @@ def test_unmeasured_component_adds_no_covered_gap(
     assert issue.score == pytest.approx(0.24)
     coverage = issue.evidence["component_coverage"]
     assert coverage["input"] == pytest.approx(input_coverage)
-    # The mean excess is taken over the steps that measured it.
+    # The mean excess is the covered gap over every scored step.
     assert issue.evidence["component_excesses_ms"]["input"] == (
-        pytest.approx(30.0)
+        pytest.approx(input_coverage * 30.0)
     )
     assert ("h2d" in coverage) is (field != "h2d_ms")
 
@@ -678,14 +876,10 @@ def test_rank_facts_without_steps_abstain(
 # ---------------------------------------------------------------------------
 
 
-def _summary_payload(
-    delays: Delays,
-    *,
-    carriers: Sequence[str] = ("input_wait",),
-) -> dict:
-    """Project a barrier-model window through the final-summary section."""
+def _summary_payload(per_rank: dict[int, dict[int, dict]]) -> dict:
+    """Project raw per-rank events through the final-summary section."""
     rows = []
-    for rank, steps in _events(delays, carriers=carriers).items():
+    for rank, steps in per_rank.items():
         for step, events in steps.items():
             rows.append(
                 StepTimeSourceRow(
@@ -697,9 +891,18 @@ def _summary_payload(
             )
     snapshot = StepTimeRepositorySnapshot(
         rows=tuple(rows),
-        global_ranks=tuple(range(RANKS)),
+        global_ranks=tuple(sorted(per_rank)),
     )
     return StepTimeSummarySection().build_from_data(snapshot).payload
+
+
+def _primary(step_time: dict) -> dict:
+    return build_primary_diagnosis(
+        system_summary={},
+        process_summary={},
+        step_time_summary=step_time,
+        step_memory_summary={},
+    )
 
 
 @pytest.mark.parametrize(
@@ -732,7 +935,7 @@ def test_every_renderer_handles_a_finding_with_no_named_rank(
     assert item["worst_rank"] is None
     assert RANK_TOKEN.search(item["reason"] + item["action"]) is None
 
-    step_time = _summary_payload(_rotating, carriers=carriers)
+    step_time = _summary_payload(_events(_rotating, carriers=carriers))
     summary = step_time["diagnosis"]
     assert summary["kind"] == kind
     assert summary["score"] == pytest.approx(_model_score(_rotating))
@@ -763,10 +966,142 @@ def test_every_renderer_handles_a_finding_with_no_named_rank(
         )
     )
     assert f"Verdict: {status}" in card
+    for token in ("None", "rNone", "null"):
+        assert token not in card
     html = render_training_report(
         {"primary_diagnosis": primary, "step_time": step_time}
     )
     assert status in html
+
+
+_UNNAMED = "on an average step, and no single rank is named for the window"
+
+
+@pytest.mark.parametrize(
+    ("carriers", "kind", "summary"),
+    [
+        pytest.param(
+            ("input_wait",),
+            "INPUT_STRAGGLER",
+            "The slowest rank waited 30.0 ms longer for input than the "
+            f"reference rank {_UNNAMED}.",
+            id="input",
+        ),
+        pytest.param(
+            ("h2d",),
+            "H2D_STRAGGLER",
+            "The slowest rank spent 30.0 ms longer on H2D transfers than the "
+            f"reference rank {_UNNAMED}.",
+            id="h2d",
+        ),
+        pytest.param(
+            ("forward",),
+            "COMPUTE_STRAGGLER",
+            "The slowest rank spent 30.0 ms longer in Forward than the "
+            f"reference rank {_UNNAMED}.",
+            id="compute",
+        ),
+        pytest.param(
+            (),
+            "STRAGGLER",
+            f"Ranks differed by 30.0 ms in Backward {_UNNAMED}; "
+            "cause not measured.",
+            id="unattributed",
+        ),
+        pytest.param(
+            ("input_wait", "h2d"),
+            "STRAGGLER",
+            f"Ranks differed by 30.0 ms in Backward {_UNNAMED}; "
+            "input wait and H2D both cover the gap.",
+            id="input_and_h2d",
+        ),
+    ],
+)
+def test_unnamed_finding_text(
+    carriers: tuple[str, ...],
+    kind: str,
+    summary: str,
+) -> None:
+    issue = _straggler_issue(_diagnose(_window(_rotating, carriers=carriers)))
+
+    assert issue is not None
+    assert issue.kind == kind
+    assert issue.summary == summary
+    _assert_no_rank_named(issue)
+
+
+@pytest.mark.parametrize(
+    ("delays", "carriers", "note"),
+    [
+        # r2 is named against r3; the pair differs by 9 ms while the mean
+        # per-step gap is 30 ms.
+        pytest.param(
+            _turns({2: 50, 1: 30, 3: 20}),
+            (),
+            "cause not measured",
+            id="share_0_50_0_30_0_20",
+        ),
+        pytest.param(
+            _fixed,
+            ("input_wait", "h2d"),
+            "input wait and H2D both cover the gap",
+            id="input_and_h2d_both_cover",
+        ),
+    ],
+)
+def test_generic_straggler_card_prints_the_named_pair_gap(
+    delays: Delays,
+    carriers: tuple[str, ...],
+    note: str,
+) -> None:
+    step_time = _summary_payload(_events(delays, carriers=carriers))
+    primary = _primary(step_time)
+    summary = step_time["diagnosis"]["summary"]
+    why = format_run_why(primary, step_time)
+
+    assert primary["kind"] == "STRAGGLER"
+    assert summary.endswith(f"; {note}.")
+    victim_ms, culprit_ms = map(float, re.findall(r"(\d+\.\d) ms", summary))
+    (gap_ms,) = map(float, re.findall(r"(\d+\.\d) ms", why))
+    assert gap_ms == pytest.approx(victim_ms - culprit_ms)
+    assert why.endswith("No single measured component explained the gap.")
+
+
+def test_reference_rank_without_h2d_prints_no_zero_measurement() -> None:
+    step_time = _summary_payload(_raw_events(_reference_rank_without_h2d))
+    diagnosis = step_time["diagnosis"]
+    why = format_run_why(_primary(step_time), step_time)
+
+    assert diagnosis["kind"] == "H2D_STRAGGLER"
+    assert diagnosis["ranks"] == []
+    for text in (diagnosis["summary"], diagnosis["action"], why):
+        assert re.search(r"(?<![\d.])0\.0 ms", text) is None, text
+
+
+def test_unnamed_component_excess_never_exceeds_the_mean_gap() -> None:
+    window = window_from_events(
+        _raw_events(_zero_gap_steps_with_input_excess), max_rows=STEPS
+    )
+    issue = _straggler_issue(_diagnose(window))
+
+    assert issue is not None
+    assert issue.kind == "INPUT_STRAGGLER"
+    assert issue.ranks == ()
+    (printed_ms,) = map(float, re.findall(r"(\d+\.\d) ms", issue.summary))
+    assert printed_ms <= issue.evidence["visible_cost_ms"]
+
+
+def test_tied_gap_shares_name_no_rank_in_any_summation_order() -> None:
+    # Summed left to right, the gaps give 32.0 and 32.00000000000001.
+    assert [*accumulate(_R1_GAPS)][-1] != [*accumulate(_R2_GAPS)][-1]
+    window = window_from_events(
+        _raw_events(_reordered_equal_gaps, steps=6), max_rows=6
+    )
+    issue = _straggler_issue(_diagnose(window))
+
+    assert issue is not None
+    assert issue.kind == "STRAGGLER"
+    _assert_no_rank_named(issue)
 
 
 @pytest.mark.parametrize(
@@ -780,7 +1115,7 @@ def test_every_renderer_handles_a_finding_with_no_named_rank(
 def test_primary_diagnosis_reproduces_the_detector_score(
     delays: Delays,
 ) -> None:
-    step_time = _summary_payload(delays)
+    step_time = _summary_payload(_events(delays))
     primary = build_primary_diagnosis(
         system_summary={},
         process_summary={},

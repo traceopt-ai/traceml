@@ -83,8 +83,9 @@ Training-step timing.
   (metric names) and per-signal `signal_coverage` (`measured ranks /
   observed ranks`).
 - `BALANCED`: no clear timing bottleneck or rank straggler.
-- `STRAGGLER`: visible rank skew exists, but input wait, H2D, and DDP forward
-  do not explain the gap.
+- `STRAGGLER`: visible rank skew exists, and no single measured component
+  explains the gap. Either none of input wait, H2D, and DDP forward covers it,
+  or input wait and H2D both do.
 - `INPUT_STRAGGLER`: on each step, the slow rank has materially higher
   selected-clock input wait than the reference rank.
 - `COMPUTE_STRAGGLER`: in DDP/default strategy, on each step, the slow rank
@@ -260,9 +261,15 @@ is at least 50% (`straggler_culprit_gap_share_min`) and no other rank ties it.
 With exactly two eligible ranks, the pair built from window averages must also
 have the named rank as its slow rank and reach the 10% score threshold. A
 named finding carries that rank in `ranks` and in `culprit_rank`, and the
-window reference rank in `victim_rank`. Otherwise `ranks` is empty,
-`culprit_rank`, `victim_rank`, `visible_culprit_ms`, and `visible_victim_ms`
-are `null`, and the summary says that the slow rank changes from step to step.
+window reference rank in `victim_rank`. If the named rank is itself the window
+reference rank, `victim_rank` is the per-step reference rank that carries the
+most of its gap, the lowest rank on a tie. The pair is named only when its
+window averages are measured and point the same way as the finding: the
+victim's visible value is larger than the named rank's, and for a measured
+cause the named rank's cause value is larger than the victim's. Otherwise
+`ranks` is empty, `culprit_rank`, `victim_rank`, `visible_culprit_ms`, and
+`visible_victim_ms` are `null`, and the summary says that no single rank is
+named for the window.
 The diagnosis `reference_rank` stays the upper median rank by window-average
 visible value.
 

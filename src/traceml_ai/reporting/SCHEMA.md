@@ -285,7 +285,9 @@ primary ordering.
 summaries. Generic `STRAGGLER` may contain a `comparisons` array instead of a
 single metric comparison. For all four kinds, `score_numerator_ms` and
 `score_denominator_ms` are the Step Time finding's `visible_cost_ms` and
-`step_time_ms`.
+`step_time_ms`. For a finding that names no rank, `rank_comparison` still
+shows the window-average median and worst ranks from `step_time.global`, not
+a culprit and victim pair.
 
 A Step Time rank-straggler issue's `evidence` carries `component`,
 `visible_metric`, `visible_cost_ms`, `step_time_ms`, `component_excesses_ms`,

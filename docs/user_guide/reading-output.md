@@ -463,6 +463,11 @@ TraceML uses this idea:
 - name the culprit only when that rank was slow on the steps carrying at
   least half of the summed gap; when the slow rank changes from step to step,
   name no rank
+- with two ranks, name the culprit only when the gap between the two ranks'
+  window averages also reaches 10% of Step Time
+- name the culprit only when its window averages agree with the finding, so
+  it waited less in the visible phase and longer for input than the victim
+  rank
 
 In simpler words:
 
@@ -538,8 +543,8 @@ Meaning:
 - one rank spends meaningfully more time in host-to-device transfer than a
   typical rank
 
-TraceML reports this when H2D is the largest material excess on the culprit
-rank.
+TraceML reports this when H2D covers at least 80% of the summed per-step gap
+and input wait does not.
 
 Common causes:
 
@@ -558,13 +563,13 @@ What to do next:
 
 Meaning:
 
-- visible rank skew exists, but input wait, H2D, and DDP forward do not explain
-  the likely culprit
+- visible rank skew exists, but no single measured component explains the gap
 
 In the current policy, this is used when:
 
 - the rank difference is large enough to matter
-- the culprit's input wait, H2D, and DDP forward excesses are not material
+- none of input wait, H2D, and DDP forward covers at least 80% of the gap, or
+  input wait and H2D both do
 
 This is sync-bound or unattributed rank skew.
 

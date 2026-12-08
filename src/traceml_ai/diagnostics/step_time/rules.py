@@ -67,13 +67,14 @@ def _rotating_straggler_text(
     metric_label: str,
     visible_cost_ms: float,
     excess_ms: float,
+    note: str,
 ) -> tuple[str, str]:
-    """Format a rank-skew finding whose slow rank changes between steps."""
-    rotating = "and the slow rank changes from step to step"
+    """Format a rank-skew finding that names no rank for the window."""
+    rotating = "and no single rank is named for the window"
     if kind == "STRAGGLER":
         return (
             f"Ranks differed by {visible_cost_ms:.1f} ms in {metric_label} "
-            f"on an average step, {rotating}; cause not measured.",
+            f"on an average step, {rotating}; {note}.",
             "Inspect synchronization, collectives, and unattributed work "
             "on every rank.",
         )
@@ -83,7 +84,7 @@ def _rotating_straggler_text(
     }.get(kind, "spent {value} ms longer in Forward")
     return (
         f"The slowest rank {measurement.format(value=f'{excess_ms:.1f}')} "
-        f"than the median rank on an average step, {rotating}.",
+        f"than the reference rank on an average step, {rotating}.",
         f"Inspect {component_label} on every rank.",
     )
 
@@ -174,6 +175,12 @@ class RankStragglerRule(_BaseStepTimeRule):
             if evidence.visible_metric == "forward_backward"
             else "Backward"
         )
+        # Input wait and H2D can both cover the gap and still give STRAGGLER.
+        note = (
+            "input wait and H2D both cover the gap"
+            if len(evidence.transfer_causes) == 2
+            else "cause not measured"
+        )
         named = rank is not None and evidence.victim_rank is not None
         if not named:
             summary, action = _rotating_straggler_text(
@@ -184,6 +191,7 @@ class RankStragglerRule(_BaseStepTimeRule):
                 excess_ms=evidence.component_excesses_ms.get(
                     evidence.component, 0.0
                 ),
+                note=note,
             )
         elif evidence.kind == "STRAGGLER":
             summary = _rank_measurement_comparison(
@@ -192,7 +200,7 @@ class RankStragglerRule(_BaseStepTimeRule):
                 wording=f"spent {{value}} ms in {metric_label}",
                 comparison_rank=rank,
                 comparison_value_ms=evidence.component_culprit_ms,
-                note="cause not measured",
+                note=note,
             )
             action = (
                 "Inspect synchronization, collectives, and unattributed work "

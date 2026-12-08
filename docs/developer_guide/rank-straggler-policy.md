@@ -22,7 +22,7 @@ window, as opposed to the single-rank bottleneck kinds (`INPUT_BOUND`,
 
 | Kind | Meaning |
 |---|---|
-| `STRAGGLER` | Visible rank skew exists, but no measured component explains enough of the visible wait to name a cause. |
+| `STRAGGLER` | Visible rank skew exists, but no single measured component explains enough of the visible wait to name a cause. |
 | `INPUT_STRAGGLER` | On each step, the slow rank has materially higher selected-clock input wait than the reference rank. |
 | `COMPUTE_STRAGGLER` | DDP / default strategy only: on each step, the slow rank has materially higher forward time than the reference rank. |
 | `H2D_STRAGGLER` | On each step, the slow rank has materially higher host-to-device transfer time than the reference rank. |
@@ -118,8 +118,11 @@ gap_share_r = sum(gap_i for steps whose slow rank is r) / sum(gap_i)
 
 The finding names the rank with the largest gap share only when that share is
 at least 50% (`straggler_culprit_gap_share_min`) and no other rank has the same
-share. A rank that is slow on few steps with large gaps can be named over a
-rank that is slow on more steps with small gaps.
+share. Each rank's gaps are summed exactly with `math.fsum`, and a rank whose
+sum is equal to the largest under `math.isclose` (relative tolerance 1e-9)
+counts as tied, so the order of the steps cannot break a tie. A rank that is
+slow on few steps with large gaps can be named over a rank that is slow on
+more steps with small gaps.
 
 With exactly two eligible ranks, the pair built from window averages must also
 report the same rank: the named rank must have the smaller window-average
@@ -137,9 +140,17 @@ rank), and their window-average visible values `visible_culprit_ms` and
 `victim_rank` is the reference rank that carries the most gap on the steps
 where the named rank is the slow rank; a tie goes to the lowest rank.
 
+The summary prints the pair's window averages, so the pair is named only when
+they point the same way as the finding. All four printed values must be
+measured, and `visible_victim_ms` must be larger than `visible_culprit_ms`.
+For `INPUT_STRAGGLER`, `H2D_STRAGGLER`, and `COMPUTE_STRAGGLER`, the named
+rank's window-average input wait, H2D, or forward must also be larger than the
+victim's. Otherwise the finding names no rank.
+
 When no rank is named, `ranks` is empty, those four evidence keys are `null`,
-and the summary says that the slow rank changes from step to step. The score,
-severity, and cause are computed the same way.
+and the summary says that no single rank is named for the window. It prints
+the cause's `component_excesses_ms`, or `visible_cost_ms` for `STRAGGLER`. The
+score, severity, and cause are computed the same way.
 
 One long stall can carry the ratio of sums. In a 100-step window whose
 balanced step takes 95 ms, a single 1,500 ms input stall on one rank scores
@@ -167,9 +178,9 @@ reaches it, the label is `INPUT_STRAGGLER` or `H2D_STRAGGLER`, whatever forward
 covers. If neither does and forward does (DDP / default only), the label is
 `COMPUTE_STRAGGLER`. Otherwise the diagnosis stays `STRAGGLER` with a
 sync-or-unattributed component. The issue evidence includes
-`component_excesses_ms`, the mean per-step component gap over the steps that
-measured it, and `component_coverage`, both keyed by `input`, `h2d`, and
-`compute`.
+`component_excesses_ms` and `component_coverage`, both keyed by `input`, `h2d`,
+and `compute`. A component's excess is `sum(covered_gap_i)` divided by the
+number of scorable steps, so it never exceeds `visible_cost_ms`.
 
 Cause coverage chooses the diagnosis label. The straggler score above remains
 the sole source of warning or critical severity. Generic residual attribution

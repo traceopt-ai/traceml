@@ -40,7 +40,8 @@ class _RankStragglerEvidence:
     """Thresholded distributed-rank evidence shared by the rule set.
 
     The rank fields are ``None`` when no single rank carries enough of the
-    summed gap; the finding then names no rank.
+    summed gap, or when the named pair's window averages do not point the
+    same way as the finding; the finding then names no rank.
     """
 
     kind: str
@@ -58,6 +59,8 @@ class _RankStragglerEvidence:
     step_time_ms: float
     component_excesses_ms: Dict[str, float]
     component_coverage: Dict[str, float]
+    # Input wait and H2D components that reached the coverage threshold.
+    transfer_causes: tuple[str, ...]
     component_culprit_ms: Optional[float]
     component_victim_ms: Optional[float]
     scorable_steps: int
@@ -208,18 +211,24 @@ def _rank_straggler_pair(
     )
 
 
-def _rank_value(facts: StepTimeRankFacts, metric: str) -> float:
-    return non_negative_finite(facts.average.value(metric) or 0.0)
+def _rank_value(facts: StepTimeRankFacts, metric: str) -> Optional[float]:
+    return _measured(facts.average.value(metric))
 
 
-def _visible_average(facts: StepTimeRankFacts, *, fsdp: bool) -> float:
-    if fsdp:
-        return _rank_value(facts, "forward") + _rank_value(facts, "backward")
-    return _rank_value(facts, "backward")
+def _visible_average(
+    facts: StepTimeRankFacts, *, fsdp: bool
+) -> Optional[float]:
+    backward = _rank_value(facts, "backward")
+    forward = _rank_value(facts, "forward") if fsdp else 0.0
+    if backward is None or forward is None:
+        return None
+    return forward + backward
 
 
 def _measured(value: Optional[float]) -> Optional[float]:
-    return None if value is None else non_negative_finite(value)
+    if value is None or not math.isfinite(value):
+        return None
+    return non_negative_finite(value)
 
 
 # Window-average metric that names each attributed component in the text.
@@ -365,7 +374,7 @@ def _build_rank_straggler_evidence(
 
     by_rank = {facts.global_rank: facts for facts in eligible}
     average_step_time = _rank_value(by_rank[pair.victim_rank], "step_time")
-    if average_step_time <= 0.0:
+    if average_step_time is None or average_step_time <= 0.0:
         return None, len(eligible), 0
     # The same rank represents the window even when no finding is emitted.
     reference_rank = pair.victim_rank
@@ -382,13 +391,17 @@ def _build_rank_straggler_evidence(
 
     # A rank is named only when it is the suspect on the steps carrying
     # enough of the summed gap, with no other rank tied for the top share.
-    gap_by_rank: Dict[int, float] = {}
+    # Exact sums and a tolerance keep summation order from breaking a tie.
+    gaps_by_rank: Dict[int, list[float]] = {}
     for step in steps:
-        gap_by_rank[step.suspect_rank] = (
-            gap_by_rank.get(step.suspect_rank, 0.0) + step.gap_ms
-        )
+        gaps_by_rank.setdefault(step.suspect_rank, []).append(step.gap_ms)
+    gap_by_rank = {
+        rank: math.fsum(gaps) for rank, gaps in gaps_by_rank.items()
+    }
     top_gap = max(gap_by_rank.values())
-    leaders = [rank for rank, gap in gap_by_rank.items() if gap == top_gap]
+    leaders = [
+        rank for rank, gap in gap_by_rank.items() if math.isclose(gap, top_gap)
+    ]
     share_min = non_negative_finite(culprit_gap_share_threshold)
     named_rank: Optional[int] = None
     if len(leaders) == 1 and top_gap / total_gap >= share_min:
@@ -405,8 +418,9 @@ def _build_rank_straggler_evidence(
     ):
         named_rank = None
 
-    # A step whose pair lacks a component adds no covered gap for it, and
-    # the component's mean excess is taken over the steps that measured it.
+    # A step whose pair lacks a component adds no covered gap for it. The
+    # component's mean excess is its covered gap over every scored step, so
+    # it never exceeds the mean gap.
     component_excesses: Dict[str, float] = {}
     coverage: Dict[str, float] = {}
     for component in ("input", "h2d", "compute"):
@@ -417,12 +431,9 @@ def _build_rank_straggler_evidence(
         ]
         if not excesses:
             continue
-        component_excesses[component] = sum(
-            excess for _gap, excess in excesses
-        ) / len(excesses)
-        coverage[component] = (
-            sum(min(gap, excess) for gap, excess in excesses) / total_gap
-        )
+        covered = sum(min(gap, excess) for gap, excess in excesses)
+        component_excesses[component] = covered / len(steps)
+        coverage[component] = covered / total_gap
     coverage_min = non_negative_finite(cause_coverage_threshold)
     qualifying = [
         component
@@ -505,6 +516,22 @@ def _build_rank_straggler_evidence(
         else:
             component_culprit = _rank_value(culprit, component_metric)
             component_victim = _rank_value(victim, component_metric)
+        # The printed window averages must point the same way as the
+        # finding, or the pair does not represent the window: name no rank.
+        if (
+            visible_culprit is None
+            or visible_victim is None
+            or component_culprit is None
+            or component_victim is None
+            or visible_victim <= visible_culprit
+            or (
+                component_metric is not None
+                and component_culprit <= component_victim
+            )
+        ):
+            culprit_rank = victim_rank = None
+            visible_culprit = visible_victim = None
+            component_culprit = component_victim = None
 
     evidence = _RankStragglerEvidence(
         kind=kind,
@@ -523,6 +550,7 @@ def _build_rank_straggler_evidence(
         step_time_ms=total_reference / len(steps),
         component_excesses_ms=component_excesses,
         component_coverage=coverage,
+        transfer_causes=tuple(transfer),
         component_culprit_ms=component_culprit,
         component_victim_ms=component_victim,
         scorable_steps=len(steps),

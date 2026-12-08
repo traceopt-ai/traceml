@@ -111,7 +111,7 @@ Start with the Step Time diagnosis.
 | `INPUT STRAGGLER` | one rank spends much longer waiting for input than peer ranks |
 | `COMPUTE STRAGGLER` | in DDP, the culprit rank has materially more forward-time burden than the victim rank |
 | `H2D STRAGGLER` | the culprit rank has meaningfully more host-to-device transfer burden than the victim rank |
-| `STRAGGLER` | visible rank skew exists, but input wait, H2D, and DDP forward do not explain it |
+| `STRAGGLER` | visible rank skew exists, but no single one of input wait, H2D, and DDP forward explains it |
 | `INPUT-BOUND` | input work is broad, not just one bad rank |
 | `RESIDUAL-HEAVY` | meaningful residual time is not attributed to input wait, H2D, forward, backward, or optimizer work |
 
@@ -123,7 +123,10 @@ victim rank to see whether input wait, H2D, or DDP forward time explains the
 cost. It does this on every aligned step and scores the summed gap against the
 summed Step Time of each step's reference rank. The finding names a culprit
 rank only when that rank was slow on the steps carrying at least half of the
-summed gap.
+summed gap. With two ranks, the gap between their window averages must also
+reach 10% of Step Time. The culprit's window averages must also agree with the
+finding: less time in the visible phase than the victim rank, and more time in
+the blamed component.
 
 Then inspect:
 
@@ -137,8 +140,7 @@ Then inspect:
 
 ## How to triage the culprit rank
 
-When the finding names no rank, the slow rank changes from step to step:
-apply the checks below to every rank.
+When the finding names no rank, apply the checks below to every rank.
 
 If the diagnosis is `INPUT STRAGGLER`, inspect input loading on the culprit
 rank:
@@ -162,8 +164,8 @@ jitter.
 
 If the diagnosis is `STRAGGLER`, inspect synchronization, collectives, and
 unattributed work around the culprit rank. Explicit collective timing is not
-available yet, so this is the honest fallback when input, H2D, and DDP forward
-do not explain the visible wait cost.
+available yet, so this is the honest fallback when no single one of input, H2D,
+and DDP forward explains the visible wait cost.
 
 If the diagnosis is `RESIDUAL-HEAVY`, remember that TraceML reports residual
 time as a derived bucket. It is not direct NCCL or all-reduce timing. Inspect logging,

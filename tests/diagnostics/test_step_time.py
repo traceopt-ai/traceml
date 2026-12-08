@@ -903,8 +903,9 @@ def test_rank_straggler_requires_component_coverage_for_attribution(
     assert issue.kind == expected_kind
     assert issue.severity == "crit"
     assert issue.score == pytest.approx(1.0)
+    # Each step's excess counts up to its 100 ms visible gap.
     assert issue.evidence["component_excesses_ms"][component] == pytest.approx(
-        excess
+        min(excess, 100.0)
     )
     assert issue.evidence["component_coverage"][component] == pytest.approx(
         expected_coverage
