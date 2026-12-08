@@ -6,18 +6,26 @@ import sys
 import threading
 from functools import wraps
 
+from traceml_ai.instrumentation.patches import (
+    forward_auto_timer_patch as forward_patch,
+)
 from traceml_ai.instrumentation.patches.dataloader_patch import (
     dataloader_timing_scope,
 )
 from traceml_ai.instrumentation.patches.h2d_auto_timer_patch import (
     h2d_auto_timer,
 )
+from traceml_ai.runtime import _import_hook
+from traceml_ai.runtime.arming import is_tracing_armed
 from traceml_ai.sdk.instrumentation import trace_step
+from traceml_ai.utils.timing import timed_region
 
 logger = logging.getLogger(__name__)
 _WARNED_CAPABILITIES: set[str] = set()
 _AUTO_ATTACH_ENABLED = False
 _AUTO_MESSAGE_PRINTED = False
+_MISSING = object()
+_SFT_LOSS_IMPORT_HOOK = None
 
 
 class _TrainingAttemptState(threading.local):
@@ -56,23 +64,14 @@ def init():
     Initialize TraceML for Hugging Face ``Trainer`` runs.
 
     For a direct launch, call once before constructing the ``Trainer``, then
-    register ``TraceMLTrainerCallback``. ``init()`` makes TraceML's process-wide
-    instrumentation explicit: PyTorch ``DataLoader`` fetch timing, the H2D
-    ``Tensor.to`` patch, and the forward/backward/optimizer auto-timers that
-    ``trace_step`` arms inside each bracketed step.
+    register ``TraceMLTrainerCallback``. ``traceml run`` does this automatically.
+    The callback groups measurements into steps; initialization installs the
+    timing hooks, input attribution and failure/retry cleanup.
 
-    The callback is a per-step bracket and cannot install these process-wide
-    patches on its own; the auto-timers it arms are no-ops unless the matching
-    patch is installed. For manual setup, ``init()`` ensures that the
-    DataLoader fetch patch in particular is installed deterministically rather
-    than relying on import order. ``traceml run`` calls this path automatically
-    for a standard Trainer. It also installs the narrow Trainer lifecycle
-    guard that aborts unfinished steps before an automatic batch-size retry,
-    plus the collection hook needed to isolate training Input Wait and observe
-    Accelerate's pre-callback H2D transfers. This mirrors the PyTorch Lightning
-    integration's ``init()``; HF uses ``mode="auto"`` because ``trace_step``
-    drives forward/backward timing through the patch-gated auto-timers, whereas
-    Lightning's callback owns that timing directly.
+    Keep ``mode="auto"`` for backward, H2D and optimizer ownership. During a
+    supported Trainer attempt, temporarily suspend global forward interception
+    and time the model's ``forward`` inside ``compute_loss`` instead. This
+    avoids invoking TraceML's global wrapper for every submodule call.
     """
     import traceml_ai as traceml
 
@@ -85,6 +84,10 @@ def init():
 
 def _install_hf_hooks() -> None:
     """Install the same narrow Trainer hooks for manual and launcher use."""
+    try:
+        _install_forward_loss_timing()
+    except Exception as exc:
+        _log_hf_error("HF forward timing installation failed", exc)
     try:
         _install_trainer_lifecycle_guard()
     except Exception as exc:
@@ -101,6 +104,91 @@ def _install_hf_hooks() -> None:
         _install_non_training_input_scopes()
     except Exception as exc:
         _log_hf_error("Non-training input scope installation failed", exc)
+
+
+def _hf_wrap_loss(original_compute_loss):
+    """Time root forwards without replacing the Trainer's loss calculation."""
+    if getattr(original_compute_loss, "_traceml_hf_loss_wrapped", False):
+        return original_compute_loss
+
+    @wraps(original_compute_loss)
+    def compute_loss(self, model, *args, **kwargs):
+        if not (
+            forward_patch._suspended()
+            and forward_patch._enabled()
+            and is_tracing_armed()
+            and model.training
+        ):
+            return original_compute_loss(self, model, *args, **kwargs)
+
+        original_forward = model.forward
+        # Distinguish an inherited method from an existing instance wrapper.
+        saved_forward = vars(model).get("forward", _MISSING)
+        active = True
+
+        @wraps(original_forward)
+        def timed_forward(*forward_args, **forward_kwargs):
+            if not active or forward_patch._depth() > 0:
+                return original_forward(*forward_args, **forward_kwargs)
+
+            depth = forward_patch._depth()
+            forward_patch._set_depth(depth + 1)
+            try:
+                with timed_region(
+                    "_traceml_internal:forward_time",
+                    scope="step",
+                    record_gpu_events=True,
+                ):
+                    return original_forward(*forward_args, **forward_kwargs)
+            finally:
+                forward_patch._set_depth(depth)
+
+        try:
+            model.forward = timed_forward
+        except Exception as exc:
+            _log_hf_error("Forward timing installation failed", exc)
+            return original_compute_loss(self, model, *args, **kwargs)
+
+        try:
+            return original_compute_loss(self, model, *args, **kwargs)
+        finally:
+            # Checkpointing can retain this callable for backward replay.
+            active = False
+            try:
+                if vars(model).get("forward") is timed_forward:
+                    if saved_forward is _MISSING:
+                        del model.forward
+                    else:
+                        model.forward = saved_forward
+            except Exception as exc:
+                _log_hf_error("Forward timing restoration failed", exc)
+
+    compute_loss._traceml_hf_loss_wrapped = True
+    return compute_loss
+
+
+def _patch_sft_loss(module):
+    try:
+        trainer_class = module.SFTTrainer
+        trainer_class.compute_loss = _hf_wrap_loss(trainer_class.compute_loss)
+    except Exception as exc:
+        _log_hf_error("SFT forward timing installation failed", exc)
+
+
+def _install_forward_loss_timing() -> None:
+    global _SFT_LOSS_IMPORT_HOOK
+
+    from transformers import Trainer
+
+    Trainer.compute_loss = _hf_wrap_loss(Trainer.compute_loss)
+
+    # Observe optional TRL lazily, including when it was imported before init.
+    if _SFT_LOSS_IMPORT_HOOK is None:
+        _SFT_LOSS_IMPORT_HOOK = _import_hook.install(
+            ("trl.trainer.sft_trainer",),
+            _patch_sft_loss,
+            ready_attribute="SFTTrainer",
+        )
 
 
 def _enable_auto_attach(trainer_class) -> None:
@@ -619,7 +707,18 @@ def _install_trainer_lifecycle_guard(trainer_class=None) -> None:
             # get_batch_samples runs before training_step calls model.train().
             # Keep timing off for the attempt and let the training iterator
             # proxy enable it narrowly around each real training fetch.
-            with dataloader_timing_scope(lambda: False):
+            # Keep auto mode for other timers and optimizer ownership. Only
+            # suspend global forward interception when the loss is wrapped.
+            with (
+                forward_patch.suspend_forward_patch(
+                    enabled=getattr(
+                        trainer.compute_loss,
+                        "_traceml_hf_loss_wrapped",
+                        False,
+                    )
+                ),
+                dataloader_timing_scope(lambda: False),
+            ):
                 return original(trainer, *args, **kwargs)
         finally:
             # This runs before Accelerate handles an OOM and retries the same
