@@ -1,7 +1,7 @@
 # Rank Straggler Policy
 
-This page documents how TraceML decides that one rank in a distributed job is a
-straggler, which rank it blames, and how confident it is. It is the developer
+This page documents how TraceML decides that a distributed job has rank skew,
+which rank it names, if any, and how confident it is. It is the developer
 reference behind the Step Time rank-straggler diagnoses. For the user-facing
 walkthrough of a slow rank, see
 [Diagnosing a slow rank in DDP](../guides/ddp-slow-training-rank-straggler.md).
@@ -23,9 +23,9 @@ window, as opposed to the single-rank bottleneck kinds (`INPUT_BOUND`,
 | Kind | Meaning |
 |---|---|
 | `STRAGGLER` | Visible rank skew exists, but no measured component explains enough of the visible wait to name a cause. |
-| `INPUT_STRAGGLER` | The culprit rank has materially higher selected-clock input wait than the victim. |
-| `COMPUTE_STRAGGLER` | DDP / default strategy only: the culprit rank has materially higher forward time than the victim. |
-| `H2D_STRAGGLER` | The culprit rank has materially higher host-to-device transfer time than the victim. |
+| `INPUT_STRAGGLER` | On each step, the slow rank has materially higher selected-clock input wait than the reference rank. |
+| `COMPUTE_STRAGGLER` | DDP / default strategy only: on each step, the slow rank has materially higher forward time than the reference rank. |
+| `H2D_STRAGGLER` | On each step, the slow rank has materially higher host-to-device transfer time than the reference rank. |
 
 ## Selected clock and eligibility
 
@@ -60,58 +60,116 @@ Step Time reports `INCOMPLETE_DATA` with the missing signal names instead of
 valid measurements and are kept: a metric measured somewhere in the window is
 never confused with one that was never measured at all.
 
-## Culprit and victim selection
+## Per-step rank pairs
 
-- The **culprit** is the rank with the minimum visible value. It is the rank
-  that most likely arrived late at the synchronization phase and therefore
-  waited least in it.
-- The **victim** is the upper actual median rank by visible value. Using the
-  upper median rather than the maximum keeps the reference rank representative
-  of the group instead of a single outlier.
+TraceML pairs ranks on every aligned step, with one rule:
+
+- The **slow rank** of a step is the rank with the minimum visible value on
+  that step. It most likely arrived late at the synchronization phase and
+  therefore waited least in it.
+- The **reference rank** of a step is the upper actual median rank by visible
+  value on that step. Using the upper median rather than the maximum keeps the
+  reference representative of the group instead of a single outlier.
+
+A step is scorable when every eligible rank measured its visible value on that
+step and the step's reference rank has a positive Step Time. Other steps are
+skipped; a missing value is never read as a measured zero. If any eligible
+rank has no per-step timings, or no step is scorable, TraceML reports no rank
+straggler and does not fall back to window averages.
+
+The diagnosis `reference_rank` is separate from these per-step pairs. It stays
+the upper actual median rank by window-average visible value, and it is
+reported whether or not a rank-straggler finding fires.
 
 ## Straggler score
 
-The score normalizes the visible gap between victim and culprit by the victim's
-own selected-clock iteration cost:
+The score sums the per-step visible gaps and divides by the summed Step Time
+of each step's reference rank:
 
 ```text
-denom = input_wait_victim + step_time_victim
-score = (visible_victim - visible_culprit) / denom
+gap_i            = visible_reference_i - visible_slow_i
+reference_time_i = step_time_reference_i
+score            = sum(gap_i) / sum(reference_time_i)   # scorable steps
 ```
 
+Pairing before averaging keeps a gap that moves between ranks. Averaging each
+rank first lets such gaps cancel: when every rank is the slow rank on a
+quarter of the steps, every rank has the same average and the average gap is
+zero.
+
 If `score < 0.10`, TraceML does not report a rank straggler. At 10% it emits a
-warning; at 20% it emits critical severity when the existing confidence gates
+warning; at 20% it emits critical severity when the confidence gates below
 permit it. The gap below 10% is treated as normal run-to-run variation rather
 than a real straggler.
 
+The finding's `visible_cost_ms` and `step_time_ms` evidence are the mean gap
+and the mean reference Step Time over the scorable steps, so
+`visible_cost_ms / step_time_ms` equals the score.
+
+## Naming a rank
+
+Each scorable step adds its gap to its slow rank. A rank's gap share is its
+summed gap divided by the summed gap of all scorable steps, the numerator of
+the score:
+
+```text
+gap_share_r = sum(gap_i for steps whose slow rank is r) / sum(gap_i)
+```
+
+The finding names the rank with the largest gap share only when that share is
+at least 50% (`straggler_culprit_gap_share_min`) and no other rank has the same
+share. A rank that is slow on few steps with large gaps can be named over a
+rank that is slow on more steps with small gaps.
+
+With exactly two eligible ranks, the pair built from window averages must also
+report the same rank: the named rank must have the smaller window-average
+visible value, and the difference between the two values, divided by the other
+rank's window-average Step Time, must reach the 10% score threshold. Over the
+same steps, the rank with the larger gap share always has the smaller window
+average, so the threshold is what keeps a near-even two-rank rotation unnamed:
+with equal gaps alternating over 51 and 50 steps, the window-average gap is
+1/101 of one step's gap.
+
+When a rank is named, the issue `ranks` holds it and the evidence carries
+`culprit_rank` (the named rank), `victim_rank` (the diagnosis reference
+rank), and their window-average visible values `visible_culprit_ms` and
+`visible_victim_ms`. If the named rank is also the diagnosis reference rank,
+`victim_rank` is the reference rank that carries the most gap on the steps
+where the named rank is the slow rank; a tie goes to the lowest rank.
+
+When no rank is named, `ranks` is empty, those four evidence keys are `null`,
+and the summary says that the slow rank changes from step to step. The score,
+severity, and cause are computed the same way.
+
+One long stall can carry the ratio of sums. In a 100-step window whose
+balanced step takes 95 ms, a single 1,500 ms input stall on one rank scores
+0.136, and that rank carries all of the summed gap, so a warning names it.
+
 ## Attribution
 
-Once the score clears the threshold, TraceML compares the culprit directly with
-the victim to explain the visible wait:
+Each scorable step compares its slow rank with its reference rank, using the
+same pair for every component:
 
 ```text
-input_excess   = input_wait_culprit - input_wait_victim
-h2d_excess     = h2d_culprit - h2d_victim           # only when H2D is
-                                                    # measured on both ranks
-forward_excess = forward_culprit - forward_victim   # DDP / default only
+component_gap_i = max(0, component_slow_i - component_reference_i)
+covered_gap_i   = min(gap_i, component_gap_i)
+cause_coverage  = sum(covered_gap_i) / sum(gap_i)
 ```
 
-Each excess is converted into bounded cause coverage of the visible wait:
+The components are input wait, H2D, and, for DDP / default only, forward. A
+forward gap counts only when both forward values are positive. A step whose
+pair did not measure a component on both ranks adds no covered gap for it, so
+an unmeasured phase can never name the cause. A component that no scorable
+pair measured is absent from both evidence maps.
 
-```text
-cause_coverage = min(1, component_excess / visible_cost)
-```
-
-The component with the highest coverage names `INPUT_STRAGGLER`,
-`H2D_STRAGGLER`, or (DDP / default only) `COMPUTE_STRAGGLER` only when its
-coverage reaches 80%. Every candidate component must be measured on both the
-culprit and the victim rank: DDP / default compute attribution requires
-measured forward time on both, and H2D attribution requires measured H2D time
-on both, so an unmeasured phase can never name the cause. Otherwise the
-diagnosis stays `STRAGGLER` with a sync-or-unattributed component. The issue
-evidence includes both `component_excesses_ms` and `component_coverage`, keyed
-by `input`, `h2d`, and `compute`; components excluded for missing measurement
-are absent from both maps.
+A cause needs at least 80% coverage. If exactly one of input wait and H2D
+reaches it, the label is `INPUT_STRAGGLER` or `H2D_STRAGGLER`, whatever forward
+covers. If neither does and forward does (DDP / default only), the label is
+`COMPUTE_STRAGGLER`. Otherwise the diagnosis stays `STRAGGLER` with a
+sync-or-unattributed component. The issue evidence includes
+`component_excesses_ms`, the mean per-step component gap over the steps that
+measured it, and `component_coverage`, both keyed by `input`, `h2d`, and
+`compute`.
 
 Cause coverage chooses the diagnosis label. The straggler score above remains
 the sole source of warning or critical severity. Generic residual attribution
@@ -138,6 +196,10 @@ Shared Step Time diagnosis needs at least 2 steps to emit warning-only
 diagnoses, and at least 20 steps before a critical diagnosis is allowed. The
 live CLI table, dashboard, and final summary use the same gates and the same
 global-rank window loader; they differ only by the selected timing window size.
+
+The rank-straggler rule applies the same two gates to its scorable steps: it
+reports nothing with fewer than 2 scorable steps, and caps its severity at
+warning with fewer than 20.
 
 ## See also
 

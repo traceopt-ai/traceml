@@ -82,8 +82,9 @@ per-phase medians.
 | **Skew (%)** | How far the worst value is above the median. |
 
 If the verdict identifies a straggler, inspect the named culprit and its
-supporting phase evidence. Large percentage skew on a tiny timing value can
-still be a minor issue.
+supporting phase evidence. Rank skew is scored per aligned step; when the slow
+rank changes from step to step, the finding names no rank. Large percentage
+skew on a tiny timing value can still be a minor issue.
 
 ## Check memory and resource context
 
@@ -216,10 +217,10 @@ with a supported trainer or explicit loop setup.
 | `INPUT-BOUND` | inspect input loading, preprocessing, and storage |
 | `H2D-BOUND` | inspect pinned memory, batch transfer, and host-to-device copies |
 | `COMPUTE-BOUND` | inspect forward/backward/optimizer cost |
-| `INPUT STRAGGLER` | inspect input path on the culprit rank |
-| `COMPUTE STRAGGLER` | inspect DDP forward work on the culprit rank |
-| `H2D STRAGGLER` | inspect host-to-device transfer on the culprit rank |
-| `STRAGGLER` | inspect sync, collective, or unattributed work around the culprit rank |
+| `INPUT STRAGGLER` | inspect input path on the culprit rank, or on every rank when none is named |
+| `COMPUTE STRAGGLER` | inspect DDP forward work on the culprit rank, or on every rank when none is named |
+| `H2D STRAGGLER` | inspect host-to-device transfer on the culprit rank, or on every rank when none is named |
+| `STRAGGLER` | inspect sync, collective, or unattributed work around the culprit rank, or on every rank when none is named |
 | `RESIDUAL-HEAVY` | inspect logging, checkpointing, validation, CPU stalls, and unobserved transfer paths |
 | `MEMORY RISING` | inspect retained state and watch the next window |
 | `MEMORY CREEP` | inspect retained tensors and growing caches |
@@ -454,11 +455,14 @@ Meaning:
 TraceML uses this idea:
 
 - detect visible wait cost from backward in DDP/default, or forward + backward
-  in FSDP
-- identify the likely culprit as the rank that waited least in the visible
-  phase
+  in FSDP, on every aligned step
+- identify the likely culprit on each step as the rank that waited least in
+  the visible phase
 - blame input wait when the culprit has material input-wait excess compared
   with the victim rank
+- name the culprit only when that rank was slow on the steps carrying at
+  least half of the summed gap; when the slow rank changes from step to step,
+  name no rank
 
 In simpler words:
 
@@ -474,8 +478,7 @@ Common causes:
 What to look at:
 
 - `Input Wait`
-- culprit rank
-- victim/reference rank
+- culprit and victim/reference ranks, when the finding names them
 - skew (%)
 - diagnosis evidence
 

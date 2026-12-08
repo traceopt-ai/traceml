@@ -3,9 +3,11 @@
 Use this guide when PyTorch DDP training is slow, uneven, or controlled by one
 culprit rank.
 
-TraceML looks for visible rank skew in distributed runs, identifies a culprit
-rank and a victim/reference rank, then attributes material culprit excess to
-input, H2D, DDP forward compute, or sync/unattributed work.
+TraceML looks for visible rank skew in distributed runs on every aligned step,
+pairs each step's culprit rank with a victim/reference rank, then attributes
+material culprit excess to input, H2D, DDP forward compute, or
+sync/unattributed work. When the slow rank changes from step to step, the
+finding names no rank.
 
 For whole-run triage, start with
 [Find why PyTorch training is slow](slow-pytorch-training.md). This page stays
@@ -118,12 +120,14 @@ the gap between the upper-median backward time and the rank with the smallest
 backward time. The smallest-backward rank is the likely culprit because it
 arrived late and waited least. TraceML then compares that culprit with the
 victim rank to see whether input wait, H2D, or DDP forward time explains the
-cost.
+cost. It does this on every aligned step and scores the summed gap against the
+summed Step Time of each step's reference rank. The finding names a culprit
+rank only when that rank was slow on the steps carrying at least half of the
+summed gap.
 
 Then inspect:
 
-- culprit rank
-- victim/reference rank
+- culprit and victim/reference ranks, when the finding names them
 - visible rank skew
 - `Input Wait`
 - `Forward`
@@ -132,6 +136,9 @@ Then inspect:
 - `Residual`
 
 ## How to triage the culprit rank
+
+When the finding names no rank, the slow rank changes from step to step:
+apply the checks below to every rank.
 
 If the diagnosis is `INPUT STRAGGLER`, inspect input loading on the culprit
 rank:

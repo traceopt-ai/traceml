@@ -84,13 +84,13 @@ Training-step timing.
   observed ranks`).
 - `BALANCED`: no clear timing bottleneck or rank straggler.
 - `STRAGGLER`: visible rank skew exists, but input wait, H2D, and DDP forward
-  do not explain the likely culprit.
-- `INPUT_STRAGGLER`: the culprit rank has materially higher selected-clock
-  input wait than the victim rank.
-- `COMPUTE_STRAGGLER`: in DDP/default strategy, the culprit rank has
-  materially higher forward time than the victim rank.
-- `H2D_STRAGGLER`: the culprit rank has materially higher host-to-device
-  transfer time than the victim rank.
+  do not explain the gap.
+- `INPUT_STRAGGLER`: on each step, the slow rank has materially higher
+  selected-clock input wait than the reference rank.
+- `COMPUTE_STRAGGLER`: in DDP/default strategy, on each step, the slow rank
+  has materially higher forward time than the reference rank.
+- `H2D_STRAGGLER`: on each step, the slow rank has materially higher
+  host-to-device transfer time than the reference rank.
 - `INPUT_BOUND`: selected-clock input wait is a material typical Step Time cost.
 - `H2D_BOUND`: selected-clock GPU H2D transfer is a material typical Step Time
   cost.
@@ -175,7 +175,7 @@ use this same threshold; their analyzed window sizes differ.
 Step Time uses `DiagnosticIssue.score` as normalized Step Time impact for
 `INPUT_BOUND`, `H2D_BOUND`, `RESIDUAL_HEAVY`, and all rank-straggler findings.
 Typical findings use the median per-rank share above; stragglers use the
-culprit/victim score below. `COMPUTE_BOUND` has no score because its
+per-step score below. `COMPUTE_BOUND` has no score because its
 informational context is excluded from impact-based primary ordering.
 
 When several Step Time findings qualify, TraceML orders them by severity, then
@@ -212,7 +212,7 @@ step_time_ms = selected input_wait_ms + selected traced_step_time_ms
 residual_ms = average(max(0, traced_step_time_ms - known_step_ms))
 ```
 
-Rank stragglers use culprit/victim evidence from selected-clock timing. TraceML
+Rank stragglers use per-step rank pairs from selected-clock timing. TraceML
 first chooses one visible synchronization phase:
 
 ```text
@@ -234,38 +234,55 @@ Missing visible instrumentation causes this rule to abstain instead of treating
 zero as a fast rank. `input_wait == 0` and `h2d == 0` remain valid component
 values.
 
-The culprit rank is the rank with the minimum visible value. This is the rank
-that likely arrived late and therefore waited least in the visible phase. The
-victim rank is the upper actual median rank by visible value.
+TraceML pairs ranks on every aligned step. The slow rank of a step has the
+minimum visible value on that step: it likely arrived late and therefore
+waited least in the visible phase. The reference rank of a step is the upper
+actual median rank by visible value on that step. A step is scorable when
+every eligible rank measured its visible value and the step's reference rank
+has a positive Step Time; other steps are skipped, never read as zero. With
+no per-step timings or no scorable step, the rule abstains.
 
 ```text
-score = (visible_victim - visible_culprit) / step_time_victim
+gap_i = visible_reference_i - visible_slow_i
+score = sum(gap_i) / sum(step_time_reference_i)  # over scorable steps
 ```
 
 If `score < 0.10`, TraceML does not report a rank straggler. At 10% it reports
-a warning; at 20% it reports critical severity when the existing confidence
-gates permit it. Otherwise it compares the culprit directly with the victim:
+a warning; at 20% it reports critical severity when the confidence gates
+permit it. The rule needs at least 2 scorable steps, and fewer than 20
+scorable steps cap it at warning. The evidence `visible_cost_ms` and
+`step_time_ms` are the mean gap and mean reference Step Time over the
+scorable steps, so their ratio is the score.
+
+Each scorable step adds its gap to its slow rank. The finding names the rank
+whose summed gap is the largest share of `sum(gap_i)`, only when that share
+is at least 50% (`straggler_culprit_gap_share_min`) and no other rank ties it.
+With exactly two eligible ranks, the pair built from window averages must also
+have the named rank as its slow rank and reach the 10% score threshold. A
+named finding carries that rank in `ranks` and in `culprit_rank`, and the
+window reference rank in `victim_rank`. Otherwise `ranks` is empty,
+`culprit_rank`, `victim_rank`, `visible_culprit_ms`, and `visible_victim_ms`
+are `null`, and the summary says that the slow rank changes from step to step.
+The diagnosis `reference_rank` stays the upper median rank by window-average
+visible value.
+
+Each scorable step then compares its slow rank with its reference rank, using
+the same pair for every component:
 
 ```text
-input_excess = input_wait_culprit - input_wait_victim
-h2d_excess = h2d_culprit - h2d_victim
-forward_excess = forward_culprit - forward_victim  # DDP/default only
+component_gap_i = max(0, component_slow_i - component_reference_i)
+coverage = sum(min(gap_i, component_gap_i)) / sum(gap_i)
 ```
 
-Every candidate component must be measured on both the culprit and victim
-ranks: DDP/default compute attribution requires measured forward time on
-both, and H2D attribution requires measured H2D time on both, so an
-unmeasured phase can never name the cause. A component names the cause only
-when it covers at least 80% of visible wait cost:
-
-```text
-component_coverage = min(1, component_excess / visible_cost)
-```
-
-The highest qualifying coverage becomes `INPUT_STRAGGLER`, `H2D_STRAGGLER`,
-or, for DDP/default only, `COMPUTE_STRAGGLER`. Otherwise the diagnosis stays
-`STRAGGLER` with a sync-or-unattributed component and coverage evidence.
-Coverage chooses the label; the score alone chooses severity.
+The components are input wait, H2D, and, for DDP/default only, forward. A
+step whose pair did not measure a component on both ranks adds no covered
+gap for it, so an unmeasured phase can never name the cause. A cause needs at
+least 80% coverage of the summed gap. If exactly one of input wait and H2D
+reaches it, the label is `INPUT_STRAGGLER` or `H2D_STRAGGLER`, whatever
+forward covers. If neither does and forward does (DDP/default only), the label
+is `COMPUTE_STRAGGLER`. Otherwise the diagnosis stays `STRAGGLER` with a
+sync-or-unattributed component and coverage evidence. Coverage chooses the
+label; the score alone chooses severity.
 
 It can include validation, checkpointing, logging, framework orchestration, CPU
 stalls, unobserved transfer stalls, or other work inside the timed step but
