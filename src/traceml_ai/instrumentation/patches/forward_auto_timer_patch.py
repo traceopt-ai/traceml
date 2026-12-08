@@ -1,4 +1,5 @@
 import threading
+from contextlib import contextmanager
 
 import torch.nn as nn
 
@@ -12,6 +13,10 @@ _ORIG_MODULE_CALL = nn.Module.__call__
 def _enabled() -> bool:
     # Set this flag True only inside trace_step
     return bool(getattr(_TLS, "_traceml_forward_enabled", False))
+
+
+def _suspended() -> bool:
+    return bool(getattr(_TLS, "_traceml_forward_suspended", False))
 
 
 def _target_ids() -> set[int]:
@@ -74,6 +79,26 @@ def patch_forward() -> None:
         return
     nn.Module.__call__ = _traceml_module_call  # type: ignore[assignment]
     nn.Module._traceml_forward_patched = True
+
+
+@contextmanager
+def suspend_forward_patch(enabled: bool = True):
+    """Temporarily hand forward timing to a framework integration."""
+    if not enabled or nn.Module.__call__ is not _traceml_module_call:
+        yield
+        return
+
+    # HF times the root model directly, avoiding a check on every submodule.
+    nn.Module.__call__ = _ORIG_MODULE_CALL
+    nn.Module._traceml_forward_patched = False
+    _TLS._traceml_forward_suspended = True
+    try:
+        yield
+    finally:
+        _TLS._traceml_forward_suspended = False
+        # Do not overwrite another component's replacement on exit.
+        if nn.Module.__call__ is _ORIG_MODULE_CALL:
+            patch_forward()
 
 
 class forward_auto_timer:

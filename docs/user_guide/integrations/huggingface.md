@@ -115,7 +115,10 @@ trainer.train()
 ```
 
 Use both: the callback groups measurements into completed steps, and `init()`
-installs the process-wide timing patches. Custom loops may still bypass input
+installs the timing hooks. During supported Trainer and SFTTrainer training,
+forward timing wraps the model's `forward` only while `compute_loss` executes.
+Evaluation is excluded; checkpoint recomputation remains part of backward.
+Custom loops may still bypass input
 timing, as described in [Limitations](#limitations). You do not need to add
 `traceml.trace_step(...)` to your code.
 If a custom loop does not dispatch Hugging Face callbacks, instrument that
@@ -306,15 +309,21 @@ traceml run fine_tune_vision.py
 ### API reference
 
 For manual setup, `init()` takes no arguments. Call it once before
-constructing the `Trainer` to install TraceML's process-wide patches
-(`DataLoader` fetch timing, H2D `Tensor.to`, and the forward/backward/optimizer
-auto-timers). It is idempotent and returns the effective `TraceMLInitConfig`.
+constructing the `Trainer` to install TraceML's timing hooks. It is idempotent
+and returns the effective `TraceMLInitConfig`. The integration retains auto
+mode for the other timers and temporarily replaces global forward interception
+with scoped model-forward timing during supported training attempts.
 
 `TraceMLTrainerCallback()` takes no TraceML-specific arguments and records
 standard step-level timing and memory.
 
 ## Limitations
 
+- **Forward scope.** Scoped forward timing requires training to call the
+  wrapped `compute_loss`. Custom training methods that bypass it are outside
+  this path. The forward region measures the model's `forward` body; outer
+  module hooks are outside that region. Global patch suspension assumes one
+  active training loop per process.
 - **Training input timing.** The input collection hook requires
   `transformers>=4.46.1`, where `Trainer.get_batch_samples` is available. If an
   older version is installed manually, TraceML warns once and lets training
