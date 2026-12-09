@@ -14,10 +14,7 @@ from traceml_ai.diagnostics.step_memory import (
     build_step_memory_diagnosis,
 )
 from traceml_ai.diagnostics.step_time.api import StepDiagnosis
-from traceml_ai.diagnostics.trends import (
-    DEFAULT_TREND_CONFIG,
-    compute_trend_pct,
-)
+from traceml_ai.diagnostics.trends import compute_trend_pct
 from traceml_ai.loggers.error_log import get_error_logger
 from traceml_ai.measurements.step_memory import StepMemoryCombinedMetric
 from traceml_ai.step_time.model import StepTimeMetric, StepTimeWindow
@@ -349,9 +346,8 @@ def _build_step_memory_evidence(
         pass
 
     try:
-        evidence["trend"] = (
-            f"{_series_trend_pct(metric.series.worst) * 100.0:.1f}%"
-        )
+        trend = compute_trend_pct(metric.series.worst or ())
+        evidence["trend"] = "—" if trend is None else f"{trend * 100.0:+.1f}%"
     except Exception:
         pass
 
@@ -414,20 +410,6 @@ def _select_memory_metric(
     if metrics:
         return metrics[0]
     return None
-
-
-def _series_trend_pct(values: Optional[Sequence[float]]) -> float:
-    """
-    Compute canonical trend percentage for dashboard metadata.
-
-    This deliberately reuses the shared trend engine so dashboard evidence,
-    live diagnosis, and summaries stay consistent.
-    """
-    if not values:
-        return 0.0
-
-    pct = compute_trend_pct(values, config=DEFAULT_TREND_CONFIG)
-    return float(pct) if pct is not None else 0.0
 
 
 def _confidence_label(confidence: Optional[float]) -> Optional[str]:

@@ -71,7 +71,7 @@ class _Stats:
     p50: float
     p95: float
     avg100: float
-    trend: float
+    trend: Optional[float]  # Fractional change; None means unavailable.
 
 
 @dataclass(frozen=True)
@@ -293,7 +293,12 @@ def update_step_memory_section(
         k["avg"].content = theme.kval(
             f"{view.worst.avg100 / BYTES_PER_GB:.2f}", "GiB"
         )
-        k["trend"].content = theme.kval(f"{view.worst.trend:+.0f}", "%")
+        trend = view.worst.trend
+        k["trend"].content = (
+            theme.kval("—")
+            if trend is None
+            else theme.kval(f"{trend * 100.0:+.1f}", "%")
+        )
     except Exception:
         pass
 
@@ -317,14 +322,13 @@ def _select_metric(payload: Any, preferred: str) -> Optional[Any]:
 
 def _stats(values_bytes: List[float]) -> _Stats:
     if not values_bytes:
-        return _Stats(0.0, 0.0, 0.0, 0.0, 0.0)
-    trend = compute_trend_pct(values_bytes)
+        return _Stats(0.0, 0.0, 0.0, 0.0, None)
     return _Stats(
         float(values_bytes[-1]),
         _percentile(values_bytes, 50.0),
         _percentile(values_bytes, 95.0),
         _avg_last_k(values_bytes, 100),
-        float(trend if trend is not None else 0.0),
+        compute_trend_pct(values_bytes),
     )
 
 

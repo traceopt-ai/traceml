@@ -13,6 +13,8 @@ payload types and the real card, without a browser.
 
 from __future__ import annotations
 
+import re
+
 import pytest
 
 pytest.importorskip("nicegui")
@@ -41,7 +43,7 @@ def _metric(
     median=(1.0 * GIB, 1.0 * GIB, 1.5 * GIB),
     world_size: int = 2,
 ) -> StepMemoryCombinedMetric:
-    steps = [10, 11, 12]
+    steps = list(range(10, 10 + len(worst)))
     return StepMemoryCombinedMetric(
         metric=name,
         device="cuda:0",
@@ -102,6 +104,36 @@ def test_a_single_rank_run_draws_one_peak_line() -> None:
     assert series[0]["name"] == "Peak"
     assert series[0]["data"] == [2.0, 2.5, 3.0]
     assert series[1]["data"] == []
+
+
+@pytest.mark.parametrize(
+    ("earlier", "recent", "count", "expected"),
+    [
+        (2.0, 2.2, 10, "+10.0%"),
+        (2.0, 1.8, 10, "-10.0%"),
+        (2.0, 2.0, 10, "+0.0%"),
+        (2.0, 2.0, 9, "—"),
+        (0.0, 1.0, 10, "—"),
+    ],
+)
+def test_trend_tile_formats_values_and_unavailability(
+    earlier, recent, count, expected
+) -> None:
+    panel = _panel()
+    previous = [2.0 * GIB] * 8 + [2.2 * GIB] * 2
+    update_step_memory_section(
+        panel,
+        _result(_metric(worst=previous, median=previous, world_size=1)),
+    )
+
+    values = [earlier * GIB] * (count - 2) + [recent * GIB] * 2
+    update_step_memory_section(
+        panel,
+        _result(_metric(worst=values, median=values, world_size=1)),
+    )
+
+    text = re.sub(r"<[^>]+>", "", panel["kpis"]["trend"].content)
+    assert text == expected
 
 
 def test_a_cpu_only_run_says_step_memory_is_unavailable() -> None:

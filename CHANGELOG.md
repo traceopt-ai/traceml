@@ -19,10 +19,16 @@ which carry the full historical notes for versions predating this file.
   an additional warmup trim or history limit. This makes the live Step Time
   trend usable within its 100-step window. Calculations behind the dashboard
   Step Memory `TREND` tile and Diagnostics `trend` percentage also become
-  eligible from 10 observations instead of 222; dashboard formatting is
-  unchanged. Memory growth diagnosis retains its 50-step minimum and
-  middle-band checks, but its earlier reference changes from
-  15–25% to 0–10%, so findings near existing growth thresholds can change.
+  eligible from 10 observations instead of 222. Memory growth diagnosis
+  retains its 50-step minimum and middle-band checks, but its earlier
+  reference changes from 15–25% to 0–10%, so findings near existing growth
+  thresholds can change.
+
+- Fixed dashboard Step Memory trend percentages: a fractional change of
+  `0.10` now displays as `+10.0%`. The card and Diagnostics metadata use
+  consistent signed percentages with one decimal place. Unavailable trends
+  display as `—` instead of a fabricated zero; valid zero changes remain
+  `+0.0%`.
 
 - **Breaking (advanced Python trend helpers):** The exported types in
   `traceml_ai.analytics.trends` no longer accept or expose
