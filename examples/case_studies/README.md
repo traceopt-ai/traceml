@@ -7,6 +7,7 @@ investigation documents its workload, environment, methodology and limitations.
 
 | Case study | Workload | Finding | Result |
 |---|---|---|---|
+| [Qwen3.5-9B LoRA on ChartQA](qwen3_5_9b_chartqa/) | TRL SFT, one RTX PRO 6000 Blackwell | Two loader workers removed most of the remaining input wait | Full recipe reduced training from 93.02 to 51.92 minutes |
 | [LeRobot dataset regression](lerobot_v3_image_regression/README.md) | ACT with LeRobot v3 image data, one NVIDIA L4 | An upstream dataset-access regression dominated input wait | INPUT-BOUND → COMPUTE-BOUND; step time fell 92.2% and 92.4% across reversed-order pairs |
 | [ResNet-18 input pipeline](resnet18_input_bound/) | ResNet-18, single T4 | Synchronous image loading left the GPU idle | 43.8% lower step time after fixing the input pipeline |
 | [RF-DETR Nano training](rfdetr_nano_training/) | RF-DETR Nano with COCO, one and four T4s | Input loading kept up; DDP added time mainly in backward | 60.5 images/s on four T4s; 3.26x weak scaling |

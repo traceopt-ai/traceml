@@ -49,6 +49,25 @@ def test_missing_training_content_is_rejected(question, answers):
         )
 
 
+def test_screen_timer_synchronizes_only_at_window_boundaries(monkeypatch):
+    steps = []
+    clock = iter([100.0, 281.0])
+    state = SimpleNamespace(global_step=0, max_steps=220)
+    monkeypatch.setattr(train, "perf_counter", lambda: next(clock))
+    monkeypatch.setattr(
+        train.torch.cuda,
+        "synchronize",
+        lambda: steps.append(state.global_step),
+    )
+    timer = train.PostWarmupTimer()
+    args = SimpleNamespace(warmup_steps=20)
+    for step in range(1, state.max_steps + 1):
+        state.global_step = step
+        timer.on_step_end(args, state, None)
+    assert steps == [20, 220]
+    assert timer.seconds == 181.0
+
+
 def test_compile_preserves_precision_when_trainer_config_enables_tf32(
     monkeypatch, tmp_path
 ):

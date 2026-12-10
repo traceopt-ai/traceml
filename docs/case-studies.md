@@ -6,6 +6,14 @@ with the executable examples in the TraceML repository.
 
 ## Measured investigations
 
+### Qwen3.5-9B LoRA on ChartQA
+
+On one RTX PRO 6000 Blackwell, the baseline and final recipes trained for one
+epoch in 93.02 and 51.92 minutes. Both scored 1,666/1,920 on validation. Two
+loader workers cut measured input wait from 89.87 to 0.13 ms per update.
+
+[Read the case study and run the comparison](https://github.com/traceopt-ai/traceml/tree/main/examples/case_studies/qwen3_5_9b_chartqa)
+
 ### LeRobot v3 image-loading regression
 
 Across two broken/fixed pairs run in opposite orders on one NVIDIA L4, the
