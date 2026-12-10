@@ -124,6 +124,7 @@ def main():
     parser.add_argument("--gradient-accumulation-steps", type=int, default=8)
     parser.add_argument("--num-workers", type=int, default=0)
     parser.add_argument("--no-gradient-checkpointing", action="store_true")
+    parser.add_argument("--torch-compile", action="store_true")
     parser.add_argument("--max-steps", type=int, default=-1)
     parser.add_argument("--skip-eval", action="store_true")
     parser.add_argument("--seed", type=int, default=42)
@@ -164,6 +165,12 @@ def main():
     model.config.get_text_config().use_cache = False
 
     # 4. Configure the normal TRL trainer. No TraceML-specific training code.
+    # Trainer can enable TF32 with compile; preserve the existing precision
+    # policy so this experiment isolates compilation.
+    tf32_policy = (
+        torch.backends.cuda.matmul.allow_tf32,
+        torch.backends.cudnn.allow_tf32,
+    )
     config = SFTConfig(
         output_dir=str(args.output),
         per_device_train_batch_size=args.batch_size,
@@ -172,6 +179,8 @@ def main():
         dataloader_num_workers=args.num_workers,
         gradient_checkpointing=not args.no_gradient_checkpointing,
         gradient_checkpointing_kwargs={"use_reentrant": False},
+        torch_compile=args.torch_compile,
+        torch_compile_mode="default" if args.torch_compile else None,
         num_train_epochs=1,
         max_steps=args.max_steps,
         learning_rate=2e-4,
@@ -187,6 +196,11 @@ def main():
         seed=args.seed,
         data_seed=args.seed,
     )
+    if args.torch_compile:
+        (
+            torch.backends.cuda.matmul.allow_tf32,
+            torch.backends.cudnn.allow_tf32,
+        ) = tf32_policy
     trainer = SFTTrainer(
         model=model,
         args=config,
@@ -222,6 +236,10 @@ def main():
         "gpu": torch.cuda.get_device_name(0),
         "dtype": "bfloat16",
         "attention": "sdpa",
+        "tf32": {
+            "matmul": torch.backends.cuda.matmul.allow_tf32,
+            "cudnn": torch.backends.cudnn.allow_tf32,
+        },
         "versions": {
             name: metadata.version(name)
             for name in (
