@@ -5,11 +5,17 @@ import copy
 import importlib.metadata as metadata
 import json
 from pathlib import Path
+from time import perf_counter
 
 import torch
 from datasets import load_dataset
 from peft import LoraConfig
-from transformers import AutoModelForImageTextToText, AutoProcessor, set_seed
+from transformers import (
+    AutoModelForImageTextToText,
+    AutoProcessor,
+    TrainerCallback,
+    set_seed,
+)
 from trl import SFTConfig, SFTTrainer
 from trl.trainer.sft_trainer import DataCollatorForVisionLanguageModeling
 
@@ -18,6 +24,20 @@ MODEL_ID = "Qwen/Qwen3.5-9B"
 MODEL_REVISION = "c202236235762e1c871ad0ccb60c8ee5ba337b9a"
 DATASET_ID = "HuggingFaceM4/ChartQA"
 DATASET_REVISION = "b605b6e08b57faf4359aeb2fe6a3ca595f99b6c5"
+
+
+class PostWarmupTimer(TrainerCallback):
+    """Time complete optimizer updates, including the next batch fetch."""
+
+    seconds = None
+
+    def on_step_end(self, args, state, control, **kwargs):
+        if state.global_step == args.warmup_steps:
+            torch.cuda.synchronize()
+            self.start = perf_counter()
+        elif state.global_step == state.max_steps:
+            torch.cuda.synchronize()
+            self.seconds = perf_counter() - self.start
 
 
 def load_split(split):
@@ -125,6 +145,7 @@ def main():
     parser.add_argument("--num-workers", type=int, default=0)
     parser.add_argument("--no-gradient-checkpointing", action="store_true")
     parser.add_argument("--torch-compile", action="store_true")
+    parser.add_argument("--liger", action="store_true")
     parser.add_argument("--max-steps", type=int, default=-1)
     parser.add_argument("--skip-eval", action="store_true")
     parser.add_argument("--seed", type=int, default=42)
@@ -179,6 +200,13 @@ def main():
         dataloader_num_workers=args.num_workers,
         gradient_checkpointing=not args.no_gradient_checkpointing,
         gradient_checkpointing_kwargs={"use_reentrant": False},
+        # Keep TRL's output head and loss identical in both runs.
+        use_liger_kernel=args.liger,
+        liger_kernel_config=(
+            {"fused_linear_cross_entropy": False, "rope": False}
+            if args.liger
+            else None
+        ),
         torch_compile=args.torch_compile,
         torch_compile_mode="default" if args.torch_compile else None,
         num_train_epochs=1,
@@ -209,6 +237,9 @@ def main():
         data_collator=collator,
         peft_config=lora_config(),
     )
+    screen_timer = PostWarmupTimer()
+    if args.max_steps > config.warmup_steps:
+        trainer.add_callback(screen_timer)
     trainable = [
         name
         for name, parameter in trainer.model.named_parameters()
@@ -257,6 +288,8 @@ def main():
     )
     torch.cuda.reset_peak_memory_stats()
     result = trainer.train()
+    if screen_timer.seconds is not None:
+        result.metrics["post_warmup_seconds"] = screen_timer.seconds
     result.metrics["peak_allocated_gib"] = (
         torch.cuda.max_memory_allocated() / 1024**3
     )

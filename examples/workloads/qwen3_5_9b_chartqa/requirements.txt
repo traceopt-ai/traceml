@@ -1,8 +1,10 @@
 # Install a matched Torch/torchvision build for the host separately.
-# CPU preflight validated with torch 2.12.1 and torchvision 0.27.1.
+# The Blackwell runs used torch 2.13.0+cu130 and torchvision 0.28.0+cu130.
 accelerate==1.14.0
 datasets==5.2.0
 huggingface-hub==2.6.0
+kernels==0.19.1
+liger-kernel==0.8.6; sys_platform == "linux"
 numpy==2.3.5
 peft==0.22.0
 pillow==12.3.0
