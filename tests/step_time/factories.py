@@ -29,6 +29,7 @@ from traceml_ai.step_time.model import (
     StepTimeSeries,
     StepTimeSourceCursor,
     StepTimeSourceRow,
+    StepTimeStepFacts,
     StepTimeValues,
     StepTimeWindow,
 )
@@ -272,13 +273,38 @@ def window_from_rank_averages(
     training_strategy: str = "ddp",
     steps_used: Optional[int] = None,
 ) -> StepTimeWindow:
-    """Build a typed aggregate-only window for a renderer unit test."""
+    """Build a typed window whose every claimed step equals the averages.
+
+    Each rank carries one per-step fact, equal to its average, for every
+    step the window claims in coverage, so per-step diagnosis sees a
+    constant window and scores exactly as the averages do.
+    """
+    inferred_steps = max(
+        (
+            len(metric.series.median)
+            for metric in metrics
+            if metric.series is not None
+        ),
+        default=1 if metrics else 0,
+    )
+    resolved_steps = max(
+        0,
+        int(inferred_steps if steps_used is None else steps_used),
+    )
+    averages = {
+        int(rank): values_from_mapping(values)
+        for rank, values in sorted(per_rank_timing.items())
+    }
     rank_facts = tuple(
         StepTimeRankFacts(
-            global_rank=int(rank),
-            average=values_from_mapping(values),
+            global_rank=rank,
+            steps=tuple(
+                StepTimeStepFacts(step=step, values=average)
+                for step in range(resolved_steps)
+            ),
+            average=average,
         )
-        for rank, values in sorted(per_rank_timing.items())
+        for rank, average in averages.items()
     )
     expected = tuple(
         sorted(
@@ -318,18 +344,6 @@ def window_from_rank_averages(
         and (facts.average.step_time_ms or 0.0) > 0.0
         and (facts.average.backward_ms or 0.0) > 0.0
         and (strategy != "fsdp" or (facts.average.forward_ms or 0.0) > 0.0)
-    )
-    inferred_steps = max(
-        (
-            len(metric.series.median)
-            for metric in metrics
-            if metric.series is not None
-        ),
-        default=1 if metrics else 0,
-    )
-    resolved_steps = max(
-        0,
-        int(inferred_steps if steps_used is None else steps_used),
     )
     composition_representative = _composition_representative(
         rank_facts,

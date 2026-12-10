@@ -1921,7 +1921,7 @@ def run_multi_compute_straggler() -> CardDoc:
 
 
 def run_multi_generic_straggler() -> CardDoc:
-    """run x DDP, generic straggler with a stored Backward sync gap."""
+    """run x DDP, generic straggler uses the stored diagnosis summary."""
     return _run_straggler_case(
         kind="STRAGGLER",
         status="STRAGGLER",
@@ -1939,7 +1939,7 @@ def run_multi_generic_straggler() -> CardDoc:
 
 
 def run_multi_fsdp_straggler() -> CardDoc:
-    """run x FSDP, generic straggler with stored Forward + Backward gap."""
+    """run x FSDP, generic straggler uses the stored diagnosis summary."""
     return _run_straggler_case(
         kind="STRAGGLER",
         status="STRAGGLER",
@@ -2653,7 +2653,7 @@ GOLDENS = {
 +----------------------------------------------------------------------------------------------------------------------------------------------------------+
 |                                                                                                                                                          |
 |  Verdict: STRAGGLER  (WARNING)                                                                                                                           |
-|  Why: R0/N0 was the straggler; R1/N0 spent 100.0 ms longer in Backward waiting at synchronization. No measured component clearly explained the gap.      |
+|  Why: Stored straggler summary.                                                                                                                          |
 |  Next: Inspect the diagnosed ranks.                                                                                                                      |
 |  Scope: N = node · R = global rank · G = GPU index                                                                                                       |
 |                                                                                                                                                          |
@@ -2689,8 +2689,7 @@ GOLDENS = {
 +----------------------------------------------------------------------------------------------------------------------------------------------------------+
 |                                                                                                                                                          |
 |  Verdict: STRAGGLER  (WARNING)                                                                                                                           |
-|  Why: R0/N0 was the straggler; R1/N0 spent 100.0 ms longer in Forward + Backward waiting at synchronization. No measured component clearly explained the |
-|  gap.                                                                                                                                                    |
+|  Why: Stored straggler summary.                                                                                                                          |
 |  Next: Inspect the diagnosed ranks.                                                                                                                      |
 |  Scope: N = node · R = global rank · G = GPU index                                                                                                       |
 |                                                                                                                                                          |

@@ -170,8 +170,9 @@ borrowing `meta.world_size`. System node coverage is resolved independently.
 Run rank and step coverage come from Step Time. The card uses only stored
 summary values: a distributed timing tree reads the rank at
 `global.median.step_time_ms.idx`, resource tables use stored average or
-median/worst points, and `Why` reads attributed culprit/victim rows. Values are
-not recomputed. Watch prints
+median/worst points, and `Why` uses the stored summary for generic
+`STRAGGLER` findings or reads attributed rank rows for named, specific
+stragglers. Watch prints
 `Scope: N = node · R = global rank · G = GPU index` only when visible
 System/Process content uses one of those compact identities; Run retains its
 distributed scope legend. Normal resources leave the evidence row blank, and
@@ -283,7 +284,20 @@ primary ordering.
 `rank_comparison` is used for `INPUT_STRAGGLER`, `COMPUTE_STRAGGLER`,
 `H2D_STRAGGLER`, and `STRAGGLER`. Values come from `step_time.global` rank
 summaries. Generic `STRAGGLER` may contain a `comparisons` array instead of a
-single metric comparison.
+single metric comparison. For all four kinds, `score_numerator_ms` and
+`score_denominator_ms` are the Step Time finding's `visible_cost_ms` and
+`step_time_ms`. For a finding that names no rank, `rank_comparison` still
+shows the window-average median and worst ranks from `step_time.global`, not
+a culprit and victim pair.
+
+A Step Time rank-straggler issue's `evidence` carries `component`,
+`visible_metric`, `visible_cost_ms`, `step_time_ms`, `component_excesses_ms`,
+and `component_coverage`. `visible_cost_ms` and `step_time_ms` are the mean
+per-step gap and the mean reference-rank Step Time over the scorable aligned
+steps, so their ratio equals `score`. `culprit_rank`, `victim_rank`,
+`visible_culprit_ms`, and `visible_victim_ms` are always present and are
+`null` when the finding names no rank, as when the slow rank changes from step
+to step; the issue `ranks` is then empty.
 
 Fallback evidence types are:
 
@@ -414,7 +428,8 @@ readers must accept older summaries without it.
   as pre-`1.4` input, not the current final-summary contract.
 - `score` is an optional section-specific ranking signal. In Step Time, scored
   typical bottlenecks use median per-rank Step Time impact and stragglers use
-  visible wait cost divided by victim Step Time.
+  the summed per-step visible gap divided by the summed reference-rank Step
+  Time over the scorable aligned steps.
 - Section-specific details such as `scope`, `samples_used`, `steps_used`,
   `note`, and `confidence` belong in `evidence`.
 - `groups.rows` contains row data only: `identity` and `metrics`.

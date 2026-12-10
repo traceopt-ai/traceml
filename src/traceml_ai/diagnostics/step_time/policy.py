@@ -30,6 +30,8 @@ class DiagnosisThresholds:
     straggler_score_warn: float = 0.10
     straggler_score_crit: float = 0.20
     straggler_cause_coverage_min: float = 0.80
+    # Share of the summed gap one rank must carry before a finding names it.
+    straggler_culprit_gap_share_min: float = 0.50
 
     overhead_share_warn: float = 0.10
     overhead_share_crit: float = 0.20

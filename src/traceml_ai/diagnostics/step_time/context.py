@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Dict, Optional, Sequence
 from traceml_ai.step_time.model import (
     StepTimeMetric,
     StepTimeRankFacts,
+    StepTimeValues,
     StepTimeWindow,
 )
 from traceml_ai.utils.training_strategy import normalize_training_strategy
@@ -29,14 +30,17 @@ class _RankStragglerPair:
 
     culprit_rank: int
     victim_rank: int
-    culprit_value_ms: float
-    victim_value_ms: float
     cost_ms: float
 
 
 @dataclass(frozen=True)
 class _RankStragglerEvidence:
-    """Thresholded distributed-rank evidence shared by the rule set."""
+    """Thresholded distributed-rank evidence shared by the rule set.
+
+    The rank fields are ``None`` when no single rank carries enough of the
+    summed gap, or when the named pair's window averages do not point the
+    same way as the finding; the finding then names no rank.
+    """
 
     kind: str
     status: str
@@ -44,17 +48,35 @@ class _RankStragglerEvidence:
     metric: str
     phase: str
     score: float
-    culprit_rank: int
-    victim_rank: int
+    culprit_rank: Optional[int]
+    victim_rank: Optional[int]
     visible_metric: str
-    visible_culprit_ms: float
-    visible_victim_ms: float
+    visible_culprit_ms: Optional[float]
+    visible_victim_ms: Optional[float]
     visible_cost_ms: float
     step_time_ms: float
     component_excesses_ms: Dict[str, float]
     component_coverage: Dict[str, float]
-    component_culprit_ms: float
-    component_victim_ms: float
+    # Input wait and H2D components that reached the coverage threshold.
+    transfer_causes: tuple[str, ...]
+    component_culprit_ms: Optional[float]
+    component_victim_ms: Optional[float]
+    scorable_steps: int
+
+
+@dataclass(frozen=True)
+class _RankStragglerStep:
+    """One scorable aligned step: its rank pair, gap, and excesses.
+
+    ``component_excesses_ms`` omits a component that is not measured on
+    both ranks of the pair, so it supplies no attribution evidence.
+    """
+
+    suspect_rank: int
+    reference_rank: int
+    gap_ms: float
+    reference_time_ms: float
+    component_excesses_ms: Dict[str, float]
 
 
 @dataclass(frozen=True)
@@ -87,6 +109,9 @@ class StepTimeAnalysisContext:
 
     largest_compute: Optional[str]
     rank_straggler: Optional[_RankStragglerEvidence]
+    # Upper-middle rank by Backward time (Forward + Backward for FSDP),
+    # or rank 0 when there is no usable comparison.
+    reference_rank: int
     missing_signals: tuple[str, ...] = ()
     signal_coverage: tuple[tuple[str, str], ...] = ()
 
@@ -178,18 +203,118 @@ def _rank_straggler_pair(
     return _RankStragglerPair(
         culprit_rank=culprit_rank,
         victim_rank=victim_rank,
-        culprit_value_ms=culprit_value,
-        victim_value_ms=victim_value,
         cost_ms=max(0.0, victim_value - culprit_value),
     )
 
 
-def _rank_value(facts: StepTimeRankFacts, metric: str) -> float:
-    return non_negative_finite(facts.average.value(metric) or 0.0)
+def _rank_value(facts: StepTimeRankFacts, metric: str) -> Optional[float]:
+    return _measured(facts.average.value(metric))
 
 
-def _measured(facts: StepTimeRankFacts, metric: str) -> bool:
-    return facts.average.value(metric) is not None
+def _visible_average(
+    facts: StepTimeRankFacts, *, fsdp: bool
+) -> Optional[float]:
+    backward = _rank_value(facts, "backward")
+    forward = _rank_value(facts, "forward") if fsdp else 0.0
+    if backward is None or forward is None:
+        return None
+    return forward + backward
+
+
+def _measured(value: Optional[float]) -> Optional[float]:
+    if value is None or not math.isfinite(value):
+        return None
+    return non_negative_finite(value)
+
+
+# Window-average metric that names each attributed component in the text.
+_COMPONENT_METRICS: Dict[str, str] = {
+    "input": "input_wait",
+    "h2d": "h2d",
+    "compute": "forward",
+}
+
+
+def _score_rank_straggler_step(
+    values: Sequence[tuple[int, StepTimeValues]],
+    *,
+    fsdp: bool,
+) -> Optional[_RankStragglerStep]:
+    """Score one aligned step with the window's rank-pairing rule.
+
+    Returns ``None`` when the step is not scorable: a rank lacks the visible
+    metric, or the reference rank lacks a positive Step Time. A missing
+    value is never read as a measured zero.
+    """
+    visible: list[tuple[int, float]] = []
+    for rank, step_values in values:
+        backward = _measured(step_values.backward_ms)
+        forward = _measured(step_values.forward_ms) if fsdp else 0.0
+        if backward is None or forward is None:
+            return None
+        visible.append((rank, forward + backward))
+    pair = _rank_straggler_pair(visible)
+    if pair is None:
+        return None
+    by_rank = dict(values)
+    suspect = by_rank[pair.culprit_rank]
+    reference = by_rank[pair.victim_rank]
+    reference_time = _measured(reference.step_time_ms)
+    if reference_time is None or reference_time <= 0.0:
+        return None
+
+    excesses: Dict[str, float] = {}
+    for component, suspect_value, reference_value in (
+        ("input", suspect.input_wait_ms, reference.input_wait_ms),
+        ("h2d", suspect.h2d_ms, reference.h2d_ms),
+    ):
+        if suspect_value is not None and reference_value is not None:
+            excesses[component] = max(
+                0.0,
+                non_negative_finite(suspect_value)
+                - non_negative_finite(reference_value),
+            )
+    suspect_forward = _measured(suspect.forward_ms)
+    reference_forward = _measured(reference.forward_ms)
+    if fsdp:
+        excesses["compute"] = 0.0
+    elif suspect_forward is not None and reference_forward is not None:
+        excesses["compute"] = (
+            max(0.0, suspect_forward - reference_forward)
+            if suspect_forward > 0.0 and reference_forward > 0.0
+            else 0.0
+        )
+    return _RankStragglerStep(
+        suspect_rank=pair.culprit_rank,
+        reference_rank=pair.victim_rank,
+        gap_ms=pair.cost_ms,
+        reference_time_ms=reference_time,
+        component_excesses_ms=excesses,
+    )
+
+
+def _rank_straggler_steps(
+    cohort: Sequence[StepTimeRankFacts],
+    *,
+    fsdp: bool,
+) -> tuple[_RankStragglerStep, ...]:
+    """Score every step aligned on all cohort ranks, skipping unscorable."""
+    by_step = [
+        {step.step: step.values for step in facts.steps} for facts in cohort
+    ]
+    common = set(by_step[0]).intersection(*by_step[1:]) if by_step else set()
+    scored = []
+    for step in sorted(common):
+        result = _score_rank_straggler_step(
+            tuple(
+                (facts.global_rank, steps[step])
+                for facts, steps in zip(cohort, by_step)
+            ),
+            fsdp=fsdp,
+        )
+        if result is not None:
+            scored.append(result)
+    return tuple(scored)
 
 
 def _build_rank_straggler_evidence(
@@ -197,102 +322,116 @@ def _build_rank_straggler_evidence(
     *,
     score_threshold: float,
     cause_coverage_threshold: float,
+    culprit_gap_share_threshold: float,
     training_strategy: str,
-) -> tuple[Optional[_RankStragglerEvidence], int]:
-    """Build diagnosis-specific evidence from the analyzer's rank cohort."""
+) -> tuple[Optional[_RankStragglerEvidence], int, int]:
+    """Return finding evidence, eligible rank count, and reference rank.
+
+    The reference rank is the upper-median rank by window-average visible
+    time. The score, cause, and named rank come from the aligned steps:
+    each scorable step pairs its own ranks, and
+    ``score = sum(gap) / sum(reference Step Time)``.
+    """
     eligible = tuple(
         facts
         for rank in window.straggler_ranks
         if (facts := window.rank(rank)) is not None
     )
     if len(eligible) <= 1:
-        return None, len(eligible)
+        return None, len(eligible), 0
 
     fsdp = training_strategy == "fsdp"
     pair = _rank_straggler_pair(
         tuple(
-            (
-                facts.global_rank,
-                (
-                    _rank_value(facts, "forward")
-                    + _rank_value(facts, "backward")
-                    if fsdp
-                    else _rank_value(facts, "backward")
-                ),
-            )
+            (facts.global_rank, _visible_average(facts, fsdp=fsdp))
             for facts in eligible
         )
     )
     if pair is None:
-        return None, len(eligible)
+        return None, len(eligible), 0
 
     by_rank = {facts.global_rank: facts for facts in eligible}
-    culprit = by_rank[pair.culprit_rank]
-    victim = by_rank[pair.victim_rank]
-    step_time = _rank_value(victim, "step_time")
-    if step_time <= 0.0:
-        return None, len(eligible)
-    score = pair.cost_ms / step_time
-    if score < non_negative_finite(score_threshold):
-        return None, len(eligible)
+    average_step_time = _rank_value(by_rank[pair.victim_rank], "step_time")
+    if average_step_time is None or average_step_time <= 0.0:
+        return None, len(eligible), 0
+    # The same rank represents the window even when no finding is emitted.
+    reference_rank = pair.victim_rank
 
-    input_culprit = _rank_value(culprit, "input_wait")
-    input_victim = _rank_value(victim, "input_wait")
-    component_values = {"input": (input_culprit, input_victim)}
-    component_excesses = {"input": max(0.0, input_culprit - input_victim)}
-    if _measured(culprit, "h2d") and _measured(victim, "h2d"):
-        h2d_culprit = _rank_value(culprit, "h2d")
-        h2d_victim = _rank_value(victim, "h2d")
-        component_values["h2d"] = (h2d_culprit, h2d_victim)
-        component_excesses["h2d"] = max(
-            0.0,
-            h2d_culprit - h2d_victim,
-        )
-    if fsdp:
-        component_excesses["compute"] = 0.0
-    elif _measured(culprit, "forward") and _measured(victim, "forward"):
-        culprit_forward = _rank_value(culprit, "forward")
-        victim_forward = _rank_value(victim, "forward")
-        component_values["compute"] = (culprit_forward, victim_forward)
-        component_excesses["compute"] = (
-            max(0.0, culprit_forward - victim_forward)
-            if culprit_forward > 0.0 and victim_forward > 0.0
-            else 0.0
-        )
+    steps = _rank_straggler_steps(eligible, fsdp=fsdp)
+    total_gap = sum(step.gap_ms for step in steps)
+    total_reference = sum(step.reference_time_ms for step in steps)
+    if not steps or total_gap <= 0.0 or total_reference <= 0.0:
+        return None, len(eligible), reference_rank
+    score = total_gap / total_reference
+    threshold = non_negative_finite(score_threshold)
+    if score < threshold:
+        return None, len(eligible), reference_rank
 
-    coverage = {
-        component: min(1.0, excess / pair.cost_ms)
-        for component, excess in component_excesses.items()
-        if pair.cost_ms > 0.0
+    # A rank is named only when it is the suspect on the steps carrying
+    # enough of the summed gap, with no other rank tied for the top share.
+    # Exact sums and a tolerance keep summation order from breaking a tie.
+    gaps_by_rank: Dict[int, list[float]] = {}
+    for step in steps:
+        gaps_by_rank.setdefault(step.suspect_rank, []).append(step.gap_ms)
+    gap_by_rank = {
+        rank: math.fsum(gaps) for rank, gaps in gaps_by_rank.items()
     }
-    ordered = sorted(
-        coverage,
-        key=lambda component: (
-            -coverage[component],
-            ("input", "h2d", "compute").index(component),
-        ),
-    )
-    cause = ordered[0]
-    cause_coverage = coverage[cause]
-    attributed = cause_coverage > 0.0 and cause_coverage >= (
-        non_negative_finite(cause_coverage_threshold)
-    )
+    top_gap = max(gap_by_rank.values())
+    leaders = [
+        rank for rank, gap in gap_by_rank.items() if math.isclose(gap, top_gap)
+    ]
+    share_min = non_negative_finite(culprit_gap_share_threshold)
+    culprit_rank: Optional[int] = None
+    if len(leaders) == 1 and top_gap / total_gap >= share_min:
+        culprit_rank = leaders[0]
 
-    if attributed and cause == "input":
+    # A step whose pair lacks a component adds no covered gap for it. The
+    # component's mean excess is its covered gap over every scored step, so
+    # it never exceeds the mean gap.
+    component_excesses: Dict[str, float] = {}
+    coverage: Dict[str, float] = {}
+    for component in ("input", "h2d", "compute"):
+        excesses = [
+            (step.gap_ms, step.component_excesses_ms[component])
+            for step in steps
+            if component in step.component_excesses_ms
+        ]
+        if not excesses:
+            continue
+        covered = sum(min(gap, excess) for gap, excess in excesses)
+        component_excesses[component] = covered / len(steps)
+        coverage[component] = covered / total_gap
+    coverage_min = non_negative_finite(cause_coverage_threshold)
+    qualifying = [
+        component
+        for component, value in coverage.items()
+        if value > 0.0 and value >= coverage_min
+    ]
+    # Input wait and H2D compete for the label; forward compute names the
+    # cause only when neither of them does.
+    transfer = [c for c in ("input", "h2d") if c in qualifying]
+    if len(transfer) == 1:
+        cause = transfer[0]
+    elif not transfer and "compute" in qualifying:
+        cause = "compute"
+    else:
+        cause = ""
+
+    if cause == "input":
         kind, status, metric, phase = (
             "INPUT_STRAGGLER",
             "INPUT STRAGGLER",
             "input_wait",
             "input",
         )
-    elif attributed and cause == "h2d":
+    elif cause == "h2d":
         kind, status, metric, phase = (
             "H2D_STRAGGLER",
             "H2D STRAGGLER",
             "h2d",
             "h2d",
         )
-    elif attributed and cause == "compute":
+    elif cause == "compute":
         kind, status, metric, phase = (
             "COMPUTE_STRAGGLER",
             "COMPUTE STRAGGLER",
@@ -308,30 +447,80 @@ def _build_rank_straggler_evidence(
             "sync",
         )
 
-    component_culprit, component_victim = component_values.get(
-        cause,
-        (pair.culprit_value_ms, pair.victim_value_ms),
-    )
+    victim_rank: Optional[int] = None
+    visible_culprit: Optional[float] = None
+    visible_victim: Optional[float] = None
+    component_culprit: Optional[float] = None
+    component_victim: Optional[float] = None
+    if culprit_rank is not None:
+        victim_rank = reference_rank
+        if victim_rank == culprit_rank:
+            # Fall back to the reference carrying the most of the named
+            # rank's gap; a step's reference is never its own suspect.
+            reference_gaps: Dict[int, float] = {}
+            for step in steps:
+                if step.suspect_rank == culprit_rank:
+                    reference_gaps[step.reference_rank] = (
+                        reference_gaps.get(step.reference_rank, 0.0)
+                        + step.gap_ms
+                    )
+            victim_rank = min(
+                reference_gaps,
+                key=lambda rank: (-reference_gaps[rank], rank),
+            )
+        culprit = by_rank[culprit_rank]
+        victim = by_rank[victim_rank]
+        visible_culprit = _visible_average(culprit, fsdp=fsdp)
+        visible_victim = _visible_average(victim, fsdp=fsdp)
+        component_metric = _COMPONENT_METRICS.get(cause)
+        if component_metric is None:
+            component_culprit, component_victim = (
+                visible_culprit,
+                visible_victim,
+            )
+        else:
+            component_culprit = _rank_value(culprit, component_metric)
+            component_victim = _rank_value(victim, component_metric)
+        # The printed window averages must point the same way as the
+        # finding, or the pair does not represent the window: name no rank.
+        if (
+            visible_culprit is None
+            or visible_victim is None
+            or component_culprit is None
+            or component_victim is None
+            or visible_victim <= visible_culprit
+            or (
+                component_metric is not None
+                and component_culprit <= component_victim
+            )
+        ):
+            culprit_rank = victim_rank = None
+            visible_culprit = visible_victim = None
+            component_culprit = component_victim = None
 
-    return _RankStragglerEvidence(
+    evidence = _RankStragglerEvidence(
         kind=kind,
         status=status,
         component=cause,
         metric=metric,
         phase=phase,
         score=score,
-        culprit_rank=pair.culprit_rank,
-        victim_rank=pair.victim_rank,
+        culprit_rank=culprit_rank,
+        victim_rank=victim_rank,
         visible_metric="forward_backward" if fsdp else "backward",
-        visible_culprit_ms=pair.culprit_value_ms,
-        visible_victim_ms=pair.victim_value_ms,
-        visible_cost_ms=pair.cost_ms,
-        step_time_ms=step_time,
+        visible_culprit_ms=visible_culprit,
+        visible_victim_ms=visible_victim,
+        # Means over the scorable steps; their ratio equals the score.
+        visible_cost_ms=total_gap / len(steps),
+        step_time_ms=total_reference / len(steps),
         component_excesses_ms=component_excesses,
         component_coverage=coverage,
+        transfer_causes=tuple(transfer),
         component_culprit_ms=component_culprit,
         component_victim_ms=component_victim,
-    ), len(eligible)
+        scorable_steps=len(steps),
+    )
+    return evidence, len(eligible), reference_rank
 
 
 def largest_compute_phase(
@@ -463,10 +652,17 @@ def build_step_time_context(
         elif input_worst <= 0.0:
             input_skew = 0.0
 
-    rank_straggler, eligible_count = _build_rank_straggler_evidence(
+    (
+        rank_straggler,
+        eligible_count,
+        reference_rank,
+    ) = _build_rank_straggler_evidence(
         window,
         score_threshold=thresholds.straggler_score_warn,
         cause_coverage_threshold=thresholds.straggler_cause_coverage_min,
+        culprit_gap_share_threshold=(
+            thresholds.straggler_culprit_gap_share_min
+        ),
         training_strategy=strategy,
     )
     compute_cohort = tuple(
@@ -519,6 +715,7 @@ def build_step_time_context(
         step_time_total=step_total,
         largest_compute=largest_compute_phase(window),
         rank_straggler=rank_straggler,
+        reference_rank=reference_rank,
         missing_signals=missing,
         signal_coverage=signal_coverage,
     )

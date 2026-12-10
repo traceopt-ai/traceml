@@ -356,6 +356,8 @@ def _straggler_issue(
         per_rank_timing,
         metrics=(_step_metric(),),
         training_strategy=training_strategy,
+        # The rule needs at least two scorable steps.
+        steps_used=30,
     )
     context = build_step_time_context(
         window=window,

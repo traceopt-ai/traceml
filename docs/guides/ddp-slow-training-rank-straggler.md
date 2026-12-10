@@ -3,9 +3,11 @@
 Use this guide when PyTorch DDP training is slow, uneven, or controlled by one
 culprit rank.
 
-TraceML looks for visible rank skew in distributed runs, identifies a culprit
-rank and a victim/reference rank, then attributes material culprit excess to
-input, H2D, DDP forward compute, or sync/unattributed work.
+TraceML looks for visible rank skew in distributed runs on every aligned step,
+pairs each step's culprit rank with a victim/reference rank, then attributes
+material culprit excess to input, H2D, DDP forward compute, or
+sync/unattributed work. When the slow rank changes from step to step, the
+finding names no rank.
 
 For whole-run triage, start with
 [Find why PyTorch training is slow](slow-pytorch-training.md). This page stays
@@ -109,7 +111,7 @@ Start with the Step Time diagnosis.
 | `INPUT STRAGGLER` | one rank spends much longer waiting for input than peer ranks |
 | `COMPUTE STRAGGLER` | in DDP, the culprit rank has materially more forward-time burden than the victim rank |
 | `H2D STRAGGLER` | the culprit rank has meaningfully more host-to-device transfer burden than the victim rank |
-| `STRAGGLER` | visible rank skew exists, but input wait, H2D, and DDP forward do not explain it |
+| `STRAGGLER` | visible rank skew exists, but no single one of input wait, H2D, and DDP forward explains it |
 | `INPUT-BOUND` | input work is broad, not just one bad rank |
 | `RESIDUAL-HEAVY` | meaningful residual time is not attributed to input wait, H2D, forward, backward, or optimizer work |
 
@@ -118,12 +120,16 @@ the gap between the upper-median backward time and the rank with the smallest
 backward time. The smallest-backward rank is the likely culprit because it
 arrived late and waited least. TraceML then compares that culprit with the
 victim rank to see whether input wait, H2D, or DDP forward time explains the
-cost.
+cost. It does this on every aligned step and scores the summed gap against the
+summed Step Time of each step's reference rank. The finding names a culprit
+rank only when that rank carries at least half of the summed gap and no other
+rank ties it. The culprit's window averages must also agree with the
+finding: less time in the visible phase than the victim rank, and more time in
+the blamed component.
 
 Then inspect:
 
-- culprit rank
-- victim/reference rank
+- culprit and victim/reference ranks, when the finding names them
 - visible rank skew
 - `Input Wait`
 - `Forward`
@@ -132,6 +138,8 @@ Then inspect:
 - `Residual`
 
 ## How to triage the culprit rank
+
+When the finding names no rank, apply the checks below to every rank.
 
 If the diagnosis is `INPUT STRAGGLER`, inspect input loading on the culprit
 rank:
@@ -155,8 +163,8 @@ jitter.
 
 If the diagnosis is `STRAGGLER`, inspect synchronization, collectives, and
 unattributed work around the culprit rank. Explicit collective timing is not
-available yet, so this is the honest fallback when input, H2D, and DDP forward
-do not explain the visible wait cost.
+available yet, so this is the honest fallback when no single one of input, H2D,
+and DDP forward explains the visible wait cost.
 
 If the diagnosis is `RESIDUAL-HEAVY`, remember that TraceML reports residual
 time as a derived bucket. It is not direct NCCL or all-reduce timing. Inspect logging,
