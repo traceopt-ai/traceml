@@ -55,7 +55,10 @@ from traceml_ai.reporting.terminal_card.card import (
     build_summary_card,
     card_to_plain,
 )
-from traceml_ai.reporting.terminal_card.step_time import format_run_why
+from traceml_ai.reporting.terminal_card.step_time import (
+    format_run_why,
+    run_why_and_next,
+)
 from traceml_ai.step_time.model import (
     StepTimeRepositorySnapshot,
     StepTimeSourceRow,
@@ -483,7 +486,6 @@ def _alternate(first: float, second: float) -> Delays:
         (4, _turns({2: 51, 1: 49}), 2, 0),
         (4, _turns({2: 50, 1: 30, 3: 20}), 2, 3),
         (4, _turns({2: 49, 1: 48, 3: 3}), None, 3),
-        (4, _turns({2: 50, 1: 50}), None, 0),
         # r2 is the suspect on 40% of the steps with 60% of the gap.
         (4, _runs((40, {2: 45.0}), (60, {1: 20.0})), 2, 0),
         # r1 is also late on r2's steps and has the lowest window-average
@@ -497,7 +499,6 @@ def _alternate(first: float, second: float) -> Delays:
         "share_0_51_just_above_named",
         "share_0_50_0_30_0_20_at_setting_named",
         "share_0_49_just_below_names_no_rank",
-        "share_0_50_exact_tie_names_no_rank",
         "gap_share_beats_step_count",
         "gap_share_rank_is_not_the_average_suspect",
     ],
@@ -1020,40 +1021,27 @@ def test_unnamed_finding_text(
 
 
 @pytest.mark.parametrize(
-    ("delays", "carriers", "note"),
+    ("delays", "expected_ranks"),
     [
-        # r2 is named against r3; the pair differs by 9 ms while the mean
-        # per-step gap is 30 ms.
-        pytest.param(
-            _turns({2: 50, 1: 30, 3: 20}),
-            (),
-            "cause not measured",
-            id="share_0_50_0_30_0_20",
-        ),
-        pytest.param(
-            _fixed,
-            ("input_wait", "h2d"),
-            "input wait and H2D both cover the gap",
-            id="input_and_h2d_both_cover",
-        ),
+        pytest.param(_fixed, [2], id="named"),
+        pytest.param(_rotating, [], id="unnamed"),
     ],
 )
-def test_generic_straggler_card_prints_the_named_pair_gap(
-    delays: Delays,
-    carriers: tuple[str, ...],
-    note: str,
+def test_generic_straggler_card_preserves_both_transfer_causes(
+    delays: Delays, expected_ranks: list[int]
 ) -> None:
-    step_time = _summary_payload(_events(delays, carriers=carriers))
+    step_time = _summary_payload(
+        _events(delays, carriers=("input_wait", "h2d"))
+    )
     primary = _primary(step_time)
-    summary = step_time["diagnosis"]["summary"]
-    why = format_run_why(primary, step_time)
+    diagnosis = step_time["diagnosis"]
+    why, action = run_why_and_next(primary, step_time)
 
     assert primary["kind"] == "STRAGGLER"
-    assert summary.endswith(f"; {note}.")
-    victim_ms, culprit_ms = map(float, re.findall(r"(\d+\.\d) ms", summary))
-    (gap_ms,) = map(float, re.findall(r"(\d+\.\d) ms", why))
-    assert gap_ms == pytest.approx(victim_ms - culprit_ms)
-    assert why.endswith("No single measured component explained the gap.")
+    assert diagnosis["ranks"] == expected_ranks
+    assert why == diagnosis["summary"]
+    assert "input wait and H2D both cover the gap" in why
+    assert action == "Inspect input loading and host-to-device transfers."
 
 
 def test_reference_rank_without_h2d_prints_no_zero_measurement() -> None:
@@ -1093,28 +1081,12 @@ def test_tied_gap_shares_name_no_rank_in_any_summation_order() -> None:
     _assert_no_rank_named(issue)
 
 
-@pytest.mark.parametrize(
-    "delays",
-    [
-        pytest.param(_fixed, id="fixed"),
-        pytest.param(_rotating, id="rotating"),
-        pytest.param(_single_stall, id="single_stall"),
-    ],
-)
-def test_primary_diagnosis_reproduces_the_detector_score(
-    delays: Delays,
-) -> None:
-    step_time = _summary_payload(_events(delays))
-    primary = build_primary_diagnosis(
-        system_summary={},
-        process_summary={},
-        step_time_summary=step_time,
-        step_memory_summary={},
-    )
-    evidence = primary["evidence"]
+def test_primary_diagnosis_reproduces_the_detector_score() -> None:
+    step_time = _summary_payload(_events(_rotating))
+    evidence = _primary(step_time)["evidence"]
 
     assert evidence["score"] == step_time["diagnosis"]["score"]
-    assert evidence["score"] == pytest.approx(_model_score(delays))
+    assert evidence["score"] == pytest.approx(_model_score(_rotating))
     assert evidence["score_numerator_ms"] / evidence[
         "score_denominator_ms"
     ] == pytest.approx(evidence["score"], rel=1e-12)

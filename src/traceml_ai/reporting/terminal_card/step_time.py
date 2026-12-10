@@ -198,38 +198,6 @@ def _why_specific_straggler(
     return f"{culprit_scope} {culprit_text}; {victim_scope} {victim_text}."
 
 
-def _why_generic_straggler(
-    diagnosis: Mapping[str, Any], step_time_summary: Mapping[str, Any]
-) -> Optional[str]:
-    """Format the named pair's synchronization gap for a generic straggler."""
-    evidence = as_mapping(diagnosis.get("evidence"))
-    culprit_rank = as_int(evidence.get("culprit_rank"))
-    victim_rank = as_int(evidence.get("victim_rank"))
-    visible_culprit = as_float(evidence.get("visible_culprit_ms"))
-    visible_victim = as_float(evidence.get("visible_victim_ms"))
-    metric_label = {
-        "backward": "Backward",
-        "forward_backward": "Forward + Backward",
-    }.get(str(evidence.get("visible_metric") or "").strip().lower())
-    culprit_scope = _rank_scope(step_time_summary, culprit_rank)
-    victim_scope = _rank_scope(step_time_summary, victim_rank)
-    if (
-        culprit_scope is None
-        or victim_scope is None
-        or visible_culprit is None
-        or visible_victim is None
-        or metric_label is None
-    ):
-        return None
-    # The named pair's own difference, as in the stored summary.
-    return (
-        f"{culprit_scope} was the straggler; {victim_scope} spent "
-        f"{visible_victim - visible_culprit:.1f} ms longer in {metric_label} "
-        "waiting at synchronization. No single measured component explained "
-        "the gap."
-    )
-
-
 def is_incomplete_step_time(
     primary: Mapping[str, Any],
     step_time_summary: Mapping[str, Any],
@@ -281,7 +249,7 @@ def format_run_why(
             or fallback
         )
     if kind == "STRAGGLER":
-        return _why_generic_straggler(diagnosis, step_time_summary) or fallback
+        return str(diagnosis.get("summary") or fallback)
     if kind == "LOW_GPU_UTILIZATION_UNEXPLAINED":
         util = as_float(
             as_mapping(primary.get("evidence")).get("gpu_util_avg_percent")

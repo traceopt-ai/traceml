@@ -30,8 +30,6 @@ class _RankStragglerPair:
 
     culprit_rank: int
     victim_rank: int
-    culprit_value_ms: float
-    victim_value_ms: float
     cost_ms: float
 
 
@@ -205,8 +203,6 @@ def _rank_straggler_pair(
     return _RankStragglerPair(
         culprit_rank=culprit_rank,
         victim_rank=victim_rank,
-        culprit_value_ms=culprit_value,
-        victim_value_ms=victim_value,
         cost_ms=max(0.0, victim_value - culprit_value),
     )
 

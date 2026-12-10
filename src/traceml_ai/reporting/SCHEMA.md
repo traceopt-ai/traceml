@@ -170,8 +170,9 @@ borrowing `meta.world_size`. System node coverage is resolved independently.
 Run rank and step coverage come from Step Time. The card uses only stored
 summary values: a distributed timing tree reads the rank at
 `global.median.step_time_ms.idx`, resource tables use stored average or
-median/worst points, and `Why` reads the attributed rank rows when a
-rank-straggler finding names a rank. Values are not recomputed. Watch prints
+median/worst points, and `Why` uses the stored summary for generic
+`STRAGGLER` findings or reads attributed rank rows for named, specific
+stragglers. Watch prints
 `Scope: N = node · R = global rank · G = GPU index` only when visible
 System/Process content uses one of those compact identities; Run retains its
 distributed scope legend. Normal resources leave the evidence row blank, and

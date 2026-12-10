@@ -176,9 +176,10 @@ class RankStragglerRule(_BaseStepTimeRule):
             else "Backward"
         )
         # Input wait and H2D can both cover the gap and still give STRAGGLER.
+        both_transfer_causes = len(evidence.transfer_causes) == 2
         note = (
             "input wait and H2D both cover the gap"
-            if len(evidence.transfer_causes) == 2
+            if both_transfer_causes
             else "cause not measured"
         )
         named = rank is not None and evidence.victim_rank is not None
@@ -233,6 +234,9 @@ class RankStragglerRule(_BaseStepTimeRule):
                 comparison_value_ms=evidence.component_victim_ms,
             )
             action = f"Inspect {component_label} on {_rank_str(rank)}."
+
+        if both_transfer_causes:
+            action = "Inspect input loading and host-to-device transfers."
 
         # A finding that names no rank has empty ``ranks`` (``_issue`` drops
         # ``None``) and ``None`` in the four rank evidence keys.
