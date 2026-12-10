@@ -124,15 +124,6 @@ counts as tied, so the order of the steps cannot break a tie. A rank that is
 slow on few steps with large gaps can be named over a rank that is slow on
 more steps with small gaps.
 
-With exactly two eligible ranks, the pair built from window averages must also
-report the same rank: the named rank must have the smaller window-average
-visible value, and the difference between the two values, divided by the other
-rank's window-average Step Time, must reach the 10% score threshold. Over the
-same steps, the rank with the larger gap share always has the smaller window
-average, so the threshold is what keeps a near-even two-rank rotation unnamed:
-with equal gaps alternating over 51 and 50 steps, the window-average gap is
-1/101 of one step's gap.
-
 When a rank is named, the issue `ranks` holds it and the evidence carries
 `culprit_rank` (the named rank), `victim_rank` (the diagnosis reference
 rank), and their window-average visible values `visible_culprit_ms` and

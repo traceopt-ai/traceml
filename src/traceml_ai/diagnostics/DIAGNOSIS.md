@@ -258,9 +258,7 @@ scorable steps, so their ratio is the score.
 Each scorable step adds its gap to its slow rank. The finding names the rank
 whose summed gap is the largest share of `sum(gap_i)`, only when that share
 is at least 50% (`straggler_culprit_gap_share_min`) and no other rank ties it.
-With exactly two eligible ranks, the pair built from window averages must also
-have the named rank as its slow rank and reach the 10% score threshold. A
-named finding carries that rank in `ranks` and in `culprit_rank`, and the
+A named finding carries that rank in `ranks` and in `culprit_rank`, and the
 window reference rank in `victim_rank`. If the named rank is itself the window
 reference rank, `victim_rank` is the per-step reference rank that carries the
 most of its gap, the lowest rank on a tie. The pair is named only when its

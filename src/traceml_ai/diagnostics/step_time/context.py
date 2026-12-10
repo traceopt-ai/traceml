@@ -321,24 +321,6 @@ def _rank_straggler_steps(
     return tuple(scored)
 
 
-def _average_pair_agrees(
-    pair: _RankStragglerPair,
-    suspect_rank: int,
-    *,
-    reference_time_ms: float,
-    score_threshold: float,
-) -> bool:
-    """Return whether the window-average pair also reports ``suspect_rank``.
-
-    With two ranks the average pair's suspect is always the rank with the
-    larger gap share, so the pair must also reach the score threshold.
-    """
-    return (
-        pair.culprit_rank == suspect_rank
-        and pair.cost_ms / reference_time_ms >= score_threshold
-    )
-
-
 def _build_rank_straggler_evidence(
     window: StepTimeWindow,
     *,
@@ -403,20 +385,9 @@ def _build_rank_straggler_evidence(
         rank for rank, gap in gap_by_rank.items() if math.isclose(gap, top_gap)
     ]
     share_min = non_negative_finite(culprit_gap_share_threshold)
-    named_rank: Optional[int] = None
+    culprit_rank: Optional[int] = None
     if len(leaders) == 1 and top_gap / total_gap >= share_min:
-        named_rank = leaders[0]
-    if (
-        named_rank is not None
-        and len(eligible) == 2
-        and not _average_pair_agrees(
-            pair,
-            named_rank,
-            reference_time_ms=average_step_time,
-            score_threshold=threshold,
-        )
-    ):
-        named_rank = None
+        culprit_rank = leaders[0]
 
     # A step whose pair lacks a component adds no covered gap for it. The
     # component's mean excess is its covered gap over every scored step, so
@@ -480,14 +451,12 @@ def _build_rank_straggler_evidence(
             "sync",
         )
 
-    culprit_rank: Optional[int] = None
     victim_rank: Optional[int] = None
     visible_culprit: Optional[float] = None
     visible_victim: Optional[float] = None
     component_culprit: Optional[float] = None
     component_victim: Optional[float] = None
-    if named_rank is not None:
-        culprit_rank = named_rank
+    if culprit_rank is not None:
         victim_rank = reference_rank
         if victim_rank == culprit_rank:
             # Fall back to the reference carrying the most of the named

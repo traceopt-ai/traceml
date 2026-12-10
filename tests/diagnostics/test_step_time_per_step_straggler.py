@@ -473,37 +473,27 @@ def _alternate(first: float, second: float) -> Delays:
 
 
 @pytest.mark.parametrize(
-    ("ranks", "steps", "delays", "named", "reference_rank"),
+    ("ranks", "delays", "named", "reference_rank"),
     [
-        # Two ranks: the window-average pair must reach the threshold too.
-        (2, STEPS, lambda step: {1: 30.0}, 1, 0),
-        (2, STEPS, _alternate(30.0, 30.0), None, 1),
-        # r0 carries 51/101 of the gap; the average pair gap is 30/101 ms.
-        (2, STEPS + 1, _alternate(30.0, 30.0), None, 1),
-        # r0 carries 50.1% of the gap; the average pair gap is 0.05 ms.
-        (2, STEPS, _alternate(20.1, 20.0), None, 1),
-        # At 30 ms the score is 0.24, so the average pair reaches 10% only
-        # from a share of 0.5 + 0.05 / 0.24 = 0.708.
-        (2, STEPS, _runs((60, {0: 30.0}), (40, {1: 30.0})), None, 1),
-        (2, STEPS, _runs((80, {0: 30.0}), (20, {1: 30.0})), 0, 1),
+        (2, lambda step: {1: 30.0}, 1, 0),
+        (2, _alternate(30.0, 30.0), None, 1),
+        # r0 carries 60% of the gap; the rank averages differ by only 6 ms.
+        (2, _runs((60, {0: 30.0}), (40, {1: 30.0})), 0, 1),
         # Four ranks: largest gap share against the 50% setting.
-        (4, STEPS, _turns({2: 51, 1: 49}), 2, 0),
-        (4, STEPS, _turns({2: 50, 1: 30, 3: 20}), 2, 3),
-        (4, STEPS, _turns({2: 49, 1: 48, 3: 3}), None, 3),
-        (4, STEPS, _turns({2: 50, 1: 50}), None, 0),
+        (4, _turns({2: 51, 1: 49}), 2, 0),
+        (4, _turns({2: 50, 1: 30, 3: 20}), 2, 3),
+        (4, _turns({2: 49, 1: 48, 3: 3}), None, 3),
+        (4, _turns({2: 50, 1: 50}), None, 0),
         # r2 is the suspect on 40% of the steps with 60% of the gap.
-        (4, STEPS, _runs((40, {2: 45.0}), (60, {1: 20.0})), 2, 0),
+        (4, _runs((40, {2: 45.0}), (60, {1: 20.0})), 2, 0),
         # r1 is also late on r2's steps and has the lowest window-average
         # Backward (49 ms against 75 ms), but r2 carries 4/7 of the gap.
-        (4, STEPS, _runs((40, {2: 100.0, 1: 90.0}), (60, {1: 50.0})), 2, 0),
+        (4, _runs((40, {2: 100.0, 1: 90.0}), (60, {1: 50.0})), 2, 0),
     ],
     ids=[
         "two_ranks_fixed_pair_named",
         "two_ranks_even_50_50_names_no_rank",
-        "two_ranks_odd_51_50_names_no_rank",
-        "two_ranks_unequal_20_1_vs_20_0_names_no_rank",
-        "two_ranks_60_40_below_share_0_708_names_no_rank",
-        "two_ranks_80_20_above_share_0_708_named",
+        "two_ranks_60_40_names_dominant_rank",
         "share_0_51_just_above_named",
         "share_0_50_0_30_0_20_at_setting_named",
         "share_0_49_just_below_names_no_rank",
@@ -514,17 +504,16 @@ def _alternate(first: float, second: float) -> Delays:
 )
 def test_naming_gate_keeps_score_and_reference_rank(
     ranks: int,
-    steps: int,
     delays: Delays,
     named: Optional[int],
     reference_rank: int,
 ) -> None:
-    result = _diagnose(_window(delays, ranks=ranks, steps=steps))
+    result = _diagnose(_window(delays, ranks=ranks))
     issue = _straggler_issue(result)
 
     assert issue is not None
     assert issue.kind == "INPUT_STRAGGLER"
-    assert issue.score == pytest.approx(_model_score(delays, steps=steps))
+    assert issue.score == pytest.approx(_model_score(delays))
     assert result.reference_rank == reference_rank
     if named is None:
         _assert_no_rank_named(issue)

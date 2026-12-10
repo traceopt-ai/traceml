@@ -122,9 +122,8 @@ arrived late and waited least. TraceML then compares that culprit with the
 victim rank to see whether input wait, H2D, or DDP forward time explains the
 cost. It does this on every aligned step and scores the summed gap against the
 summed Step Time of each step's reference rank. The finding names a culprit
-rank only when that rank was slow on the steps carrying at least half of the
-summed gap. With two ranks, the gap between their window averages must also
-reach 10% of Step Time. The culprit's window averages must also agree with the
+rank only when that rank carries at least half of the summed gap and no other
+rank ties it. The culprit's window averages must also agree with the
 finding: less time in the visible phase than the victim rank, and more time in
 the blamed component.
 

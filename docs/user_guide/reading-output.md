@@ -460,11 +460,8 @@ TraceML uses this idea:
   the visible phase
 - blame input wait when the culprit has material input-wait excess compared
   with the victim rank
-- name the culprit only when that rank was slow on the steps carrying at
-  least half of the summed gap; when the slow rank changes from step to step,
-  name no rank
-- with two ranks, name the culprit only when the gap between the two ranks'
-  window averages also reaches 10% of Step Time
+- name the culprit only when it carries at least half of the summed gap
+  and no other rank ties it
 - name the culprit only when its window averages agree with the finding, so
   it waited less in the visible phase and longer for input than the victim
   rank
