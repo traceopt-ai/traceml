@@ -39,7 +39,15 @@ and `eval_results.json` in `baseline_val/` and `candidate_val/`.
 
 All three recipes used the 28,299 training examples, an effective batch of
 eight and seed 42. Training time includes warmup and excludes model loading,
-adapter saving and validation. We measured with TraceML at `cf1daa125`.
+adapter saving and validation.
+
+These runs used the experimental HF forward timer on
+`dev/abhinav/vlm-sft-opt` at `cf1daa125`. We expect the same optimization
+trend on `version_0.5.3`, where exact runtimes and phase timings are unverified.
+
+The full-epoch comparison uses one seed with TraceML enabled. Additional
+seeds, matched full-epoch runs with TraceML off, and test-split evaluation
+remain open.
 
 | Recipe | Microbatch × accumulation | Checkpointing | Workers | Liger | Training | Correct / 1,920 |
 |---|---|---|---:|---|---:|---:|
@@ -48,8 +56,11 @@ adapter saving and validation. We measured with TraceML at `cf1daa125`.
 | Final | 4 × 2 | Off | 2 | On | 51.92 min | 1,666 |
 
 Peak allocated GPU memory rose from 26.71 to 66.15 GiB. Peak reserved memory
-rose from 31.58 to 90.25 GiB. An earlier baseline took 93.05 minutes and
-scored 1,668. All quality results use the same seed.
+rose from 31.58 to 90.25 GiB. These figures are maxima of the per-step
+allocator peaks retained in TraceML telemetry.
+
+An earlier baseline took 93.05 minutes and scored 1,668. All quality results
+use the same seed.
 
 **Batch size and checkpointing.** Batch eight with checkpointing off passed
 a three-update check, then ran out of memory after 25 updates in a longer

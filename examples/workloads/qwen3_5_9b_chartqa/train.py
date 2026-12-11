@@ -240,6 +240,8 @@ def main():
     screen_timer = PostWarmupTimer()
     if args.max_steps > config.warmup_steps:
         trainer.add_callback(screen_timer)
+    elif args.max_steps > 0:
+        print("Post-warmup timing skipped because the run ends during warmup.")
     trainable = [
         name
         for name, parameter in trainer.model.named_parameters()
