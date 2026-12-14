@@ -69,7 +69,7 @@ def head_html() -> str:
   src:url('{_FONT_ROUTE}/GeistMono.woff2') format('woff2');font-display:swap;}}
 :root{{
   --text-xs:12px; --text-sm:13px; --text-base:14px;
-  --text-md:15px; --text-lg:17px; --text-metric:24px;
+  --text-md:15px; --text-run:16px; --text-lg:17px; --text-metric:24px;
   --bg:{BG}; --ink:{INK}; --muted:{MUTED}; --orange:{ORANGE};
   --orange-strong:{ORANGE_STRONG}; --tint:rgba(255,140,0,0.10); --ring:rgba(255,140,0,0.20);
   --sans:'Geist',-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;
@@ -123,7 +123,8 @@ body{{
 .klab{{font-family:var(--sans); font-size:var(--text-xs); text-transform:uppercase; color:var(--muted); font-weight:600;}}
 .kq{{display:block; margin-top:2px; text-transform:none; letter-spacing:0; color:var(--muted); font-weight:500; font-size:9px;}}
 .kval{{font-family:var(--sans); font-size:var(--text-metric); font-weight:600; color:var(--ink); font-variant-numeric:tabular-nums; margin-top:4px; line-height:1.2; letter-spacing:-.03em;}}
-.kunit{{font-size:var(--text-sm); letter-spacing:normal; white-space:nowrap; color:var(--muted); font-weight:500; margin-left:2px;}}
+/* Allow a break before the unit but keep totals such as "/ 141 GiB" together. */
+.kunit{{display:inline-block; font-size:var(--text-sm); letter-spacing:normal; white-space:nowrap; color:var(--muted); font-weight:500; margin-left:2px;}}
 .ksub{{font-family:var(--sans); font-size:var(--text-xs); color:var(--muted); margin-top:2px; min-height:13px;}}
 .diagrow{{display:flex; align-items:flex-start; gap:10px; padding:10px 0; border-top:1px solid rgba(17,24,39,0.07);}}
 .diagdot{{width:9px; height:9px; border-radius:999px; margin-top:5px; flex:none;}}

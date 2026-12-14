@@ -534,7 +534,7 @@ def build_system_section() -> Dict[str, Any]:
                 ):
                     panel["cpu_value_name"] = ui.label("").classes("estlabel")
                     panel["cpu_value"] = ui.label("").style(
-                        f"{_MONO} font-size:13px; font-weight:600; "
+                        f"{_MONO} font-size:var(--text-sm); font-weight:600; "
                         "color:var(--ink);"
                     )
                     panel["cpu_value_tip"] = ui.tooltip("").props(
@@ -566,7 +566,7 @@ def build_system_section() -> Dict[str, Any]:
                 # edge like the CPU value, in place of GPU details.
                 ui.element("div").style("flex:1;")
                 panel["power_value"] = ui.label("").style(
-                    f"{_MONO} font-size:13px; font-weight:600; "
+                    f"{_MONO} font-size:var(--text-sm); font-weight:600; "
                     "color:var(--ink);"
                 )
             panel["power_chart"] = ui.echart(

@@ -310,7 +310,7 @@ def build_context_section(
             ui.label(identity.get("profile") or "run").classes("eyebrow")
             name, muted = run_name_label(identity)
             cards["run_name"] = ui.label(name).style(
-                f"font-family:var(--sans); font-size:16px; {_WRAP}"
+                f"font-family:var(--sans); font-size:var(--text-run); {_WRAP}"
                 + (
                     "font-style:italic; color:var(--muted);"
                     if muted
@@ -322,7 +322,7 @@ def build_context_section(
             )
             if show_layers:
                 ui.link("layers", "/layers").style(
-                    f"{_MONO} font-size:12px; color:var(--orange-strong); "
+                    f"{_MONO} font-size:var(--text-xs); color:var(--orange-strong); "
                     "text-decoration:none;"
                 )
             ui.element("div").style("flex:1;")
