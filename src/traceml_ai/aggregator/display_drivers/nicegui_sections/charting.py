@@ -29,7 +29,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 # The palette stays in theme; a chart builder borrows from it
 # rather than keeping a second copy of the brand colours.
-from .theme import BORDER, INK
+from .theme import BORDER, CARD_BG, INK
 
 
 def capacity_axis_max(values: Sequence[Any]) -> float:
@@ -383,7 +383,7 @@ _SPAN_POINTER_LABEL = (
 def _tooltip(unit: str) -> Dict[str, Any]:
     return {
         "trigger": "axis",
-        "backgroundColor": "rgba(255,253,250,0.97)",
+        "backgroundColor": CARD_BG,
         "borderColor": BORDER,
         "textStyle": {
             "color": INK,

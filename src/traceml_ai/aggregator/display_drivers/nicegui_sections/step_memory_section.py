@@ -146,7 +146,7 @@ def _mem_options() -> Dict[str, Any]:
         },
         "tooltip": {
             "trigger": "axis",
-            "backgroundColor": "rgba(255,253,250,0.97)",
+            "backgroundColor": theme.CARD_BG,
             "borderColor": theme.BORDER,
             "textStyle": {
                 "color": theme.INK,
