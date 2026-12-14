@@ -28,7 +28,6 @@ CARD_BORDER = "#dfe5ec"
 INK = "#1f2937"
 MUTED = "#6b7280"
 ORANGE = "#FF8C00"
-ORANGE_STRONG = "#D2691E"
 ORANGE_TOP = "#FFAF38"
 BORDER = "rgba(17,24,39,0.10)"
 
@@ -59,6 +58,64 @@ def register_static_fonts(app: Any) -> None:
         pass  # best-effort: fonts fall back to the system stack
 
 
+# The bar spans the viewport. Its content, run facts and cards align.
+_HEADER_CSS = """
+.tml-wrap{max-width:1380px; margin:0 auto; padding:0 26px;}
+.tml-header{color:#172338; line-height:1.45; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; padding-bottom:6px;}
+.tml-bar{background:white; border-bottom:1px solid #dfe5ec;}
+.tml-toolbar,.tml-actions,.tml-heading,.tml-meta,.tml-fact,.tml-action,.tml-status{display:flex; align-items:center;}
+.tml-toolbar{min-height:64px; padding-block:10px; gap:10px; flex-wrap:wrap; color:#596a82;}
+.tml-actions{gap:inherit; flex-wrap:wrap;}
+.tml-brand{display:flex; margin-right:auto; font-size:23px; font-weight:745; letter-spacing:-1.1px; color:#172338;}
+.tml-brand>:last-child{color:#f57818;}
+.tml-action{min-height:38px; padding:0 14px; gap:12px; color:#172338; border:1px solid #d6dee8;
+  border-radius:8px; background:white; box-shadow:0 1px 2px #14284609; font-weight:500; text-decoration:none;}
+.tml-action:hover{border-color:#b9c7dd; box-shadow:0 2px 6px #1428460e;}
+.tml-action[aria-expanded]::after{content:''; width:7px; height:7px; margin:0 4px 3px 0;
+  border:solid #4d6079; border-width:0 1.5px 1.5px 0; transform:rotate(45deg);}
+.tml-action[aria-expanded=true]::after{transform:rotate(225deg); margin-block:3px 0;}
+.tml-header :is(button,a):focus-visible{outline:2px solid #315ee7; outline-offset:3px;}
+.tml-heading{padding-top:24px; flex-wrap:wrap; gap:8px 14px;}
+.tml-name{font-size:28px; font-weight:660; letter-spacing:-1px; line-height:1.24; min-width:0;
+  display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden;}
+.tml-name.tml-muted{font-weight:510; color:#627389;}
+.tml-status{padding:4px 9px; gap:6px; border-radius:8px; font-size:var(--text-xs); font-weight:560; color:#4f647f; background:#e6ecf4;}
+.tml-status::before{content:''; width:7px; height:7px; border-radius:50%; background:currentColor;}
+.tml-status.tml-live{color:#108462; background:#e2f5ee;}
+.tml-status.tml-stale,.tml-delay{color:#925301; background:#fff0d6;}
+.tml-header:not(.tml-delayed) .tml-delay,.tml-delayed .tml-status:not(.tml-delay),.tml-delayed .tml-step{display:none;}
+.tml-meta{flex-wrap:wrap; color:#596a82;}
+.tml-fact{gap:6px; margin-top:8px; min-width:0;}
+.tml-fact svg{display:block; width:16px; height:16px;}
+.tml-fact:not(.hidden) ~ .tml-fact::before{content:''; margin:0 9px 0 15px; height:3px; width:3px; background:#a0aabb; border-radius:50%;}
+.tml-missing{color:#995106; font-weight:600;}
+.tml-details{display:grid; gap:10px; margin-top:22px; background:white; padding:14px 20px; border:1px solid #dfe5ec; border-radius:12px;}
+.tml-detail{display:grid; grid-template-columns:125px minmax(0,1fr); gap:12px;}
+.tml-detail>:first-child{color:#607087;}
+.tml-file{font:var(--text-sm)/1.5 var(--mono);}
+button.tml-file{color:#2859ba; background:none; border:none; padding:0; text-align:left; overflow-wrap:anywhere;}
+button.tml-file:hover{text-decoration:underline;}
+@media(max-width:780px){
+  .tml-toolbar{min-height:57px; gap:7px;}
+  .tml-brand{font-size:21px;}
+  .tml-action{min-height:34px; padding:0 9px; font-size:var(--text-sm);}
+  .tml-heading{padding-top:20px; gap:7px 10px;}
+  .tml-name{font-size:25px; letter-spacing:-.7px;}
+  .tml-meta{column-gap:16px;}
+  .tml-fact:not(.hidden) ~ .tml-fact::before{display:none;}
+  .tml-details{padding:14px;}
+  .tml-detail{grid-template-columns:minmax(0,1fr); gap:3px;}
+}
+@media(max-width:515px){
+  .tml-meta{display:grid; grid-template-columns:fit-content(53%) minmax(0,1fr); column-gap:20px; align-items:start;}
+  .tml-fact{align-items:flex-start;}
+  .tml-fact svg{margin-top:2px;}
+}
+@media(max-width:379px){.tml-name{font-size:23px;}}
+@media(max-width:351px){.tml-wrap{padding-inline:10px;}}
+"""
+
+
 def head_html() -> str:
     """Full <style> block: offline @font-face + brand chrome + components."""
     return f"""
@@ -69,9 +126,8 @@ def head_html() -> str:
   src:url('{_FONT_ROUTE}/GeistMono.woff2') format('woff2');font-display:swap;}}
 :root{{
   --text-xs:12px; --text-sm:13px; --text-base:14px;
-  --text-md:15px; --text-run:16px; --text-lg:17px; --text-metric:24px;
+  --text-md:15px; --text-lg:17px; --text-metric:24px;
   --bg:{BG}; --ink:{INK}; --muted:{MUTED}; --orange:{ORANGE};
-  --orange-strong:{ORANGE_STRONG}; --tint:rgba(255,140,0,0.10); --ring:rgba(255,140,0,0.20);
   --sans:'Geist',-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;
   --mono:'Geist Mono','SF Mono',Menlo,Consolas,monospace;
 }}
@@ -84,13 +140,9 @@ body{{
   border:1px solid {CARD_BORDER}; border-radius:14px;
   box-shadow:0 2px 4px rgba(23,41,69,0.016), 0 1px 2px rgba(23,41,69,0.012);
 }}
-.eyebrow{{font-family:var(--mono); font-style:italic; font-size:12px; color:var(--orange-strong); background:var(--tint); border:1px solid var(--ring); padding:3px 11px; border-radius:999px;}}
-.wm-trace{{font-family:var(--sans); font-weight:700; font-size:25px; color:var(--ink); letter-spacing:-.015em;}}
-.wm-ml{{font-family:var(--sans); font-weight:700; font-size:25px; color:var(--orange); letter-spacing:-.015em;}}
+{_HEADER_CSS}
 .meta-l{{font-family:var(--mono); font-size:9px; letter-spacing:.12em; color:var(--muted);}}
 .meta-v{{font-family:var(--mono); font-size:14px; font-weight:600; color:var(--ink); font-variant-numeric:tabular-nums;}}
-.livedot{{width:8px;height:8px;border-radius:999px;background:#16a34a;animation:tml-pulse 2.4s infinite;}}
-@keyframes tml-pulse{{0%{{box-shadow:0 0 0 0 rgba(22,163,74,.5);}}70%{{box-shadow:0 0 0 6px rgba(22,163,74,0);}}100%{{box-shadow:0 0 0 0 rgba(22,163,74,0);}}}}
 @keyframes tml-rise{{from{{opacity:0;transform:translateY(18px);}}to{{opacity:1;transform:none;}}}}
 .reveal{{animation:tml-rise .7s cubic-bezier(.2,.7,.2,1) both;}}
 .d1{{animation-delay:.07s;}} .d2{{animation-delay:.13s;}} .d3{{animation-delay:.19s;}} .d4{{animation-delay:.25s;}}
@@ -128,7 +180,6 @@ body{{
 .ksub{{font-family:var(--sans); font-size:var(--text-xs); color:var(--muted); margin-top:2px; min-height:13px;}}
 .diagrow{{display:flex; align-items:flex-start; gap:10px; padding:10px 0; border-top:1px solid rgba(17,24,39,0.07);}}
 .diagdot{{width:9px; height:9px; border-radius:999px; margin-top:5px; flex:none;}}
-.staleband{{font-family:var(--sans); font-size:var(--text-xs); color:#b45309; background:rgba(239,108,0,0.10); border:1px solid rgba(239,108,0,0.22); padding:2px 9px; border-radius:999px;}}
 /* System block: estimator labels, per-GPU rows, disclosure header */
 .estlabel{{font-family:var(--sans); font-size:var(--text-xs); letter-spacing:.06em; text-transform:uppercase; color:var(--muted);}}
 .tml-gpus{{width:100%; border-collapse:collapse; font-family:var(--sans); font-size:var(--text-sm); color:var(--ink); font-variant-numeric:tabular-nums;}}

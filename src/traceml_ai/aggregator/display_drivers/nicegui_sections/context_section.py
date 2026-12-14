@@ -4,18 +4,10 @@
 # you may not use this file except in compliance with the License.
 # SPDX-License-Identifier: Apache-2.0
 
-"""
-Context strip: which run this is, and how much of it is reporting.
+"""Run header and collapsible details for the NiceGUI dashboard.
 
-The strip sits above every metric pane and carries identity (run name,
-script, profile, strategy), a liveness word derived from data age, and a
-coverage line in which every count is observed, never configured:
-``ranks 3/4 reporting`` when a rank stops, not ``world_size 4``.
-
-Build/update pair like every other section: ``build_context_section`` lays
-out the strip from identity that is known at page build (settings + the
-launcher's manifest); ``update_context_section`` fills the data-driven parts
-from the CONTEXT payload (``renderers/context``) on every tick.
+Identity comes from the launch manifest. The driver supplies observed
+coverage and the latest shared step on each dashboard refresh.
 """
 
 from __future__ import annotations
@@ -90,20 +82,16 @@ def live_threshold_s(sampler_interval_s: Optional[float]) -> float:
 
 def format_liveness(
     age_s: Optional[float], threshold_s: Optional[float] = None
-) -> Tuple[str, str]:
-    """(state word, detail) from age and a shared-policy threshold."""
+) -> str:
+    """Classify sample age using the shared freshness threshold."""
     if age_s is None:
-        return "no data", "waiting for the first sample"
+        return "no data"
     age = max(0.0, float(age_s))
     threshold = (
         live_threshold_s(None) if threshold_s is None else float(threshold_s)
     )
     # FreshnessPolicy marks data stale only after the threshold is exceeded.
-    if age <= threshold:
-        # No age on the fresh side: with a 2 s sampler it only cycles
-        # 0/1/2 and reads as noise. The age matters once data has stopped.
-        return "live", ""
-    return "stale", f"{age:.0f}s since last data"
+    return "live" if age <= threshold else "stale"
 
 
 def strategy_token(value: Any) -> str:
@@ -116,33 +104,48 @@ def strategy_token(value: Any) -> str:
     return text.upper()
 
 
-def format_coverage(ctx: Dict[str, Any]) -> str:
-    """``ranks 3/4 reporting · 4 GPUs observed · 1 node · 2m 26s``.
+def format_coverage(ctx: Dict[str, Any]) -> Dict[str, str]:
+    """Format the visible run facts and the counts in Run details."""
+    fields = {}
+    nodes = ctx.get("node_count")
+    if nodes:
+        fields["nodes"] = f"{nodes:,} node{'s' if nodes != 1 else ''}"
 
-    A part is omitted when its fact is absent; nothing is invented. The
-    denominator is the configured world size, the numerator is observed.
-    """
-    parts = []
-    expected = int(ctx.get("world_size") or 0)
+    expected = ctx.get("world_size")
     reporting = ctx.get("ranks_reporting")
-    if reporting is not None and expected:
-        parts.append(f"ranks {int(reporting)}/{expected} reporting")
-    elif reporting is not None:
-        parts.append(f"ranks {int(reporting)} reporting")
+    if reporting is not None:
+        count = f"{reporting:,}"
+        if expected:
+            count += f" / {expected:,}"
+        unit = "rank" if (expected or reporting) == 1 else "ranks"
+        fields["reporting"] = f"{count} {unit}"
+        if expected and reporting != expected:
+            fields["execution"] = f"{reporting:,}/{expected:,} ranks reporting"
+        elif expected:
+            fields["execution"] = (
+                "Single process" if expected == 1 else f"{expected:,} ranks"
+            )
+
+    strategy = strategy_token(ctx.get("training_strategy"))
+    if strategy:
+        fields["execution"] = " · ".join(
+            filter(None, (fields.get("execution"), strategy))
+        )
+
     gpus = ctx.get("gpus_observed")
     if gpus is None:
         gpus = ctx.get("gpu_count")
-    gpus = int(gpus or 0)
     if gpus:
-        parts.append(f"{gpus} GPU{'s' if gpus != 1 else ''} observed")
-    nodes = ctx.get("node_count")
-    if nodes:
-        parts.append(f"{int(nodes)} node{'s' if int(nodes) != 1 else ''}")
+        fields["gpus"] = f"{gpus:,}"
+
+    step = ctx.get("latest_shared_step")
+    if step is not None:
+        fields["step"] = f"Step {step:,}"
     first = ctx.get("first_data_ts")
     last = ctx.get("last_data_ts")
     if first is not None and last is not None and last >= first:
-        parts.append(format_elapsed(float(last) - float(first)))
-    return " · ".join(parts)
+        fields["elapsed"] = format_elapsed(float(last) - float(first))
+    return fields
 
 
 def abbreviate_path(path: str, keep: int = 3) -> str:
@@ -260,27 +263,95 @@ def run_name_label(identity: Dict[str, str]) -> Tuple[str, bool]:
 
 
 class StaleProxy:
-    """Show the display-loop staleness chip only when there is text."""
+    """Let a stalled display loop take precedence over sample freshness."""
 
-    def __init__(self, label) -> None:
-        self._label = label
+    def __init__(self, header) -> None:
+        self._header = header
+        self._text = ""
 
     @property
     def text(self):
-        return self._label.text
+        return self._text
 
     @text.setter
     def text(self, value) -> None:
-        self._label.text = value or ""
-        self._label.style(f"display:{'inline-block' if value else 'none'};")
+        if bool(value) != bool(self._text):
+            if value:
+                self._header.classes(add="tml-delayed")
+            else:
+                self._header.classes(remove="tml-delayed")
+        self._text = value
 
 
-_MONO = "font-family:var(--mono);"
+# Fixed paths only. Run data is always rendered by text labels.
+_ICONS = {
+    "nodes": (
+        "M4 3h16q1 0 1 1v5q0 1-1 1H4q-1 0-1-1V4q0-1 1-1z"
+        "M4 14h16q1 0 1 1v5q0 1-1 1H4q-1 0-1-1v-5q0-1 1-1zM6 6.5h.2M6 17.5h.2"
+    ),
+    "execution": "M2 7 12 2l10 5-10 5z M2 12l10 5 10-5 M2 17l10 5 10-5",
+    "step": "M3 18h6v-6h6V6h6",
+    "elapsed": "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0 M12 7v5l3 2",
+}
 
 
-# The strip shares its row with Diagnostics, so a long run name, script name
-# or path breaks inside the card instead of widening it past the page.
-_WRAP = "overflow-wrap:anywhere; min-width:0;"
+def _build_run_details(
+    identity: Dict[str, str], cards: Dict[str, Any], long_name: str
+) -> None:
+    """Build the disclosure once so a refresh keeps the user's open state."""
+    button = cards["button"]
+    script = identity.get("script_name")
+    artifact = identity.get("artifact_path")
+    with ui.element("div").classes("tml-details") as panel:
+        # None reserves a row for live data. Omit empty manifest fields.
+        for key, title, value in (
+            ("profile", "Profile", identity.get("profile") or "run"),
+            ("name", "Run name", long_name),
+            ("age", "Last sample", None),
+            ("reporting", "Reporting", None),
+            ("gpus", "GPUs observed", None),
+            ("script", "Script", script or ""),
+        ):
+            if value == "":
+                continue
+            with ui.element("div").classes("tml-detail") as row:
+                ui.label(title)
+                label = ui.label(value or "")
+                if value is None:
+                    cards["fields"][key] = (row, label)
+                    row.visible = False
+                elif key == "script":
+                    label.classes("tml-file")
+
+        if artifact:
+            with ui.element("div").classes("tml-detail"):
+                ui.label("Summary")
+                with ui.element("button").classes("tml-file") as copy:
+                    copy.props('aria-label="Copy summary path"')
+                    ui.label(abbreviate_path(artifact))
+                copy.tooltip(f"{artifact}  (click to copy)")
+
+                async def _copy_path() -> None:
+                    try:
+                        await ui.run_javascript(
+                            f"navigator.clipboard.writeText({json.dumps(artifact)})"
+                        )
+                        ui.notify("Path copied", type="positive", timeout=1500)
+                    except Exception:
+                        ui.notify("Could not copy path", type="warning")
+
+                copy.on("click", _copy_path)
+
+    def set_expanded(expanded: bool) -> None:
+        panel.visible = expanded
+        button.props(f"aria-expanded={str(expanded).lower()}")
+
+    set_expanded(False)
+    button.props(f"aria-controls=c{panel.id}")
+    button.on("click", lambda: set_expanded(not panel.visible))
+    cards["set_expanded"] = set_expanded
+    cards["has_details"] = bool(script or artifact or long_name)
+    button.visible = cards["has_details"]
 
 
 def build_context_section(
@@ -290,78 +361,67 @@ def build_context_section(
     show_layers: bool = False,
     sampler_interval_s: Optional[float] = None,
 ) -> Dict[str, Any]:
-    """Lay out the strip; returns the widgets ``update_context_section`` fills."""
+    """Build the top bar, run heading and metadata widgets."""
+    profile = identity.get("profile") or "run"
+    name, muted = run_name_label(identity)
+    long_name = name if len(name) > 30 else ""
     cards: Dict[str, Any] = {
-        "live_threshold_s": live_threshold_s(sampler_interval_s)
+        "live_threshold_s": live_threshold_s(sampler_interval_s),
+        "fields": {},
     }
-    with (
-        ui.element("div")
-        .classes("glass reveal w-full")
-        .style("padding:14px 22px;")
-    ):
-        with (
-            ui.row()
-            .classes("w-full items-center")
-            .style("gap:14px; flex-wrap:wrap;")
-        ):
-            with ui.row().style("gap:0; align-items:baseline;"):
-                ui.label("Trace").classes("wm-trace")
-                ui.label("ML").classes("wm-ml")
-            ui.label(identity.get("profile") or "run").classes("eyebrow")
-            name, muted = run_name_label(identity)
-            cards["run_name"] = ui.label(name).style(
-                f"font-family:var(--sans); font-size:var(--text-run); {_WRAP}"
-                + (
-                    "font-style:italic; color:var(--muted);"
-                    if muted
-                    else "font-weight:600; color:var(--ink);"
-                )
-            )
-            cards["strategy"] = (
-                ui.label("").classes("eyebrow").style("display:none;")
-            )
-            if show_layers:
-                ui.link("layers", "/layers").style(
-                    f"{_MONO} font-size:var(--text-xs); color:var(--orange-strong); "
-                    "text-decoration:none;"
-                )
-            ui.element("div").style("flex:1;")
-            stale = ui.label("").classes("staleband").style("display:none;")
-            register_staleness(StaleProxy(stale))
-            with ui.row().classes("items-center").style("gap:7px;"):
-                cards["dot"] = ui.element("div").classes("livedot")
-                cards["liveness"] = ui.label("waiting for data").style(
-                    "font-family:var(--sans); font-size:var(--text-sm); color:var(--muted); "
-                    "font-weight:500;"
-                )
-        cards["coverage"] = ui.label("").style(
-            "font-family:var(--sans); font-size:var(--text-sm); color:var(--muted); margin-top:6px;"
-        )
-        script = identity.get("script_name") or ""
-        cards["script"] = ui.label(script).style(
-            f"{_MONO} font-size:var(--text-xs); color:var(--ink); margin-top:2px; {_WRAP}"
-            f"display:{'block' if script else 'none'};"
-        )
-        artifact = identity.get("artifact_path") or ""
-        cards["artifact"] = ui.label(abbreviate_path(artifact)).style(
-            f"{_MONO} font-size:var(--text-xs); color:var(--muted); margin-top:2px; {_WRAP}"
-            f"cursor:{'copy' if artifact else 'default'}; "
-            f"display:{'block' if artifact else 'none'};"
-        )
-        if artifact:
-            cards["artifact"].tooltip(f"{artifact}  (click to copy)")
+    with ui.element("header").classes("tml-header w-full") as header:
+        register_staleness(StaleProxy(header))
+        with ui.element("div").classes("tml-bar"):
+            with ui.element("div").classes("tml-wrap tml-toolbar"):
+                with ui.element("div").classes("tml-brand"):
+                    ui.label("Trace")
+                    ui.label("ML")
+                with ui.element("div").classes("tml-actions"):
+                    if profile != "run":
+                        ui.label(profile.capitalize())
+                    if show_layers:
+                        ui.link("Layers", "/layers").classes("tml-action")
+                    with ui.element("button").classes("tml-action") as button:
+                        ui.label("Run details")
+                    cards["button"] = button
 
-            def _copy_path(_event=None, _path=artifact) -> None:
-                try:
-                    ui.run_javascript(
-                        "navigator.clipboard.writeText("
-                        f"{json.dumps(_path)})"
-                    )
-                    ui.notify("path copied", type="positive", timeout=1500)
-                except Exception:
-                    pass  # copy is a convenience; never break the page
+        with ui.element("div").classes("tml-wrap"):
+            with ui.element("div").classes("tml-heading"):
+                title = ui.label(name).classes("tml-name")
+                title.props("role=heading aria-level=1")
+                if muted:
+                    title.classes("tml-muted")
+                elif long_name:
+                    title.tooltip(name)
+                cards["liveness"] = ui.label("Waiting for data").classes(
+                    "tml-status"
+                )
+                ui.label("Dashboard delayed").classes("tml-status tml-delay")
 
-            cards["artifact"].on("click", _copy_path)
+            with ui.element("div").classes("tml-meta"):
+                for key, path in _ICONS.items():
+                    if profile == "watch" and key in ("step", "execution"):
+                        continue
+                    with ui.element("div").classes(
+                        f"tml-fact tml-{key}"
+                    ) as row:
+                        ui.html(
+                            '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" '
+                            'stroke-width="1.8" stroke-linecap="round" '
+                            'stroke-linejoin="round" aria-hidden="true">'
+                            f'<path d="{path}"/></svg>',
+                            sanitize=False,
+                        )
+                        cards["fields"][key] = (row, ui.label())
+                        row.visible = False
+                        if key == "step":
+                            row.tooltip("Latest step shared by all ranks")
+                        elif key == "elapsed":
+                            row.tooltip(
+                                "Time between the oldest and newest retained samples"
+                            )
+            _build_run_details(identity, cards, long_name)
+    cards["on_error"] = lambda: _render_header(cards, "unavailable", {})
     return cards
 
 
@@ -371,31 +431,64 @@ def update_context_section(
     *,
     now: Optional[float] = None,
 ) -> None:
-    """Fill strategy, coverage, and liveness from the CONTEXT payload."""
-    ctx = payload if isinstance(payload, dict) else None
-    if not ctx or not (set(ctx) & _CONTEXT_KEYS):
-        # Not a context payload (a LayoutError, an empty dict, or another
-        # layout's shape): leave the strip as it is rather than blank it.
+    """Update only the values and visibility of the header fields."""
+    if not isinstance(payload, dict) or not _CONTEXT_KEYS.intersection(
+        payload
+    ):
         return
 
-    strategy = strategy_token(ctx.get("training_strategy"))
-    cards["strategy"].text = strategy
-    cards["strategy"].style(
-        f"display:{'inline-block' if strategy else 'none'};"
+    fields = format_coverage(payload)
+    last = payload.get("last_data_ts")
+    age = (
+        None
+        if last is None
+        else (now if now is not None else time.time()) - last
+    )
+    state = format_liveness(age, cards["live_threshold_s"])
+    if state == "stale" and age is not None:
+        fields["age"] = f"{format_elapsed(age)} ago"
+
+    expected = payload.get("world_size")
+    reporting = payload.get("ranks_reporting")
+    partial = (
+        bool(expected) and reporting is not None and reporting != expected
+    )
+    _render_header(cards, state, fields, partial=partial)
+
+
+def _render_header(
+    cards: Dict[str, Any],
+    state: str,
+    fields: Dict[str, str],
+    *,
+    partial: bool = False,
+) -> None:
+    """Replace all live fields together, preserving the run's static details."""
+    status = cards["liveness"]
+    status.text = (
+        "Waiting for data" if state == "no data" else state.capitalize()
+    )
+    status.classes(
+        replace=(
+            f"tml-status tml-{state}"
+            if state in ("live", "stale")
+            else "tml-status"
+        )
     )
 
-    cards["coverage"].text = format_coverage(ctx)
+    for key, (row, label) in cards["fields"].items():
+        label.text = fields.get(key, "")
+        row.visible = bool(label.text)
+        if key == "execution":
+            if partial:
+                row.classes(add="tml-missing")
+            else:
+                row.classes(remove="tml-missing")
 
-    last = ctx.get("last_data_ts")
-    age = None
-    if last is not None:
-        age = (now if now is not None else time.time()) - float(last)
-    word, detail = format_liveness(age, cards.get("live_threshold_s"))
-    live = word == "live"
-    color = "#16a34a" if live else "#dc2626"
-    cards["liveness"].text = f"{word} · {detail}" if detail else word
-    cards["liveness"].style(f"color:{color};")
-    cards["dot"].style(
-        f"background:{color}; "
-        f"animation:{'tml-pulse 2.4s infinite' if live else 'none'};"
+    button = cards["button"]
+    has_details = cards["has_details"] or any(
+        key in fields for key in ("reporting", "gpus", "age")
     )
+    if button.visible and not has_details:
+        cards["set_expanded"](False)
+    button.visible = has_details

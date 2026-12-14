@@ -16,12 +16,18 @@ import pytest
 
 pytest.importorskip("nicegui")
 
-from tests.step_time.factories import live_result_from_window  # noqa: E402
+from tests.step_time.factories import (  # noqa: E402
+    live_result_from_window,
+    summary_step_events,
+    window_from_events,
+)
 from traceml_ai.aggregator.display_drivers.nicegui import (  # noqa: E402
     LayoutError,
     NiceGUIDisplayDriver,
+    _latest_shared_step,
 )
 from traceml_ai.aggregator.display_drivers.layout import (  # noqa: E402
+    CONTEXT_LAYOUT,
     MODEL_COMBINED_LAYOUT,
     MODEL_DIAGNOSTICS_LAYOUT,
 )
@@ -217,7 +223,7 @@ def _render_main_page(monkeypatch: pytest.MonkeyPatch, profile: str):
 
 
 @pytest.mark.parametrize("profile", ("run", "deep"))
-def test_diagnostics_shares_the_top_row_with_run_information(
+def test_diagnostics_follows_the_full_width_header(
     monkeypatch: pytest.MonkeyPatch, profile: str
 ) -> None:
     from traceml_ai.aggregator.display_drivers.nicegui_sections import pages
@@ -226,12 +232,9 @@ def test_diagnostics_shares_the_top_row_with_run_information(
     names = [name for name, _row in placed]
     rows = dict(placed)
 
-    # Run information, then Diagnostics, in one row: left and right on a
-    # wide page, stacked in that order on a narrow one. Diagnostics is built
-    # once, and no longer beside Step Memory.
     assert names[:2] == ["context", "model_diagnostics"]
     assert names.count("model_diagnostics") == 1
-    assert rows["context"] == rows["model_diagnostics"]
+    assert rows["context"] != rows["model_diagnostics"]
     assert rows["step_memory"] != rows["model_diagnostics"]
     assert sum(row == rows["step_memory"] for _n, row in placed) == 1
     assert names[2:] == ["model_combined", "system", "process", "step_memory"]
@@ -250,6 +253,9 @@ def test_watch_keeps_run_information_alone_in_the_top_row(
 
     assert "model_diagnostics" not in names
     assert MODEL_DIAGNOSTICS_LAYOUT not in subscribed
+    header, _ = subscribed[CONTEXT_LAYOUT]
+    assert "step" not in header["fields"]
+    assert "execution" not in header["fields"]
     assert sum(row == rows["context"] for _n, row in placed) == 1
 
 
@@ -287,10 +293,15 @@ def test_dashboard_tick_fans_out_one_step_time_result(
     monkeypatch: pytest.MonkeyPatch,
     freshness: LiveStepTimeFreshness,
 ) -> None:
-    """The hero and rail share one result in every freshness state."""
+    """Only a successful read can supply progress to the header."""
     driver = _driver()
+    context = {"world_size": 2, "ranks_reporting": 2}
+    event = summary_step_events(input_wait_gpu=None, steps=1)[0]
+    window = window_from_events(
+        {0: {997: event, 1000: event}, 1: {997: event}}, max_rows=100
+    )
     result = live_result_from_window(
-        StepTimeWindow(),
+        window,
         freshness=freshness,
     )
     refreshes: list[object] = []
@@ -313,10 +324,13 @@ def test_dashboard_tick_fans_out_one_step_time_result(
         render_diagnostics,
     )
     for renderer in driver._renderers:
+        payload = (
+            context if renderer.layout_section_name == CONTEXT_LAYOUT else {}
+        )
         monkeypatch.setattr(
             renderer,
             "get_dashboard_renderable",
-            lambda: {},
+            lambda data=payload: data,
         )
 
     driver._ui_ready = True
@@ -326,6 +340,24 @@ def test_dashboard_tick_fans_out_one_step_time_result(
     assert diagnostics_inputs == [result]
     assert driver.latest_data[MODEL_COMBINED_LAYOUT] is result
     assert driver.latest_data[MODEL_DIAGNOSTICS_LAYOUT] == {"items": []}
+    progress = driver.latest_data[CONTEXT_LAYOUT]["latest_shared_step"]
+    assert progress == (997 if freshness == "live" else None)
+    assert "latest_shared_step" not in context
+
+
+def test_progress_requires_both_reporting_and_timing_for_every_rank() -> None:
+    event = summary_step_events(input_wait_gpu=None, steps=1)[0]
+    context = {"world_size": 2, "ranks_reporting": 2}
+    for ranks, reporting in [((0,), 2), ((0, 2), 2), ((0, 1), 1)]:
+        window = window_from_events(
+            {rank: {1000: event} for rank in ranks}, max_rows=100
+        )
+        context["ranks_reporting"] = reporting
+        assert (
+            _latest_shared_step(context, live_result_from_window(window))
+            is None
+        )
+    assert _latest_shared_step(context, LayoutError("read failed")) is None
 
 
 def test_diagnostics_failure_does_not_hide_shared_step_time(
