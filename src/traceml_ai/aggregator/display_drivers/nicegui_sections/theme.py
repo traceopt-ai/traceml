@@ -5,13 +5,11 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """
-TraceOpt design-system theme for the NiceGUI dashboard (PR2 revamp).
+Shared theme for the NiceGUI dashboard.
 
-Adopts the shared brand contract (traceopt_website/DESIGN.md,
-traceopt-design-system-2026-06-05): light, warm-white, glass surfaces, orange
-accent, Geist + Geist Mono. Single source of truth for the dashboard's chrome.
-Functional severity colors are kept as-is (they encode meaning), not
-re-hued.
+Solid white cards sit on a neutral background. The dashboard uses the
+TraceOpt orange accent, Geist and Geist Mono. Severity colors carry
+diagnostic meaning independently of the brand palette.
 
 This module owns styling tokens, font registration, and shared dashboard
 markup. Chart construction lives in ``charting``; value formatting lives in
@@ -23,8 +21,10 @@ from __future__ import annotations
 import os
 from typing import Any
 
-# --- Brand chrome tokens (DESIGN.md) -------------------------------------
-BG = "#fffdfa"
+# --- Dashboard colors ----------------------------------------------------
+BG = "#f6f8fb"
+CARD_BG = "#ffffff"
+CARD_BORDER = "#dfe5ec"
 INK = "#1f2937"
 MUTED = "#6b7280"
 ORANGE = "#FF8C00"
@@ -76,23 +76,12 @@ def head_html() -> str:
 html,body,.nicegui-content{{padding:0!important;margin:0!important;width:100%!important;max-width:100%!important;}}
 body{{
   font-family:var(--sans); color:var(--ink); min-height:100vh; background-color:var(--bg);
-  background-image:
-    radial-gradient(rgba(17,24,39,0.032) 1px, transparent 1px),
-    radial-gradient(1000px 520px at 5% -12%, rgba(255,160,30,0.26), transparent 56%),
-    radial-gradient(820px 560px at 104% -4%, rgba(255,120,0,0.15), transparent 52%),
-    radial-gradient(900px 640px at 60% 118%, rgba(255,170,60,0.13), transparent 60%);
-  background-size:24px 24px,100% 100%,100% 100%,100% 100%; background-attachment:fixed;
 }}
-/* edge-lit glass: dark hairline OUTER border + inset top lip + grounded base + 3-layer shadow */
 .glass{{
-  background:linear-gradient(177deg, rgba(255,255,255,0.80), rgba(255,255,255,0.58));
-  backdrop-filter:blur(26px) saturate(155%); -webkit-backdrop-filter:blur(26px) saturate(155%);
-  border:1px solid {BORDER}; border-radius:20px;
-  box-shadow:inset 0 1px 0 rgba(255,255,255,0.68), inset 0 -1px 0 rgba(17,24,39,0.04),
-    0 1px 2px rgba(17,24,39,0.05), 0 10px 24px rgba(17,24,39,0.06), 0 26px 54px rgba(17,24,39,0.05);
-  transition:box-shadow .3s ease, transform .3s ease;
+  background:{CARD_BG};
+  border:1px solid {CARD_BORDER}; border-radius:14px;
+  box-shadow:0 2px 4px rgba(23,41,69,0.016), 0 1px 2px rgba(23,41,69,0.012);
 }}
-.glass:hover{{box-shadow:inset 0 1px 0 rgba(255,255,255,0.8), 0 16px 36px rgba(17,24,39,0.10), 0 34px 70px rgba(17,24,39,0.07); transform:translateY(-2px);}}
 .eyebrow{{font-family:var(--mono); font-style:italic; font-size:12px; color:var(--orange-strong); background:var(--tint); border:1px solid var(--ring); padding:3px 11px; border-radius:999px;}}
 .wm-trace{{font-family:var(--sans); font-weight:700; font-size:25px; color:var(--ink); letter-spacing:-.015em;}}
 .wm-ml{{font-family:var(--sans); font-weight:700; font-size:25px; color:var(--orange); letter-spacing:-.015em;}}
@@ -123,8 +112,11 @@ body{{
 .tilerow.tml-tiles-2{{grid-template-columns:repeat(2,minmax(0,1fr));}}
 @media (max-width:1180px){{.tilerow{{grid-template-columns:repeat(2,minmax(0,1fr));}}}}
 @media (max-width:560px){{.tilerow,.tilerow.tml-tiles-2{{grid-template-columns:minmax(0,1fr);}}}}
-.kpi{{position:relative; background:rgba(255,255,255,0.4); border:1px solid rgba(17,24,39,0.08); border-radius:13px; padding:11px 13px 10px; min-width:118px; transition:background .2s, transform .2s, box-shadow .2s;}}
-.kpi:hover{{background:rgba(255,255,255,0.72); transform:translateY(-2px); box-shadow:0 8px 20px rgba(17,24,39,0.07);}}
+.kpi{{
+  position:relative; background:{CARD_BG};
+  border:1px solid {CARD_BORDER}; border-radius:12px;
+  padding:11px 13px 10px; min-width:118px;
+}}
 .kpi::before{{content:''; position:absolute; left:0; top:0; height:100%; width:3px; background:var(--acc,var(--orange)); opacity:.85;}}
 .klab{{font-family:var(--mono); font-size:10px; letter-spacing:.09em; text-transform:uppercase; color:var(--orange-strong); font-weight:600;}}
 .kq{{display:block; margin-top:2px; text-transform:none; letter-spacing:0; color:var(--muted); font-weight:500; font-size:9px;}}
