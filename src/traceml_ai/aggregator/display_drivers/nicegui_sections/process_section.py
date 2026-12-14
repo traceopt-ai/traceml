@@ -50,8 +50,6 @@ from .formatting import (
     num,
 )
 
-_MONO = "font-family:var(--mono);"
-
 # The smallest range the memory graph draws, in GiB. A steady trainer moves
 # by kilobytes, and an axis fitted to that printed "0.586 GiB" on all three
 # ticks. A hundredth of a GiB is below any movement worth reading here.
@@ -179,9 +177,7 @@ def build_process_section() -> Dict[str, Any]:
                 panel[f"{key}_tip"] = ui.tooltip("")
             with section:
                 panel[f"{key}_sub"] = (
-                    ui.label("")
-                    .classes("cmeta")
-                    .style("font-size:10px; display:none;")
+                    ui.label("").classes("cmeta").style("display:none;")
                 )
                 panel[f"{key}_chart"] = ui.echart(
                     charting.multi_line_options(unit)
@@ -194,7 +190,9 @@ def build_process_section() -> Dict[str, Any]:
         )
         panel["rows"] = expansion
         with expansion:
-            panel["rows_html"] = ui.html("", sanitize=False).classes("w-full")
+            panel["rows_html"] = ui.html("", sanitize=False).classes(
+                "w-full overflow-x-auto"
+            )
         panel["_was_open"] = False
         panel["_signature"] = None
     panel["card"] = card
@@ -239,9 +237,8 @@ def _section(heading: str, *, hidden: bool = False) -> Tuple[Any, Any, Any]:
             .classes("w-full items-center no-wrap")
             .style("gap:6px; min-width:0;")
         ):
-            title = ui.label(heading).style(
-                f"{_MONO} font-size:12px; font-weight:700; "
-                "white-space:nowrap;"
+            title = ui.label(heading).classes(
+                "tml-exp-title whitespace-nowrap"
             )
             ui.label("·").classes("cmeta")
             hint = (

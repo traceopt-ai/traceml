@@ -76,7 +76,7 @@ def build_model_diagnostics_section(
             overall = ui.label("").classes("sevpill")
         body = ui.html("", sanitize=False).classes("w-full")
         hint = ui.label("Waiting for diagnostics").style(
-            "font-family:var(--mono); font-size:11px; color:var(--muted); "
+            "font-family:var(--sans); font-size:var(--text-sm); color:var(--muted); "
             "font-style:italic; padding-top:6px;"
         )
     return {"overall": overall, "body": body, "hint": hint}
@@ -157,13 +157,13 @@ def _row_html(item: Dict[str, Any]) -> str:
     action = _line_text(item.get("action"))
     note = _line_text(item.get("note"))
     action_html = (
-        f"<div style='font-family:var(--sans); font-size:12px; font-weight:500; "
+        f"<div style='font-family:var(--sans); font-size:var(--text-base); font-weight:500; "
         f"color:{theme.INK}; line-height:1.4; margin-top:4px;'>Next: {action}</div>"
         if action
         else ""
     )
     note_html = (
-        f"<div style='font-family:var(--sans); font-size:11px; "
+        f"<div style='font-family:var(--sans); font-size:var(--text-sm); "
         f"color:{theme.MUTED}; line-height:1.4; margin-top:3px;'>{note}</div>"
         if note
         else ""
@@ -172,7 +172,7 @@ def _row_html(item: Dict[str, Any]) -> str:
     col = theme.SEV.get(sev, theme.SEV["neutral"])
     conf = str(item.get("confidence_label", "") or "").strip()
     conf_html = (
-        f"<span style='font-family:var(--mono); font-size:9.5px; font-weight:600; "
+        f"<span style='font-family:var(--sans); font-size:var(--text-xs); font-weight:600; "
         f"text-transform:uppercase; color:{theme.MUTED};'>{html.escape(conf)}</span>"
         if conf
         else ""
@@ -183,10 +183,10 @@ def _row_html(item: Dict[str, Any]) -> str:
         f"<div class='diagdot' style='background:{col};'></div>"
         f"<div style='flex:1; min-width:0;'>"
         f"<div style='display:flex; justify-content:space-between; align-items:center; gap:8px;'>"
-        f"<span style='font-family:var(--sans); font-size:13px; font-weight:600; color:{theme.INK};'>{html.escape(source)}</span>"
+        f"<span style='font-family:var(--sans); font-size:var(--text-md); font-weight:600; color:{theme.INK};'>{html.escape(source)}</span>"
         f"{conf_html}</div>"
-        f"<div style='font-family:var(--mono); font-size:10px; font-weight:600; letter-spacing:.05em; color:{col}; margin-top:2px;'>{html.escape(status)}</div>"
-        f"<div style='font-family:var(--sans); font-size:12px; color:#4b5563; line-height:1.4; margin-top:3px;'>{reason}</div>"
+        f"<div style='font-family:var(--sans); font-size:var(--text-xs); font-weight:600; letter-spacing:.05em; color:{col}; margin-top:2px;'>{html.escape(status)}</div>"
+        f"<div style='font-family:var(--sans); font-size:var(--text-base); color:#4b5563; line-height:1.4; margin-top:3px;'>{reason}</div>"
         f"{action_html}{note_html}"
         f"{ev}</div></div>"
     )
@@ -211,7 +211,7 @@ def _evidence_html(value: Any) -> str:
         if raw is None or str(raw).strip() == "":
             continue
         parts.append(
-            f"<span style='font-family:var(--mono); font-size:10px; color:{theme.MUTED}; "
+            f"<span style='font-family:var(--sans); font-size:var(--text-xs); color:{theme.MUTED}; "
             f"background:rgba(17,24,39,0.04); padding:1px 6px; border-radius:6px;'>"
             f"{html.escape(key)} {html.escape(str(raw).strip())}</span>"
         )

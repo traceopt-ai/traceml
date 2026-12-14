@@ -68,6 +68,8 @@ def head_html() -> str:
 @font-face{{font-family:'Geist Mono';font-style:normal;font-weight:100 900;
   src:url('{_FONT_ROUTE}/GeistMono.woff2') format('woff2');font-display:swap;}}
 :root{{
+  --text-xs:12px; --text-sm:13px; --text-base:14px;
+  --text-md:15px; --text-run:16px; --text-lg:17px; --text-metric:24px;
   --bg:{BG}; --ink:{INK}; --muted:{MUTED}; --orange:{ORANGE};
   --orange-strong:{ORANGE_STRONG}; --tint:rgba(255,140,0,0.10); --ring:rgba(255,140,0,0.20);
   --sans:'Geist',-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;
@@ -92,17 +94,17 @@ body{{
 @keyframes tml-rise{{from{{opacity:0;transform:translateY(18px);}}to{{opacity:1;transform:none;}}}}
 .reveal{{animation:tml-rise .7s cubic-bezier(.2,.7,.2,1) both;}}
 .d1{{animation-delay:.07s;}} .d2{{animation-delay:.13s;}} .d3{{animation-delay:.19s;}} .d4{{animation-delay:.25s;}}
-.ctitle{{font-family:var(--sans); font-weight:600; font-size:17px; color:var(--ink);}}
-.cmeta{{font-family:var(--mono); font-size:11px; color:var(--muted);}}
+.ctitle{{font-family:var(--sans); font-weight:600; font-size:var(--text-lg); color:var(--ink);}}
+.cmeta{{font-family:var(--sans); font-size:var(--text-sm); color:var(--muted);}}
 /* Step Time card: summary and numeric phase tree */
-.tml-tree{{width:100%; border-collapse:collapse; font-family:var(--mono); font-size:12px; color:var(--ink); font-variant-numeric:tabular-nums;}}
-.tml-tree th{{font-size:9.5px; font-weight:500; letter-spacing:.06em; text-transform:uppercase; color:var(--muted); padding:2px 0 4px; white-space:nowrap;}}
-.tml-tree td{{padding:2px 0; white-space:pre;}}
+.tml-tree{{width:100%; border-collapse:collapse; font-family:var(--mono); font-size:var(--text-base); color:var(--ink); font-variant-numeric:tabular-nums;}}
+.tml-tree th{{font-size:var(--text-xs); font-weight:500; letter-spacing:.06em; text-transform:uppercase; color:var(--muted); padding:2px 0 4px; white-space:nowrap;}}
+.tml-tree td{{padding:3px 0; white-space:pre;}}
 /* Fixed numeric columns line up the summary and the tree. */
 .tml-tree .tml-num{{text-align:right; padding-left:10px; width:7.5em;}}
-.tml-tree-title{{font-family:var(--mono); font-size:11px; color:var(--muted); margin:16px 0 6px;}}
-.tml-tree-note{{font-family:var(--mono); font-size:11px; color:var(--muted); margin-top:8px;}}
-.sevpill{{font-family:var(--mono); font-size:10.5px; font-weight:600; padding:3px 9px; border-radius:999px; text-transform:uppercase; letter-spacing:.06em;}}
+.tml-tree-title{{font-family:var(--sans); font-size:var(--text-sm); color:var(--muted); margin:16px 0 6px;}}
+.tml-tree-note{{font-family:var(--sans); font-size:var(--text-sm); color:var(--muted); margin-top:8px;}}
+.sevpill{{font-family:var(--sans); font-size:var(--text-xs); font-weight:600; padding:3px 9px; border-radius:999px; text-transform:uppercase; letter-spacing:.06em;}}
 /* KPI tiles */
 /* Tile row: a grid, not a wrapping flex row. Four equal columns that
    become two equal columns when the card is narrow, so a tile can never
@@ -118,23 +120,25 @@ body{{
   padding:11px 13px 10px; min-width:118px;
 }}
 .kpi::before{{content:''; position:absolute; left:0; top:0; height:100%; width:3px; background:var(--acc,var(--orange)); opacity:.85;}}
-.klab{{font-family:var(--mono); font-size:10px; letter-spacing:.09em; text-transform:uppercase; color:var(--orange-strong); font-weight:600;}}
+.klab{{font-family:var(--sans); font-size:var(--text-xs); text-transform:uppercase; color:var(--muted); font-weight:600;}}
 .kq{{display:block; margin-top:2px; text-transform:none; letter-spacing:0; color:var(--muted); font-weight:500; font-size:9px;}}
-.kval{{font-family:var(--mono); font-size:19px; font-weight:600; color:var(--ink); font-variant-numeric:tabular-nums; margin-top:4px; line-height:1.1;}}
-.kunit{{font-size:0.62em; color:var(--muted); font-weight:500; margin-left:2px;}}
-.ksub{{font-family:var(--mono); font-size:10px; color:var(--muted); margin-top:2px; min-height:13px;}}
+.kval{{font-family:var(--sans); font-size:var(--text-metric); font-weight:600; color:var(--ink); font-variant-numeric:tabular-nums; margin-top:4px; line-height:1.2; letter-spacing:-.03em;}}
+/* Allow a break before the unit but keep totals such as "/ 141 GiB" together. */
+.kunit{{display:inline-block; font-size:var(--text-sm); letter-spacing:normal; white-space:nowrap; color:var(--muted); font-weight:500; margin-left:2px;}}
+.ksub{{font-family:var(--sans); font-size:var(--text-xs); color:var(--muted); margin-top:2px; min-height:13px;}}
 .diagrow{{display:flex; align-items:flex-start; gap:10px; padding:10px 0; border-top:1px solid rgba(17,24,39,0.07);}}
 .diagdot{{width:9px; height:9px; border-radius:999px; margin-top:5px; flex:none;}}
-.staleband{{font-family:var(--mono); font-size:11px; color:#b45309; background:rgba(239,108,0,0.10); border:1px solid rgba(239,108,0,0.22); padding:2px 9px; border-radius:999px;}}
+.staleband{{font-family:var(--sans); font-size:var(--text-xs); color:#b45309; background:rgba(239,108,0,0.10); border:1px solid rgba(239,108,0,0.22); padding:2px 9px; border-radius:999px;}}
 /* System block: estimator labels, per-GPU rows, disclosure header */
-.estlabel{{font-family:var(--mono); font-size:9.5px; letter-spacing:.06em; text-transform:uppercase; color:var(--muted);}}
-.tml-gpus{{width:100%; border-collapse:collapse; font-family:var(--mono); font-size:11px; color:var(--ink); font-variant-numeric:tabular-nums;}}
-.tml-gpus th{{font-size:9.5px; font-weight:500; letter-spacing:.06em; text-transform:uppercase; color:var(--muted); text-align:left; padding:4px 8px 5px;}}
-.tml-gpus td{{padding:4px 8px; border-top:1px solid rgba(17,24,39,0.07); white-space:nowrap;}}
+.estlabel{{font-family:var(--sans); font-size:var(--text-xs); letter-spacing:.06em; text-transform:uppercase; color:var(--muted);}}
+.tml-gpus{{width:100%; border-collapse:collapse; font-family:var(--sans); font-size:var(--text-sm); color:var(--ink); font-variant-numeric:tabular-nums;}}
+.tml-gpus th{{font-size:var(--text-xs); font-weight:500; text-transform:uppercase; color:var(--muted); text-align:left; padding:5px;}}
+.tml-gpus td{{padding:5px; border-top:1px solid rgba(17,24,39,0.07); white-space:nowrap;}}
 .tml-gpus td.tml-util{{font-weight:700;}}
 .tml-gpus tr.tml-mark td{{background:rgba(255,140,0,0.08);}}
 /* A rank that stopped reporting: kept in the table, dimmed, never coloured as a verdict. */
 .tml-gpus tr.tml-stale td{{color:var(--muted); opacity:.72;}}
+.tml-exp-title{{font-family:var(--sans); font-size:var(--text-sm); font-weight:600; color:var(--ink);}}
 .tml-exp .q-item{{padding:4px 2px; min-height:0;}}
 .tml-exp .q-expansion-item__content{{padding:0 0 4px;}}
 .tml-exp-flush .nicegui-expansion-content{{padding-left:0; padding-right:0;}}

@@ -139,7 +139,7 @@ def _mem_options() -> Dict[str, Any]:
         "color": [theme.ORANGE, theme.C_CPU],
         "grid": {
             "left": 4,
-            "right": 34,
+            "right": 76,  # Leave room for the peak label and its GiB unit.
             "top": 12,
             "bottom": 4,
             "containLabel": True,
@@ -211,9 +211,7 @@ def build_step_memory_section() -> Dict[str, Any]:
         chart = ui.echart(_mem_options()).style(
             "height:200px; width:100%; flex:1; min-height:160px;"
         )
-        hint = ui.label("").style(
-            "font-family:var(--mono); font-size:11px; color:var(--muted); text-align:center;"
-        )
+        hint = ui.label("").classes("cmeta text-center")
         with (
             ui.row()
             .classes("w-full")

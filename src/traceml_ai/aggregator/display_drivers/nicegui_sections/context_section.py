@@ -310,7 +310,7 @@ def build_context_section(
             ui.label(identity.get("profile") or "run").classes("eyebrow")
             name, muted = run_name_label(identity)
             cards["run_name"] = ui.label(name).style(
-                f"{_MONO} font-size:13px; {_WRAP}"
+                f"font-family:var(--sans); font-size:var(--text-run); {_WRAP}"
                 + (
                     "font-style:italic; color:var(--muted);"
                     if muted
@@ -322,7 +322,7 @@ def build_context_section(
             )
             if show_layers:
                 ui.link("layers", "/layers").style(
-                    f"{_MONO} font-size:12px; color:var(--orange-strong); "
+                    f"{_MONO} font-size:var(--text-xs); color:var(--orange-strong); "
                     "text-decoration:none;"
                 )
             ui.element("div").style("flex:1;")
@@ -331,20 +331,20 @@ def build_context_section(
             with ui.row().classes("items-center").style("gap:7px;"):
                 cards["dot"] = ui.element("div").classes("livedot")
                 cards["liveness"] = ui.label("waiting for data").style(
-                    f"{_MONO} font-size:11px; color:var(--muted); "
+                    "font-family:var(--sans); font-size:var(--text-sm); color:var(--muted); "
                     "font-weight:500;"
                 )
         cards["coverage"] = ui.label("").style(
-            f"{_MONO} font-size:11px; color:var(--muted); margin-top:6px;"
+            "font-family:var(--sans); font-size:var(--text-sm); color:var(--muted); margin-top:6px;"
         )
         script = identity.get("script_name") or ""
         cards["script"] = ui.label(script).style(
-            f"{_MONO} font-size:11px; color:var(--ink); margin-top:2px; {_WRAP}"
+            f"{_MONO} font-size:var(--text-xs); color:var(--ink); margin-top:2px; {_WRAP}"
             f"display:{'block' if script else 'none'};"
         )
         artifact = identity.get("artifact_path") or ""
         cards["artifact"] = ui.label(abbreviate_path(artifact)).style(
-            f"{_MONO} font-size:10px; color:var(--muted); margin-top:2px; {_WRAP}"
+            f"{_MONO} font-size:var(--text-xs); color:var(--muted); margin-top:2px; {_WRAP}"
             f"cursor:{'copy' if artifact else 'default'}; "
             f"display:{'block' if artifact else 'none'};"
         )

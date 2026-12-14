@@ -434,10 +434,7 @@ def _collapsible(
             .classes("w-full items-center")
             .style("gap:10px; min-width:0;")
         ):
-            ui.label(title).style(
-                f"{_MONO} font-size:11px; font-weight:600; "
-                "color:var(--ink);"
-            )
+            ui.label(title).classes("tml-exp-title")
             hint = ui.label(hint_text(False)).classes("cmeta")
     return exp, hint
 
@@ -537,7 +534,7 @@ def build_system_section() -> Dict[str, Any]:
                 ):
                     panel["cpu_value_name"] = ui.label("").classes("estlabel")
                     panel["cpu_value"] = ui.label("").style(
-                        f"{_MONO} font-size:13px; font-weight:600; "
+                        f"{_MONO} font-size:var(--text-sm); font-weight:600; "
                         "color:var(--ink);"
                     )
                     panel["cpu_value_tip"] = ui.tooltip("").props(
@@ -569,7 +566,7 @@ def build_system_section() -> Dict[str, Any]:
                 # edge like the CPU value, in place of GPU details.
                 ui.element("div").style("flex:1;")
                 panel["power_value"] = ui.label("").style(
-                    f"{_MONO} font-size:13px; font-weight:600; "
+                    f"{_MONO} font-size:var(--text-sm); font-weight:600; "
                     "color:var(--ink);"
                 )
             panel["power_chart"] = ui.echart(
@@ -578,7 +575,7 @@ def build_system_section() -> Dict[str, Any]:
             # Shown only in the waiting layout, at the chart's height, so a GPU
             # host's chart replaces it without moving anything below.
             panel["power_placeholder"] = ui.label("waiting for data").style(
-                f"{_MONO} font-size:11px; color:var(--muted); height:150px; "
+                "font-family:var(--sans); font-size:var(--text-sm); color:var(--muted); height:150px; "
                 "width:100%; display:none; align-items:center; "
                 "justify-content:center;"
             )
@@ -589,10 +586,12 @@ def build_system_section() -> Dict[str, Any]:
             hint_text=lambda is_open: _rows_hint(panel, is_open),
         )
         with exp:
-            panel["rows_html"] = ui.html("", sanitize=False).classes("w-full")
+            panel["rows_html"] = ui.html("", sanitize=False).classes(
+                "w-full overflow-x-auto"
+            )
         panel["rows"] = exp
         panel["rows_placeholder"] = ui.label("GPU details").style(
-            f"{_MONO} font-size:11px; color:var(--muted); margin-top:6px; "
+            "font-family:var(--sans); font-size:var(--text-sm); color:var(--muted); margin-top:6px; "
             "padding:4px 2px; display:none;"
         )
     return panel
