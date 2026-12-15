@@ -33,9 +33,11 @@ from traceml_ai.aggregator.display_drivers.layout import (  # noqa: E402
     SYSTEM_LAYOUT,
 )
 from traceml_ai.aggregator.display_drivers.nicegui import (  # noqa: E402
+    LayoutError,
     NiceGUIDisplayDriver,
 )
 from traceml_ai.aggregator.display_drivers.nicegui_sections.context_section import (  # noqa: E402,E501
+    build_context_section,
     update_context_section,
 )
 from traceml_ai.renderers.base_renderer import DashboardRenderer  # noqa: E402
@@ -121,25 +123,13 @@ def test_driver_feeds_context_layout_in_both_profiles(
 
 
 def test_update_context_section_consumes_the_context_payload() -> None:
-    class _Label:
-        def __init__(self) -> None:
-            self.text = ""
-            self.styles: list[str] = []
-
-        def style(self, value: str) -> "_Label":
-            self.styles.append(value)
-            return self
-
-    cards = {
-        "strategy": _Label(),
-        "coverage": _Label(),
-        "liveness": _Label(),
-        "dot": _Label(),
-        "live_threshold_s": 6.0,
-    }
+    cards = build_context_section({"run_name": "demo"}, lambda _: None)
+    step, number = cards["fields"]["step"]
+    _, execution = cards["fields"]["execution"]
     payload = {
         "world_size": 4,
-        "ranks_reporting": 3,
+        "ranks_reporting": 4,
+        "latest_shared_step": 997,
         "gpu_count": 4,
         "gpus_observed": 4,
         "node_count": 1,
@@ -148,12 +138,67 @@ def test_update_context_section_consumes_the_context_payload() -> None:
         "last_data_ts": 1146.0,
     }
     update_context_section(cards, payload, now=1147.0)
-    assert cards["strategy"].text == "DDP"
-    assert (
-        cards["coverage"].text
-        == "ranks 3/4 reporting · 4 GPUs observed · 1 node · 2m 26s"
-    )
-    assert cards["liveness"].text == "live"
+    assert execution.text == "4 ranks · DDP"
+    assert step.visible and number.text == "Step 997"
+    assert cards["liveness"].text == "Live"
+
+    # A missing rank clears the previous step on the same widgets.
+    payload.update(ranks_reporting=3, latest_shared_step=None)
+    update_context_section(cards, payload, now=1200.0)
+    assert not step.visible
+    assert execution.text == "3/4 ranks reporting · DDP"
+    assert cards["liveness"].text == "Stale · 54s"
+    assert cards["fields"]["age"][1].text == "54s"
     # A payload shaped like the old System rollups is ignored, not misread.
     update_context_section(cards, {"rollups": {"ctx": payload}})
-    assert cards["coverage"].text.startswith("ranks 3/4")
+    assert execution.text == "3/4 ranks reporting · DDP"
+
+    payload.update(
+        last_data_ts=1200.0, ranks_reporting=4, latest_shared_step=998
+    )
+    update_context_section(cards, payload, now=1201.0)
+    assert cards["liveness"].text == "Live"
+    assert not cards["fields"]["age"][0].visible
+    assert step.visible and number.text == "Step 998"
+
+
+@pytest.mark.parametrize(
+    "failure", [LayoutError("read failed"), {"last_data_ts": "invalid"}]
+)
+def test_header_clears_live_data_on_error_and_recovers(
+    tmp_path: Path, failure: object
+) -> None:
+    driver = _driver(tmp_path / "t.db", "run")
+    driver._ui_ready = True
+    cards = build_context_section(
+        {"run_name": "demo", "script_name": "train.py"}, lambda _: None
+    )
+    driver.subscribe_layout(
+        CONTEXT_LAYOUT,
+        cards,
+        lambda c, data: update_context_section(c, data, now=101.0),
+    )
+    status = cards["liveness"]
+    step, number = cards["fields"]["step"]
+    live = {
+        "last_data_ts": 100.0,
+        "ranks_reporting": 1,
+        "latest_shared_step": 7,
+    }
+    driver.latest_data = {CONTEXT_LAYOUT: live}
+    driver._ui_update_loop()
+    assert "tml-live" in status.classes and step.visible
+
+    driver.latest_data = {CONTEXT_LAYOUT: failure}
+    driver._ui_update_loop()
+    assert status.text == "Unavailable" and "tml-live" not in status.classes
+    assert all(
+        not row.visible and not label.text
+        for row, label in cards["fields"].values()
+    )
+    assert cards["button"].visible  # The script is still available.
+
+    driver.latest_data = {CONTEXT_LAYOUT: {**live, "latest_shared_step": 8}}
+    driver._ui_update_loop()
+    assert status.text == "Live" and "tml-live" in status.classes
+    assert step.visible and number.text == "Step 8"

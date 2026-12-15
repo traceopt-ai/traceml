@@ -42,40 +42,62 @@ def test_elapsed_formats() -> None:
 
 
 def test_liveness_is_derived_from_data_age() -> None:
-    assert format_liveness(None) == ("no data", "waiting for the first sample")
-    # Fresh data is just "live": a 2 s sampler would only cycle 0/1/2.
-    assert format_liveness(1.2) == ("live", "")
-    assert format_liveness(-0.5) == ("live", "")
-    assert format_liveness(4.9) == ("live", "")
-    assert format_liveness(47.0) == ("stale", "47s since last data")
+    assert format_liveness(None) == "no data"
+    assert format_liveness(1.2) == "live"
+    assert format_liveness(-0.5) == "live"
+    assert format_liveness(4.9) == "live"
+    assert format_liveness(47.0) == "stale"
 
 
-def test_coverage_line_reads_observed_over_configured() -> None:
+def test_header_calls_out_partial_reporting_and_groups_run_facts() -> None:
     ctx = {
         "world_size": 4,
         "ranks_reporting": 3,
         "gpu_count": 4,
         "node_count": 1,
+        "training_strategy": "ddp",
         "first_data_ts": 1000.0,
         "last_data_ts": 1146.0,
     }
-    assert (
-        format_coverage(ctx)
-        == "ranks 3/4 reporting · 4 GPUs observed · 1 node · 2m 26s"
-    )
+    assert format_coverage(ctx) == {
+        "nodes": "1 node",
+        "execution": "3/4 ranks reporting · DDP",
+        "elapsed": "2m 26s",
+        "reporting": "3 / 4 ranks",
+        "gpus": "4",
+    }
+    ctx.update(ranks_reporting=4, latest_shared_step=1000)
+    fields = format_coverage(ctx)
+    assert fields["execution"] == "4 ranks · DDP"
+    assert fields["step"] == "Step 1,000"
 
 
 def test_coverage_never_invents_a_missing_fact() -> None:
     # No process data at all: the funnel part is omitted rather than
     # printing world_size as if it were observed.
-    assert format_coverage({"world_size": 4, "gpu_count": 1}) == (
-        "1 GPU observed"
-    )
+    assert format_coverage({"world_size": 4, "gpu_count": 1}) == {"gpus": "1"}
     # Observed ranks but no configured world size: numerator only.
-    assert format_coverage({"ranks_reporting": 2, "node_count": 2}) == (
-        "ranks 2 reporting · 2 nodes"
-    )
-    assert format_coverage({}) == ""
+    assert format_coverage({"ranks_reporting": 2, "node_count": 2}) == {
+        "reporting": "2 ranks",
+        "nodes": "2 nodes",
+    }
+    assert format_coverage({}) == {}
+
+
+def test_cpu_header_keeps_recorded_step_zero() -> None:
+    assert format_coverage(
+        {
+            "world_size": 1,
+            "ranks_reporting": 1,
+            "latest_shared_step": 0,
+            "gpu_count": 0,
+            "training_strategy": "single_process",
+        }
+    ) == {
+        "execution": "Single process",
+        "step": "Step 0",
+        "reporting": "1 / 1 rank",
+    }
 
 
 def test_watch_profile_shows_no_step_sections() -> None:
@@ -283,13 +305,10 @@ def test_strip_threshold_is_the_shared_policy_at_configured_cadence() -> None:
             threshold == FreshnessPolicy.from_interval(interval).stale_after_s
         )
         # Exactly at the threshold is still live, as ``state_of`` has it.
-        assert format_liveness(threshold, threshold) == ("live", "")
+        assert format_liveness(threshold, threshold) == "live"
 
-    assert format_liveness(12.0, live_threshold_s(10.0)) == ("live", "")
-    assert format_liveness(31.0, live_threshold_s(10.0)) == (
-        "stale",
-        "31s since last data",
-    )
+    assert format_liveness(12.0, live_threshold_s(10.0)) == "live"
+    assert format_liveness(31.0, live_threshold_s(10.0)) == "stale"
 
 
 def test_coverage_prefers_gpus_observed_across_nodes() -> None:
@@ -300,7 +319,4 @@ def test_coverage_prefers_gpus_observed_across_nodes() -> None:
         "gpus_observed": 2,
         "node_count": 2,
     }
-    assert (
-        format_coverage(ctx)
-        == "ranks 2/2 reporting · 2 GPUs observed · 2 nodes"
-    )
+    assert format_coverage(ctx)["gpus"] == "2"

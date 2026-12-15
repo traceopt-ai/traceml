@@ -63,6 +63,7 @@ from nicegui import app, ui
 
 from traceml_ai.aggregator.display_drivers.base import BaseDisplayDriver
 from traceml_ai.aggregator.display_drivers.layout import (
+    CONTEXT_LAYOUT,
     MODEL_COMBINED_LAYOUT,
     MODEL_DIAGNOSTICS_LAYOUT,
 )
@@ -86,7 +87,10 @@ from traceml_ai.renderers.process.renderer import ProcessRenderer
 from traceml_ai.renderers.step_memory.renderer import StepMemoryRenderer
 from traceml_ai.renderers.system.renderer import SystemRenderer
 from traceml_ai.runtime.settings import TraceMLSettings
-from traceml_ai.step_time.pipeline import LiveStepTimeSession
+from traceml_ai.step_time.pipeline import (
+    LiveStepTimeResult,
+    LiveStepTimeSession,
+)
 
 # Max seconds start() waits to confirm the dashboard server is listening before
 # returning anyway. Training must never block on the dashboard (TRA-68).
@@ -188,8 +192,37 @@ class LayoutError:
     message: str
 
 
+def _latest_shared_step(context: Dict[str, Any], timing: Any) -> Optional[int]:
+    """Return the last aligned step only when every global rank is present."""
+    if (
+        not isinstance(timing, LiveStepTimeResult)
+        or timing.freshness != "live"
+    ):
+        return None
+    size = context.get("world_size")
+    if (
+        not isinstance(size, int)
+        or size <= 0
+        or context.get("ranks_reporting") != size
+    ):
+        return None
+
+    # The analyzer aligns ranks with timing rows. A process can be reporting
+    # system data before it has published its first timing row.
+    window = timing.analysis.window
+    if not window.steps or len(window.rank_facts) != size:
+        return None
+    if {r.global_rank for r in window.rank_facts} != set(range(size)):
+        return None
+    return window.steps[-1]
+
+
 def render_error(cards: Dict[str, Any], message: str) -> None:
-    """Write a short error message into every text-bearing card widget."""
+    """Let a section reset its own widgets, falling back to plain text."""
+    on_error = cards.get("on_error")
+    if callable(on_error):
+        on_error()
+        return
     text = f"⚠️ {message}"
     for widget in cards.values():
         if hasattr(widget, "text"):
@@ -258,7 +291,7 @@ class NiceGUIDisplayDriver(BaseDisplayDriver):
         # ---- Registration ----
         self._registered: bool = False
 
-        # ---- One Step Time refresh fans out to both model sections. ----
+        # ---- One Step Time refresh feeds the header and model sections. ----
         self._step_time_session = LiveStepTimeSession(
             db_path=self._settings.db_path
         )
@@ -647,6 +680,16 @@ class NiceGUIDisplayDriver(BaseDisplayDriver):
                 new_data[layout] = fn()
             except Exception as e:
                 new_data[layout] = LayoutError(str(e))
+
+        context = new_data.get(CONTEXT_LAYOUT)
+        if isinstance(context, dict) and self._settings.profile != "watch":
+            # Keep presentation-only progress out of the renderer's cache.
+            new_data[CONTEXT_LAYOUT] = {
+                **context,
+                "latest_shared_step": _latest_shared_step(
+                    context, new_data.get(MODEL_COMBINED_LAYOUT)
+                ),
+            }
 
         with self._latest_data_lock:
             self.latest_data = new_data
