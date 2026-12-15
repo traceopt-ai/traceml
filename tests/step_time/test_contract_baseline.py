@@ -564,19 +564,7 @@ def test_canonical_surface_values_share_one_step_time_contract(
         model_combined_section,
     )
 
-    class _Element:
-        def __init__(self) -> None:
-            self.content = ""
-            self.text = ""
-
-        def style(self, _value: str) -> "_Element":
-            return self
-
-    dashboard = {
-        "win": _Element(),
-        "tree": _Element(),
-        "_last_sig": None,
-    }
+    dashboard = model_combined_section.build_model_combined_section()
     model_combined_section.update_model_combined_section(dashboard, live)
     reference_rank = live.analysis.diagnosis.reference_rank
     assert reference_rank is not None

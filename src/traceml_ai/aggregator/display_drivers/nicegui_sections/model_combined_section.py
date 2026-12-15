@@ -1,4 +1,4 @@
-"""Step Time phase breakdown for the dashboard.
+"""Aligned Step Time history and phase breakdown for the dashboard.
 
 The tree reads the diagnostic reference rank's averages from the analysis
 window. Each phase share uses that rank's Step Time as its denominator.
@@ -6,12 +6,14 @@ window. Each phase share uses that rank's Step Time as its denominator.
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from nicegui import ui
 
 from traceml_ai.step_time.model import StepTimeValues, StepTimeWindow
 from traceml_ai.step_time.pipeline import LiveStepTimeResult
+
+from .charting import step_time_options
 
 # (tree prefix, label, canonical metric key). Compute is the sum of its three
 # children, so it appears once with them nested below it.
@@ -41,32 +43,80 @@ _ROW = (
 
 
 def build_model_combined_section() -> Dict[str, Any]:
-    card = ui.element("div").classes("glass reveal")
-    card.style(
-        "padding:22px 24px; width:100%; height:100%; "
-        "display:flex; flex-direction:column; overflow:hidden;"
-    )
-    with card:
-        with (
-            ui.row()
-            .classes("w-full items-center")
-            .style("margin-bottom:14px; gap:12px;")
-        ):
-            ui.label("Step Time").classes("ctitle")
-            ui.element("div").style("flex:1;")
+    with ui.element("div").classes("glass reveal tml-timing"):
+        with ui.element("div").classes("tml-timing-head"):
+            ui.label("Average step time").classes("ctitle")
             win = ui.label("waiting for steps").classes("cmeta")
-        tree = ui.html("", sanitize=False).classes("w-full")
+        with ui.element("div") as history:
+            value = ui.html("", sanitize=False).classes("tml-step-mean")
+            chart = ui.echart(step_time_options()).classes("tml-step-plot")
+            with ui.element("div").classes("tml-step-key"):
+                legend = ui.label()
+                ui.label("Training step")
+        history.visible = False
+        tree = ui.html("", sanitize=False).classes("w-full overflow-x-auto")
 
-    return {"win": win, "tree": tree, "_last_sig": None}
+    return {
+        "win": win,
+        "tree": tree,
+        "history": history,
+        "value": value,
+        "chart": chart,
+        "legend": legend,
+    }
 
 
-def _show(panel: Dict[str, Any], win: str, tree: str) -> None:
-    sig = (win, tree)
+def _show(
+    panel: Dict[str, Any],
+    win: str,
+    tree: str,
+    *,
+    steps: Sequence[int] = (),
+    means: Sequence[Optional[float]] = (),
+    distributed: bool = False,
+) -> None:
+    # A moving window can have the same phase averages but a different trace.
+    sig = (win, tree, tuple(steps), tuple(means), distributed)
     if panel.get("_last_sig") == sig:
         return
-    panel["_last_sig"] = sig
     panel["win"].text = win
     panel["tree"].content = tree
+    valid = [v for v in means if v is not None]
+    visible = bool(valid) and len(steps) == len(means)
+    panel["history"].visible = visible
+    chart = panel["chart"]
+    line = chart.options["series"][0]
+    labels: list[str] = []
+    points: list[Optional[float]] = []
+    if visible:
+        average = sum(valid) / len(valid)
+        if average >= 1000:
+            number, unit = f"{average / 1000:.3f}", "s"
+        else:
+            number, unit = f"{average:.5g}", "ms"
+        panel["value"].content = f"{number} <small>{unit}</small>"
+        panel["legend"].text = (
+            "Average across ranks" if distributed else "Step time"
+        )
+        line["name"] = (
+            "Average Step Time across ranks" if distributed else "Step Time"
+        )
+        for i, step in enumerate(steps):
+            # One separator breaks the line even for a very large jump in IDs.
+            if i and step != steps[i - 1] + 1:
+                labels.append("")
+                points.append(None)
+            labels.append(f"{step:,}")
+            points.append(means[i])
+    else:
+        panel["value"].content = panel["legend"].text = ""
+    chart.options["xAxis"]["data"] = labels
+    # Limit tick density on wide cards. ECharts hides overlaps on small ones.
+    chart.options["xAxis"]["axisLabel"]["interval"] = len(labels) // 12
+    line["data"] = points
+    line["showSymbol"] = len(valid) < 12 or None in points
+    chart.update()
+    panel["_last_sig"] = sig
 
 
 def _ms(value: Optional[float]) -> str:
@@ -137,29 +187,38 @@ def update_model_combined_section(
         _show(panel, "window expired", "")
         return
     clock = f"{window.clock.upper()} clock"
-    if not any(m.metric == "step_time" for m in window.metrics):
+    metric = next((m for m in window.metrics if m.metric == "step_time"), None)
+    if metric is None:
         _show(panel, f"{clock} · Step Time unavailable", "")
         return
 
-    win = f"{int(window.coverage.steps_used)} steps · {clock}"
+    count = window.coverage.steps_used
+    win = (
+        f"Last {count} steps · {clock}" if count != 1 else f"1 step · {clock}"
+    )
+    distributed = len(window.rank_universe) > 1
     reference_rank = analysis.diagnosis.reference_rank
     facts = window.rank(reference_rank) if reference_rank is not None else None
     if facts is None:
-        _show(
-            panel,
-            win,
-            _note("Phase breakdown unavailable for the reference rank."),
-        )
-        return
-
-    values = facts.average
-    title = "Phase breakdown"
-    if len(window.rank_universe) > 1:
-        title += f" · Reference rank {reference_rank}"
-    tree = _tree_html(title, values)
-    if values.step_time_ms is None or values.step_time_ms <= 0.0:
-        tree += _note("No phase shares without a positive Step Time.")
-    partial = _partial_names(window, values)
-    if partial:
-        win += f" · partial: {', '.join(partial)}"
-    _show(panel, win, tree)
+        tree = _note("Phase breakdown unavailable for the reference rank.")
+        if len(window.ranks_for("step_time")) < len(window.rank_universe):
+            win += " · partial: Step Time"
+    else:
+        values = facts.average
+        title = "Phase breakdown"
+        if distributed:
+            title += f" · Reference rank {reference_rank}"
+        tree = _tree_html(title, values)
+        if values.step_time_ms is None or values.step_time_ms <= 0.0:
+            tree += _note("No phase shares without a positive Step Time.")
+        partial = _partial_names(window, values)
+        if partial:
+            win += f" · partial: {', '.join(partial)}"
+    _show(
+        panel,
+        win,
+        tree,
+        steps=window.steps,
+        means=metric.series.mean if metric.series is not None else (),
+        distributed=distributed,
+    )

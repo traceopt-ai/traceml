@@ -172,10 +172,13 @@ class StepTimeSeries:
     Attributes:
         median: Median rank value for each aligned step.
         worst: Largest rank value for each aligned step.
+        mean: Step Time across measured ranks per aligned step, with None
+            for gaps. Empty for metrics without a mean series.
     """
 
     median: List[float]
     worst: List[float]
+    mean: List[Optional[float]] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
