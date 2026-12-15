@@ -16,6 +16,7 @@ from tests.step_time.factories import (
 
 pytest.importorskip("nicegui")
 
+from traceml_ai.aggregator.display_drivers.nicegui import render_error
 from traceml_ai.aggregator.display_drivers.nicegui_sections import (
     model_diagnostics_section as mds,
 )
@@ -323,6 +324,28 @@ def test_step_time_dashboard_hero_dead_run_shows_expired() -> None:
 
     assert panel["win"].text == "window expired"
     assert panel["tree"].content == ""
+
+
+def test_step_time_clears_on_error_and_recovers_the_same_window() -> None:
+    series = StepTimeSeries(median=[110], worst=[110], mean=[110])
+    metric = replace(_metric("step_time", 110), series=series)
+    window = window_from_rank_averages({0: _timing()}, metrics=[metric])
+    live = live_result_from_window(replace(window, steps=[1]))
+    panel = build_model_combined_section()
+    update_model_combined_section(panel, live)
+    assert panel["history"].visible
+
+    render_error(panel, "could not update")
+    assert panel["win"].text == "Step Time unavailable"
+    assert not panel["history"].visible
+    assert panel["value"].content == panel["tree"].content == ""
+    assert panel["chart"].options["series"][0]["data"] == []
+
+    update_model_combined_section(panel, live)
+    assert panel["win"].text == "1 step · CPU clock"
+    assert panel["history"].visible
+    assert panel["chart"].options["series"][0]["data"] == [110]
+    assert _rows(panel["tree"].content)["Step Time"] == ("110.0 ms", "100%")
 
 
 def test_step_time_dashboard_hero_recovered_phase_restores_its_row() -> None:

@@ -56,7 +56,7 @@ def build_model_combined_section() -> Dict[str, Any]:
         history.visible = False
         tree = ui.html("", sanitize=False).classes("w-full overflow-x-auto")
 
-    return {
+    panel: Dict[str, Any] = {
         "win": win,
         "tree": tree,
         "history": history,
@@ -64,6 +64,8 @@ def build_model_combined_section() -> Dict[str, Any]:
         "chart": chart,
         "legend": legend,
     }
+    panel["on_error"] = lambda: _show(panel, "Step Time unavailable", "")
+    return panel
 
 
 def _show(
