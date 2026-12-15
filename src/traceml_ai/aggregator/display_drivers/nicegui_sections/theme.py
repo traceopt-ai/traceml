@@ -93,7 +93,7 @@ _HEADER_CSS = """
 .tml-detail{display:grid; grid-template-columns:125px minmax(0,1fr); gap:12px;}
 .tml-detail>:first-child{color:#607087;}
 .tml-file{font:var(--text-sm)/1.5 var(--mono);}
-button.tml-file{color:#2859ba; background:none; border:none; padding:0; text-align:left; overflow-wrap:anywhere;}
+button.tml-file{color:#2859ba; background:none; border:none; padding:0; text-align:left; overflow-wrap:anywhere; cursor:copy;}
 button.tml-file:hover{text-decoration:underline;}
 @media(max-width:780px){
   .tml-toolbar{min-height:57px; gap:7px;}

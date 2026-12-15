@@ -307,7 +307,7 @@ def _build_run_details(
         for key, title, value in (
             ("profile", "Profile", identity.get("profile") or "run"),
             ("name", "Run name", long_name),
-            ("age", "Last sample", None),
+            ("age", "Sample age", None),
             ("reporting", "Reporting", None),
             ("gpus", "GPUs observed", None),
             ("script", "Script", script or ""),
@@ -400,7 +400,7 @@ def build_context_section(
 
             with ui.element("div").classes("tml-meta"):
                 for key, path in _ICONS.items():
-                    if profile == "watch" and key in ("step", "execution"):
+                    if profile == "watch" and key == "step":
                         continue
                     with ui.element("div").classes(
                         f"tml-fact tml-{key}"
@@ -446,7 +446,7 @@ def update_context_section(
     )
     state = format_liveness(age, cards["live_threshold_s"])
     if state == "stale" and age is not None:
-        fields["age"] = f"{format_elapsed(age)} ago"
+        fields["age"] = format_elapsed(age)
 
     expected = payload.get("world_size")
     reporting = payload.get("ranks_reporting")
@@ -465,9 +465,12 @@ def _render_header(
 ) -> None:
     """Replace all live fields together, preserving the run's static details."""
     status = cards["liveness"]
-    status.text = (
-        "Waiting for data" if state == "no data" else state.capitalize()
-    )
+    if state == "stale" and "age" in fields:
+        status.text = f"Stale · {fields['age']}"
+    elif state == "no data":
+        status.text = "Waiting for data"
+    else:
+        status.text = state.capitalize()
     status.classes(
         replace=(
             f"tml-status tml-{state}"

@@ -253,10 +253,20 @@ def test_watch_keeps_run_information_alone_in_the_top_row(
 
     assert "model_diagnostics" not in names
     assert MODEL_DIAGNOSTICS_LAYOUT not in subscribed
-    header, _ = subscribed[CONTEXT_LAYOUT]
+    header, update = subscribed[CONTEXT_LAYOUT]
     assert "step" not in header["fields"]
-    assert "execution" not in header["fields"]
     assert sum(row == rows["context"] for _n, row in placed) == 1
+
+    payload = {"world_size": 2, "ranks_reporting": 1, "last_data_ts": 100.0}
+    update(header, payload, now=101.0)
+    row, label = header["fields"]["execution"]
+    assert row.visible and label.text == "1/2 ranks reporting"
+    assert "tml-missing" in row.classes
+
+    payload["ranks_reporting"] = 2
+    update(header, payload, now=101.0)
+    assert label.text == "2 ranks"
+    assert "tml-missing" not in row.classes
 
 
 def test_dashboard_sections_build_without_error() -> None:

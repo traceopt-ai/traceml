@@ -147,11 +147,19 @@ def test_update_context_section_consumes_the_context_payload() -> None:
     update_context_section(cards, payload, now=1200.0)
     assert not step.visible
     assert execution.text == "3/4 ranks reporting · DDP"
-    assert cards["liveness"].text == "Stale"
-    assert cards["fields"]["age"][1].text == "54s ago"
+    assert cards["liveness"].text == "Stale · 54s"
+    assert cards["fields"]["age"][1].text == "54s"
     # A payload shaped like the old System rollups is ignored, not misread.
     update_context_section(cards, {"rollups": {"ctx": payload}})
     assert execution.text == "3/4 ranks reporting · DDP"
+
+    payload.update(
+        last_data_ts=1200.0, ranks_reporting=4, latest_shared_step=998
+    )
+    update_context_section(cards, payload, now=1201.0)
+    assert cards["liveness"].text == "Live"
+    assert not cards["fields"]["age"][0].visible
+    assert step.visible and number.text == "Step 998"
 
 
 @pytest.mark.parametrize(
