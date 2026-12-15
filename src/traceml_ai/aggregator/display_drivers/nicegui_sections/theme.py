@@ -31,13 +31,6 @@ ORANGE = "#FF8C00"
 ORANGE_TOP = "#FFAF38"
 BORDER = "rgba(17,24,39,0.10)"
 
-SEV = {
-    "crit": "#c62828",
-    "warn": "#ef6c00",
-    "info": "#b45309",
-    "healthy": "#2e7d32",
-    "neutral": "#6b7280",
-}
 # CPU/GPU traces: GPU = brand orange (hero metric), CPU = clean blue.
 C_CPU = "#2563eb"
 C_GPU = ORANGE
@@ -115,6 +108,70 @@ button.tml-file:hover{text-decoration:underline;}
 @media(max-width:351px){.tml-wrap{padding-inline:10px;}}
 """
 
+_DIAGNOSTICS_CSS = """
+.tml-diag{color:#172338; line-height:1.45; overflow-wrap:anywhere;}
+.tml-diag .diag-info{--fg:#315ee7; --fill:#edf4ff; --edge:#d4e4ff; --badge:#dbe9ff;}
+.tml-diag .diag-healthy{--fg:#108462; --fill:#edf9f5; --edge:#cfeee2; --badge:#d6f1e7;}
+.tml-diag .diag-warn{--fg:#995106; --fill:#fff9ed; --edge:#f5dcad; --badge:#ffedc9;}
+.tml-diag .diag-crit{--fg:#ac3029; --fill:#fff2f1; --edge:#f6c6c1; --badge:#ffdedb;}
+.tml-diag .diag-neutral{--fg:#51647b; --fill:#f0f3f8; --edge:#dce4ee; --badge:#dfe7f1;}
+.tml-diag summary{cursor:pointer; list-style:none; border-radius:12px;}
+.tml-diag summary::-webkit-details-marker{display:none;}
+.tml-diag summary:focus-visible{outline:2px solid #315ee7; outline-offset:3px;}
+.tml-diag .diag-notice{display:flex; align-items:center; gap:14px; padding:16px 21px;
+  background:var(--fill); border:1px solid var(--edge); border-radius:12px;}
+.tml-diag .diag-notice+.diag-notice{margin-top:8px;}
+.tml-diag .diag-badge{display:grid; place-items:center; width:36px; height:36px;
+  border-radius:10px; flex:none; background:var(--badge); color:var(--fg);}
+.tml-diag .diag-text{display:flex; align-items:baseline; gap:6px 15px; flex-wrap:wrap; min-width:0;}
+.tml-diag .diag-text>span{color:#47566d;}
+.tml-diag strong{font-size:var(--text-md); font-weight:630; letter-spacing:-.25px;}
+.tml-diag .diag-toggle{margin-left:auto; color:var(--fg,#315ee7); font-weight:560; white-space:nowrap;}
+.tml-diag .diag-toggle::after{content:''; display:inline-block; width:7px; height:7px;
+  border:solid currentColor; border-width:0 1.5px 1.5px 0; transform:rotate(45deg); margin:0 4px 3px 10px;}
+.tml-diag summary:hover .diag-toggle{text-decoration:underline; text-underline-offset:3px;}
+.tml-diag .diag-open,.tml-diag details[open] .diag-summary{display:none;}
+.tml-diag details[open]{background:white; border:1px solid #dfe5ec; border-radius:12px;}
+.tml-diag details[open] .diag-open{display:flex; align-items:center; padding:15px 20px; gap:12px;}
+.tml-diag .diag-open .ctitle{font-size:16px; letter-spacing:-.25px;}
+.tml-diag .diag-open .diag-toggle::after{transform:rotate(225deg); margin-block:3px 0;}
+.tml-diag .diag-items{display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,385px),1fr));
+  gap:1px; border-top:1px solid #e6ecf5; background:#e6ecf5; border-radius:0 0 12px 12px; overflow:hidden;}
+.tml-diag .diagrow{position:relative; min-width:0; background:white; padding:16px 20px 20px 39px; color:#4b5563; line-height:1.4;}
+.tml-diag .diagrow::before{content:''; position:absolute; top:21px; left:20px; width:9px; height:9px; border-radius:50%; background:var(--fg);}
+.tml-diag .diag-source{display:flex; justify-content:space-between; align-items:center; gap:2px 8px; flex-wrap:wrap;
+  color:var(--ink); font-size:var(--text-md); font-weight:600;}
+.tml-diag .diag-source span{color:var(--muted); font-weight:500; font-size:var(--text-xs);}
+.tml-diag .diag-status{font-size:var(--text-xs); font-weight:600; letter-spacing:.05em; color:var(--fg); margin:2px 0 3px;}
+.tml-diag .diag-next{color:var(--ink); font-weight:500; margin-top:4px;}
+.tml-diag .diag-note{color:var(--muted); font-size:var(--text-sm); margin-top:3px;}
+.tml-diag .diag-evidence{display:flex; flex-wrap:wrap; gap:5px; margin-top:6px;}
+.tml-diag .diag-evidence span{color:var(--muted); font-size:var(--text-xs); background:#1118270a; padding:1px 6px; border-radius:6px;}
+@media(min-width:961px) and (max-height:820px){.tml-diag .diag-notice{padding:12px 17px;}}
+@media(max-width:1130px){
+  .tml-diag .diag-text{display:block;}
+  .tml-diag .diag-text>span{display:block; margin-top:2px;}
+}
+@media(max-width:780px){
+  .tml-diag .diag-notice{display:grid; grid-template-columns:32px minmax(0,1fr); align-items:start; gap:10px; padding:16px;}
+  .tml-diag .diag-badge{width:32px; height:32px;}
+  .tml-diag .diag-toggle{grid-column:2; margin-left:0;}
+  .tml-diag .diag-open{justify-content:space-between;}
+}
+@media(max-width:550px){
+  .tml-diag summary{font-size:var(--text-sm);}
+  .tml-diag strong{font-size:var(--text-base);}
+  .tml-diag .diagrow{padding:14px 14px 14px 33px;}
+  .tml-diag .diagrow::before{top:19px; left:14px;}
+  .tml-diag details[open] .diag-open{padding:13px 15px;}
+}
+@media(max-width:380px){
+  .tml-diag .diag-notice{grid-template-columns:1fr;}
+  .tml-diag .diag-badge{display:none;}
+  .tml-diag .diag-toggle{grid-column:1;}
+}
+"""
+
 
 def head_html() -> str:
     """Full <style> block: offline @font-face + brand chrome + components."""
@@ -141,6 +198,7 @@ body{{
   box-shadow:0 2px 4px rgba(23,41,69,0.016), 0 1px 2px rgba(23,41,69,0.012);
 }}
 {_HEADER_CSS}
+{_DIAGNOSTICS_CSS}
 .meta-l{{font-family:var(--mono); font-size:9px; letter-spacing:.12em; color:var(--muted);}}
 .meta-v{{font-family:var(--mono); font-size:14px; font-weight:600; color:var(--ink); font-variant-numeric:tabular-nums;}}
 @keyframes tml-rise{{from{{opacity:0;transform:translateY(18px);}}to{{opacity:1;transform:none;}}}}
@@ -156,7 +214,6 @@ body{{
 .tml-tree .tml-num{{text-align:right; padding-left:10px; width:7.5em;}}
 .tml-tree-title{{font-family:var(--sans); font-size:var(--text-sm); color:var(--muted); margin:16px 0 6px;}}
 .tml-tree-note{{font-family:var(--sans); font-size:var(--text-sm); color:var(--muted); margin-top:8px;}}
-.sevpill{{font-family:var(--sans); font-size:var(--text-xs); font-weight:600; padding:3px 9px; border-radius:999px; text-transform:uppercase; letter-spacing:.06em;}}
 /* KPI tiles */
 /* Tile row: a grid, not a wrapping flex row. Four equal columns that
    become two equal columns when the card is narrow, so a tile can never
@@ -178,8 +235,6 @@ body{{
 /* Allow a break before the unit but keep totals such as "/ 141 GiB" together. */
 .kunit{{display:inline-block; font-size:var(--text-sm); letter-spacing:normal; white-space:nowrap; color:var(--muted); font-weight:500; margin-left:2px;}}
 .ksub{{font-family:var(--sans); font-size:var(--text-xs); color:var(--muted); margin-top:2px; min-height:13px;}}
-.diagrow{{display:flex; align-items:flex-start; gap:10px; padding:10px 0; border-top:1px solid rgba(17,24,39,0.07);}}
-.diagdot{{width:9px; height:9px; border-radius:999px; margin-top:5px; flex:none;}}
 /* System block: estimator labels, per-GPU rows, disclosure header */
 .estlabel{{font-family:var(--sans); font-size:var(--text-xs); letter-spacing:.06em; text-transform:uppercase; color:var(--muted);}}
 .tml-gpus{{width:100%; border-collapse:collapse; font-family:var(--sans); font-size:var(--text-sm); color:var(--ink); font-variant-numeric:tabular-nums;}}
