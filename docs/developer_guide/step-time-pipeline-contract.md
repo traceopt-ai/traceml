@@ -419,6 +419,17 @@ scaler overflow. These CPU checks do not establish CUDA timing accuracy.
 | Dashboard diagnostics rail | Same result | Precomputed diagnosis | Finding and evidence |
 | Final summary | One repository snapshot with identity and progress | Summary policy | Stable JSON projection and text card |
 
+The dashboard plots the mean Step Time across ranks that measured each
+aligned step. The headline averages the available points, giving each step
+equal weight. Each phase share uses the selected rank's average phase
+duration divided by that same rank's average Step Time over the same window.
+
+The breakdown follows the diagnostic reference rank until the viewer
+selects a rank. The selection persists across refreshes while that rank
+remains available. Changing ranks updates only the breakdown. When the
+timing window contains just one rank, the card omits the selector and
+the duplicate rank average.
+
 Built-in live and summary policies currently use the same thresholds. Their
 window sizes and presentation responsibilities differ.
 
