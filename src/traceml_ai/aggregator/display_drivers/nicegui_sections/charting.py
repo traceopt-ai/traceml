@@ -29,7 +29,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 # The palette stays in theme; a chart builder borrows from it
 # rather than keeping a second copy of the brand colours.
-from .theme import BORDER, CARD_BG, INK
+from .theme import BORDER, C_STEP_TIME, CARD_BG, INK, MUTED
 
 
 def capacity_axis_max(values: Sequence[Any]) -> float:
@@ -481,6 +481,65 @@ def span_line_options(col: str, unit: str) -> Dict[str, Any]:
     }
 
 
+def step_time_options() -> Dict[str, Any]:
+    """One unsmoothed line indexed by training step, including gaps."""
+    line = line_series("", C_STEP_TIME, [], width=2.4)
+    line.update(
+        smooth=False,
+        connectNulls=False,
+        symbol="circle",
+        symbolSize=6,
+        areaStyle={
+            "color": _area("rgba(53,105,237,.18)", "rgba(53,105,237,.02)")
+        },
+    )
+    labels = {
+        "color": MUTED,
+        "fontFamily": "Geist",
+        "fontSize": 12,
+        "hideOverlap": True,
+    }
+    axis = _value_axis(" ms", zero=False)
+    axis.update(scale=True, splitNumber=4)
+    axis["axisLabel"].update(labels, margin=11)
+    axis["splitLine"]["lineStyle"] = {"type": "dashed", "color": "#dce4ef"}
+    tooltip = _tooltip(" ms")
+    tooltip["confine"] = True
+    tooltip["axisPointer"]["label"][":formatter"] = "p=>'Step '+p.value"
+    tooltip[":valueFormatter"] = (
+        "v=>v==null?'-':Number(v).toLocaleString('en-US',"
+        "{maximumSignificantDigits:6})+' ms'"
+    )
+    return {
+        "animation": False,
+        "grid": {
+            "left": 2,
+            "right": 8,
+            "top": 15,
+            "bottom": 4,
+            "containLabel": True,
+        },
+        "tooltip": tooltip,
+        "xAxis": {
+            "type": "category",
+            "data": [],
+            "boundaryGap": False,
+            "axisLabel": {
+                **labels,
+                "margin": 12,
+                "showMinLabel": True,
+                "showMaxLabel": True,
+                "alignMinLabel": "left",
+                "alignMaxLabel": "right",
+            },
+            "axisTick": {"show": False},
+            "axisLine": {"lineStyle": {"color": "#dde5f1"}},
+        },
+        "yAxis": axis,
+        "series": [line],
+    }
+
+
 def multi_line_options(unit: str) -> Dict[str, Any]:
     """Several plain traces over a window-span x axis (one per GPU)."""
     return {
@@ -505,6 +564,7 @@ def multi_line_options(unit: str) -> Dict[str, Any]:
 __all__ = [
     "multi_line_options",
     "span_line_options",
+    "step_time_options",
     "mark_lines",
     "line_series",
     "apply_span_axis",

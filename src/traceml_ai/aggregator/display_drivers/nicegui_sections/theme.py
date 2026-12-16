@@ -34,6 +34,7 @@ BORDER = "rgba(17,24,39,0.10)"
 # CPU/GPU traces: GPU = brand orange (hero metric), CPU = clean blue.
 C_CPU = "#2563eb"
 C_GPU = ORANGE
+C_STEP_TIME = "#3569ed"
 # Trainer-process memory: purple, so its chart never reads as the CPU one.
 C_MEM = "#7c3aed"
 
@@ -206,11 +207,23 @@ body{{
 .d1{{animation-delay:.07s;}} .d2{{animation-delay:.13s;}} .d3{{animation-delay:.19s;}} .d4{{animation-delay:.25s;}}
 .ctitle{{font-family:var(--sans); font-weight:600; font-size:var(--text-lg); color:var(--ink);}}
 .cmeta{{font-family:var(--sans); font-size:var(--text-sm); color:var(--muted);}}
-/* Step Time card: summary and numeric phase tree */
+/* Step Time history and reference-rank phase tree */
+.tml-timing{{padding:22px 24px; min-width:0; width:100%;}}
+.tml-timing-head,.tml-step-key{{display:flex; align-items:center; justify-content:space-between; gap:5px 12px; flex-wrap:wrap;}}
+.tml-step-mean{{font-size:38px; font-weight:620; letter-spacing:-.04em; font-variant-numeric:tabular-nums; line-height:1.2; margin:7px 0 12px;}}
+.tml-step-mean small{{font-size:.58em; color:{MUTED}; font-weight:530; letter-spacing:normal;}}
+.tml-step-plot{{width:100%; height:222px; overflow:hidden;}}
+.tml-step-key{{color:{MUTED}; font-size:var(--text-xs); padding:6px 0 15px; border-bottom:1px solid {CARD_BORDER};}}
+.tml-step-key>:first-child::before{{content:''; display:inline-block; background:{C_STEP_TIME}; width:16px; height:3px; border-radius:4px; margin:0 7px 3px 0;}}
+@media(max-width:540px){{
+  .tml-timing{{padding:15px 14px;}}
+  .tml-timing .cmeta,.tml-timing .tml-tree{{font-size:var(--text-xs);}}
+  .tml-step-mean{{font-size:32px;}}
+  .tml-step-plot{{height:184px;}}
+}}
 .tml-tree{{width:100%; border-collapse:collapse; font-family:var(--mono); font-size:var(--text-base); color:var(--ink); font-variant-numeric:tabular-nums;}}
 .tml-tree th{{font-size:var(--text-xs); font-weight:500; letter-spacing:.06em; text-transform:uppercase; color:var(--muted); padding:2px 0 4px; white-space:nowrap;}}
 .tml-tree td{{padding:3px 0; white-space:pre;}}
-/* Fixed numeric columns line up the summary and the tree. */
 .tml-tree .tml-num{{text-align:right; padding-left:10px; width:7.5em;}}
 .tml-tree-title{{font-family:var(--sans); font-size:var(--text-sm); color:var(--muted); margin:16px 0 6px;}}
 .tml-tree-note{{font-family:var(--sans); font-size:var(--text-sm); color:var(--muted); margin-top:8px;}}

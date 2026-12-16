@@ -563,19 +563,26 @@ def _build_series(
     by_rank = {facts.global_rank: facts for facts in rank_facts}
     median_values: list[float] = []
     worst_values: list[float] = []
+    mean_values: list[Optional[float]] = []
     for offset, _step in enumerate(steps):
-        values = np.asarray(
-            [
-                by_rank[rank].steps[offset].values.value(metric) or 0.0
-                for rank in measured_ranks
-            ],
-            dtype=np.float64,
-        )
+        samples = [
+            by_rank[rank].steps[offset].values.value(metric)
+            for rank in measured_ranks
+        ]
+        if metric == "step_time":
+            # Keep measured zeros and skip missing values before zero filling.
+            measured = [v for v in samples if v is not None]
+            mean_values.append(
+                sum(measured) / len(measured) if measured else None
+            )
+
+        values = np.asarray([v or 0.0 for v in samples], dtype=np.float64)
         median_values.append(float(np.median(values)))
         worst_values.append(float(np.max(values)))
     return StepTimeSeries(
         median=median_values,
         worst=worst_values,
+        mean=mean_values,
     )
 
 

@@ -11,7 +11,7 @@ from __future__ import annotations
 import inspect
 from dataclasses import fields
 from pathlib import Path
-from typing import Mapping, Optional
+from typing import Mapping
 
 import pytest
 
@@ -546,6 +546,28 @@ def test_step_time_metric_names_median_representative_and_worst(
     assert step_time.representative_total == profiles[representative]
     assert step_time.worst_rank == worst
     assert step_time.worst_total == profiles[worst]
+
+
+def test_step_time_history_averages_measured_ranks_per_step() -> None:
+    rows = tuple(
+        _row(
+            step * 3 + rank,
+            rank,
+            step,
+            {"input_wait": 0, "traced_step_time": ms},
+            gpu=False,
+        )
+        for step, times in [(7, (90, 100, 140)), (8, (0, 15, 45))]
+        for rank, ms in enumerate(times)
+    )
+    snapshot = StepTimeRepositorySnapshot(rows=rows, global_ranks=(0, 1, 2))
+    window = StepTimeAnalyzer().analyze(snapshot, window_size=100)
+    series = _metric(window, "step_time").series
+    assert window.steps == [7, 8]
+    assert series is not None
+    assert series.mean == [110.0, 20.0]
+    assert series.median == [100.0, 15.0]
+    assert series.worst == [140.0, 45.0]
 
 
 def test_alignment_uses_latest_common_suffix() -> None:

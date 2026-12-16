@@ -137,7 +137,7 @@ sys.exit(0 if listening and status == 200 else 1)
 # information at the top, which has no ``ctitle`` of its own.
 _SECTION_TITLES = [
     "Diagnostics",
-    "Step Time",
+    "Average step time",
     "System",
     "Trainer process",
     "Step memory",
