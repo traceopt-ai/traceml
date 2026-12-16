@@ -15,7 +15,9 @@ from tests.step_time.factories import (
 
 pytest.importorskip("nicegui")
 
-from traceml_ai.aggregator.display_drivers.nicegui_sections import theme
+from traceml_ai.aggregator.display_drivers.nicegui_sections import (
+    model_diagnostics_section as mds,
+)
 from traceml_ai.aggregator.display_drivers.nicegui_sections.model_combined_section import (
     build_model_combined_section,
     update_model_combined_section,
@@ -43,11 +45,6 @@ from traceml_ai.step_time.pipeline import (
 class _FakeText:
     def __init__(self) -> None:
         self.text = ""
-        self.styles: list[str] = []
-
-    def style(self, value: str) -> "_FakeText":
-        self.styles.append(value)
-        return self
 
 
 class _FakeHtml:
@@ -669,25 +666,18 @@ def test_sqlite_window_has_one_share_across_live_and_summary_consumers(
     assert _rows(panel["tree"].content)["Residual"] == ("10.0 ms", "5%")
 
 
-def test_diagnostics_rail_incomplete_data_is_neutral() -> None:
-    from traceml_ai.aggregator.display_drivers.nicegui_sections import (
-        model_diagnostics_section as mds,
-    )
-
+def test_diagnostics_distinguish_incomplete_balanced_and_info() -> None:
     assert (
         mds._row_sev({"severity": "info", "kind": "INCOMPLETE_DATA"})
         == "neutral"
     )
     assert mds._row_sev({"severity": "info", "kind": "BALANCED"}) == "healthy"
+    assert mds._row_sev({"severity": "info", "kind": "CREEP_EARLY"}) == "info"
 
 
 def test_diagnostics_rail_row_renders_engine_action() -> None:
     # Issue #357: the rail dropped the engine's action, so the dashboard
     # showed a verdict with no next step while the terminal printed one.
-    from traceml_ai.aggregator.display_drivers.nicegui_sections import (
-        model_diagnostics_section as mds,
-    )
-
     row = mds._row_html(
         {
             "source": "step_time",
@@ -701,10 +691,6 @@ def test_diagnostics_rail_row_renders_engine_action() -> None:
 
 
 def test_diagnostics_rail_row_renders_action_and_note() -> None:
-    from traceml_ai.aggregator.display_drivers.nicegui_sections import (
-        model_diagnostics_section as mds,
-    )
-
     row = mds._row_html(
         {
             "source": "step_memory",
@@ -723,10 +709,6 @@ def test_diagnostics_rail_row_renders_action_and_note() -> None:
 def test_diagnostics_rail_row_omits_next_without_action(
     action: str | None,
 ) -> None:
-    from traceml_ai.aggregator.display_drivers.nicegui_sections import (
-        model_diagnostics_section as mds,
-    )
-
     item = {
         "source": "step_time",
         "status": "NO DATA",
@@ -742,10 +724,6 @@ def test_diagnostics_rail_row_omits_next_without_action(
 
 
 def test_diagnostics_rail_row_truncates_action_like_reason() -> None:
-    from traceml_ai.aggregator.display_drivers.nicegui_sections import (
-        model_diagnostics_section as mds,
-    )
-
     row = mds._row_html(
         {
             "source": "step_time",
@@ -763,10 +741,6 @@ def test_diagnostics_rail_row_truncates_action_like_reason() -> None:
 
 def test_diagnostics_rail_row_never_truncates_inside_an_html_entity() -> None:
     """Cutting escaped text can split ``&amp;`` into literal ``&a``."""
-    from traceml_ai.aggregator.display_drivers.nicegui_sections import (
-        model_diagnostics_section as mds,
-    )
-
     # Places the '&' where its 5-character entity would straddle the cut.
     long_text = "x" * 125 + "& more text that runs past the cap" + "z" * 40
 
@@ -787,10 +761,6 @@ def test_diagnostics_rail_row_never_truncates_inside_an_html_entity() -> None:
 
 def test_diagnostics_rail_next_line_matches_cli_diagnosis() -> None:
     """One engine verdict reads the same on the terminal and the rail."""
-    from traceml_ai.aggregator.display_drivers.nicegui_sections import (
-        model_diagnostics_section as mds,
-    )
-
     result = _payload(
         _metrics(
             overrides={
@@ -821,97 +791,73 @@ def test_diagnostics_rail_next_line_matches_cli_diagnosis() -> None:
     assert f"Next: {diagnosis.action}" in mds._row_html(item)
 
 
-def test_empty_diagnostics_payload_clears_stale_ui_state() -> None:
-    from traceml_ai.aggregator.display_drivers.nicegui_sections import (
-        model_diagnostics_section as mds,
-    )
-
-    panel = {
-        "overall": _FakeText(),
-        "body": _FakeHtml(),
-        "hint": _FakeText(),
-    }
-    panel["overall"].text = "CRITICAL"
-    panel["body"].content = "stale diagnosis"
-
-    mds.update_model_diagnostics_section(panel, {"items": []})
-
-    assert panel["overall"].text == "NO DATA"
-    assert panel["body"].content == ""
-    assert panel["hint"].text == "Waiting for diagnostics"
-    assert theme.SEV["neutral"] in panel["overall"].styles[-1]
-
-
 @pytest.mark.parametrize(
-    ("severity", "bucket"),
-    (("crit", "crit"), ("warn", "warn"), ("info", "neutral")),
+    ("timing", "memory", "expected"),
+    [
+        ("info", "info", ["Compute-bound"]),
+        ("info", "warn", ["High pressure"]),
+        ("warn", "info", ["Input straggler"]),
+        ("warn", "warn", ["Input straggler", "High pressure"]),
+        ("warn", "crit", ["Critical · High pressure", "Input straggler"]),
+    ],
 )
-def test_diagnostics_payload_fills_the_rail_in_the_engine_colour(
-    severity: str, bucket: str
+def test_diagnostics_summary_keeps_all_alerts_in_priority_order(
+    timing: str, memory: str, expected: list[str]
 ) -> None:
-    """The pill reads the engine's overall severity and nothing else."""
-    from traceml_ai.aggregator.display_drivers.nicegui_sections import (
-        model_diagnostics_section as mds,
-    )
-
-    panel = {
-        "overall": _FakeText(),
-        "body": _FakeHtml(),
-        "hint": _FakeText(),
-    }
-    mds.update_model_diagnostics_section(panel, {"items": []})
-    mds.update_model_diagnostics_section(
-        panel,
+    items = [
         {
-            "overall_severity": severity,
-            "items": [
-                {
-                    "source": "step_time",
-                    "status": "INPUT-BOUND",
-                    "severity": severity,
-                    "reason": "Input wait dominates the step.",
-                }
-            ],
+            "source": "step_time",
+            "severity": timing,
+            "status": (
+                "INPUT STRAGGLER" if timing == "warn" else "COMPUTE-BOUND"
+            ),
         },
-    )
-
-    assert panel["overall"].text == severity.upper()
-    assert theme.SEV[bucket] in panel["overall"].styles[-1]
-    assert panel["hint"].text == ""
-    assert "INPUT-BOUND" in panel["body"].content
-
-
-def test_diagnostics_pill_follows_overall_not_the_first_item() -> None:
-    """Items keep registry order, so the first one need not be the worst."""
-    from traceml_ai.aggregator.display_drivers.nicegui_sections import (
-        model_diagnostics_section as mds,
-    )
-
-    panel = {
-        "overall": _FakeText(),
-        "body": _FakeHtml(),
-        "hint": _FakeText(),
-    }
-    mds.update_model_diagnostics_section(
-        panel,
         {
-            "overall_severity": "warn",
-            "items": [
-                {
-                    "source": "step_memory",
-                    "status": "BALANCED",
-                    "severity": "info",
-                    "reason": "Memory is steady.",
-                },
-                {
-                    "source": "step_time",
-                    "status": "INPUT-BOUND",
-                    "severity": "warn",
-                    "reason": "Input wait dominates the step.",
-                },
-            ],
+            "source": "step_memory",
+            "severity": memory,
+            "status": "BALANCED" if memory == "info" else "HIGH PRESSURE",
         },
-    )
+    ]
+    overall = memory if memory != "info" else timing
+    summary = mds._summary_html(items, overall)
+    assert re.findall(r"<strong>(.*?)</strong>", summary) == expected
+    assert summary.count("Details") == 1
 
-    assert panel["overall"].text == "WARN"
-    assert theme.SEV["warn"] in panel["overall"].styles[-1]
+
+def test_diagnostics_prefer_time_and_keep_original_details() -> None:
+    panel = mds.build_model_diagnostics_section()
+    reason = "Compute-bound; forward < backward & optimizer."
+    items = [
+        {"source": "step_memory", "kind": "NO_GPU", "status": "NO GPU"},
+        {"source": "step_time", "status": "COMPUTE-BOUND", "reason": reason},
+    ]
+    mds.update_model_diagnostics_section(panel, {"items": items})
+    summary = panel["summary"].content
+    assert summary.count("Compute-bound") == 1
+    assert "Forward &lt; backward &amp; optimizer." in summary
+    assert "no gpu" not in summary.lower()
+    assert "NO GPU" in panel["body"].content
+    assert "Compute-bound; forward &lt; backward" in panel["body"].content
+
+
+@pytest.mark.parametrize("failed", [False, True])
+def test_diagnostics_clear_stale_data_and_recover(failed: bool) -> None:
+    panel = mds.build_model_diagnostics_section()
+    payload = {"items": [{"source": "step_memory", "status": "MEMORY RISING"}]}
+    mds.update_model_diagnostics_section(panel, payload)
+    assert "Memory rising" in panel["summary"].content
+
+    if failed:
+        panel["on_error"]()
+    else:
+        mds.update_model_diagnostics_section(panel, {"items": []})
+    expected = (
+        "Diagnostics unavailable" if failed else "Waiting for diagnostics"
+    )
+    assert expected in panel["placeholder"].content
+    assert not panel["disclosure"].visible and panel["placeholder"].visible
+    assert not panel["summary"].content and not panel["body"].content
+
+    mds.update_model_diagnostics_section(panel, payload)
+    assert panel["disclosure"].visible and not panel["placeholder"].visible
+    assert "MEMORY RISING" in panel["body"].content
