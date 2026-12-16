@@ -572,9 +572,11 @@ def test_canonical_surface_values_share_one_step_time_contract(
     assert facts is not None
     step_ms = facts.average.step_time_ms
     assert step_ms is not None
-    assert f"Step Time</td><td class='tml-num'>{step_ms:.1f} ms</td>" in (
-        dashboard["tree"].content
-    )
+    assert dashboard["rank"].value == reference_rank
+    if len(window.rank_universe) > 1:
+        assert f"{step_ms:.5g} <small>ms/step" in dashboard["phases"].content
+    else:
+        assert f"{step_ms:.5g} <small>ms/step" in dashboard["value"].content
     assert f"{window.clock.upper()} clock" in dashboard["win"].text
 
     html = phase_bar({"global": {"average": average}}, schema_version=1.7)

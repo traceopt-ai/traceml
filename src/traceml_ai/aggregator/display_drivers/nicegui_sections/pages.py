@@ -76,20 +76,12 @@ def define_pages(cls):
                     )
 
             if "model_combined" in shown:
-                # Hero (Step Time summary + phase tree). A watch session
-                # has no step loop, so no hero: the resource panes lead.
-                with (
-                    ui.row()
-                    .classes("w-full items-stretch")
-                    .style("gap:16px; flex-wrap:wrap;")
-                ):
-                    with _cell("1"):
-                        hero_cards = build_model_combined_section()
-                        cls.subscribe_layout(
-                            MODEL_COMBINED_LAYOUT,
-                            hero_cards,
-                            update_model_combined_section,
-                        )
+                hero_cards = build_model_combined_section()
+                cls.subscribe_layout(
+                    MODEL_COMBINED_LAYOUT,
+                    hero_cards,
+                    update_model_combined_section,
+                )
 
             # System | Process: the evidence pair (the node, its ranks),
             # side by side at exactly half the width each. Heights are not
