@@ -207,7 +207,8 @@ telemetry mode to export measurements without local analysis.
 
 The **Step time** card shows the average time per step over the latest
 aligned steps, using the CPU or GPU clock shown in the header. Each point
-on the graph averages one step across the ranks that measured it.
+on the graph averages that step across ranks with complete Step Time
+measurements throughout the window. Skipped step IDs break the line.
 
 For distributed runs, select a rank under **Phase breakdown** to see its
 average step time and how much of it each phase takes. The graph and

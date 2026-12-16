@@ -419,8 +419,10 @@ scaler overflow. These CPU checks do not establish CUDA timing accuracy.
 | Dashboard diagnostics rail | Same result | Precomputed diagnosis | Finding and evidence |
 | Final summary | One repository snapshot with identity and progress | Summary policy | Stable JSON projection and text card |
 
-The dashboard plots the mean Step Time across ranks that measured each
-aligned step. The headline averages the available points, giving each step
+The dashboard uses the same ranks for every point in the window. A rank
+contributes only if it measured Input Wait and Traced Step Time on every
+aligned step. Each point is the mean Step Time across those ranks for one
+step. Skipped step IDs break the line. The headline gives each plotted step
 equal weight. Each phase share uses the selected rank's average phase
 duration divided by that same rank's average Step Time over the same window.
 

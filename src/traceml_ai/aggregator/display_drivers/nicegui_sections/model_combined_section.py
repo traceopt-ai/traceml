@@ -9,7 +9,7 @@ from nicegui import ui
 from traceml_ai.step_time.model import StepTimeValues, StepTimeWindow
 from traceml_ai.step_time.pipeline import LiveStepTimeResult
 
-from .charting import step_time_options, unit_axis_formatter
+from .charting import drift_axis_bounds, step_time_options, unit_axis_formatter
 
 _PHASES = (
     ("backward", "Backward"),
@@ -87,11 +87,15 @@ def _show_history(
     chart = panel["chart"]
     line = chart.options["series"][0]
     labels: list[str] = []
-    points: list[Optional[float]] = []
+    points: list[Any] = []
     if visible:
         average = sum(valid) / len(valid)
         panel["value"].content = _per_step(average)
-        chart.options["yAxis"]["axisLabel"][":formatter"] = (
+        # Keep normal step-to-step jitter from filling the plot.
+        low, high, tick = drift_axis_bounds(valid, min_span=average * 0.10)
+        axis = chart.options["yAxis"]
+        axis.update(min=low, max=high, interval=tick)
+        axis["axisLabel"][":formatter"] = (
             "v=>(v/1000)+' s'"
             if average >= 1000
             else unit_axis_formatter(" ms")
@@ -115,8 +119,21 @@ def _show_history(
     # Limit tick density on wide cards. ECharts hides overlaps on small ones.
     stride = max(1, round((len(labels) - 1) / 5))
     chart.options["xAxis"]["axisLabel"]["interval"] = stride - 1
-    line["data"] = points
-    line["showSymbol"] = len(valid) < 12 or None in points
+    short = len(valid) < 12
+    show_symbols = short
+    if not short and None in points:
+        # A point with no adjacent line segment needs its own marker.
+        for i, value in enumerate(points):
+            if (
+                value is not None
+                and (i == 0 or points[i - 1] is None)
+                and (i == len(points) - 1 or points[i + 1] is None)
+            ):
+                points[i] = {"value": value, "symbolSize": 6}
+                show_symbols = True
+    line.update(
+        data=points, showSymbol=show_symbols, symbolSize=6 if short else 0
+    )
     chart.update()
     panel["_last_sig"] = sig
 

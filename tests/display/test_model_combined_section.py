@@ -595,9 +595,51 @@ def test_history_without_reference_rank_updates_and_expires() -> None:
     assert options["xAxis"]["data"] == []
 
 
+def test_history_breaks_at_skipped_step_ids() -> None:
+    series = StepTimeSeries(median=[], worst=[], mean=[100, 110, 120])
+    metric = replace(_metric("step_time", 110), series=series)
+    window = window_from_rank_averages(
+        {0: _timing()}, metrics=[metric], steps_used=3
+    )
+    panel = build_model_combined_section()
+    live = live_result_from_window(replace(window, steps=[1, 2, 5]))
+    update_model_combined_section(panel, live)
+
+    options = panel["chart"].options
+    line = options["series"][0]
+    assert options["xAxis"]["data"] == ["1", "2", "", "5"]
+    assert line["data"] == [100, 110, None, 120]
+    assert line["connectNulls"] is False
+    assert panel["value"].content == "110 <small>ms/step</small>"
+
+
+def test_steady_history_limits_jitter_and_marks_only_isolated_steps() -> None:
+    means: list[float | None] = [109, 111] * 6 + [110]
+    series = StepTimeSeries(median=[], worst=[], mean=means)
+    metric = replace(_metric("step_time", 110), series=series)
+    window = window_from_rank_averages(
+        {0: _timing()}, metrics=[metric], steps_used=len(means)
+    )
+    panel = build_model_combined_section()
+    steps = [*range(1, 7), 8, *range(10, 16)]
+    update_model_combined_section(
+        panel, live_result_from_window(replace(window, steps=steps))
+    )
+
+    options = panel["chart"].options
+    axis = options["yAxis"]
+    assert axis["max"] - axis["min"] >= 0.1 * 110
+    line = options["series"][0]
+    assert line["showSymbol"] and line["showAllSymbol"]
+    assert line["symbolSize"] == 0
+    assert line["data"][:6] == means[:6]
+    assert line["data"][6:9] == [None, {"value": 109, "symbolSize": 6}, None]
+
+
 def test_card_builds_without_ribbon_or_verdict() -> None:
     panel = build_model_combined_section()
 
+    assert {"ribbon", "verdict"}.isdisjoint(panel)
     assert not panel["history"].visible
     assert panel["win"].text == "waiting for steps"
 
