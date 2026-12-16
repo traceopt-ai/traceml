@@ -835,7 +835,7 @@ def test_diagnostics_prefer_time_and_keep_original_details() -> None:
     summary = panel["summary"].content
     assert summary.count("Compute-bound") == 1
     assert "Forward &lt; backward &amp; optimizer." in summary
-    assert "NO GPU" not in summary
+    assert "no gpu" not in summary.lower()
     assert "NO GPU" in panel["body"].content
     assert "Compute-bound; forward &lt; backward" in panel["body"].content
 
