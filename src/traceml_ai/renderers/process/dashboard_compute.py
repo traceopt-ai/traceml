@@ -35,6 +35,7 @@ from traceml_ai.renderers.shared.freshness import (
 )
 from traceml_ai.renderers.shared.run_series import (
     DEFAULT_RUN_SERIES_POLICY,
+    RECENT_WINDOW_S,
     RunSeriesPolicy,
     plan_run_series,
 )
@@ -52,7 +53,7 @@ from .dashboard_models import (
     RankSnapshot,
     RankTrace,
 )
-from .reporting import RECENT_WINDOW_S, RankClock
+from .reporting import RankClock
 from .reporting import opt_float as _opt_float
 from .reporting import read_rank_clock
 from .repository import ProcessRepository
@@ -60,9 +61,6 @@ from .repository import ProcessRepository
 # How many committed steps the card describes. Kept at the value the
 # section applied to its own history slice on 0.3.7.
 DASHBOARD_WINDOW = 100
-
-# ``RECENT_WINDOW_S``, the recent window the tiles describe, lives in
-# ``reporting.py`` with the per-rank read it bounds.
 
 # A rolling mean over minutes cannot visibly change between two ticks, so
 # the whole-run reads refresh on their own slower clock. Recomputing them

@@ -24,6 +24,9 @@ import sqlite3
 from dataclasses import dataclass
 from typing import Literal, Optional
 
+# System overview and per-rank Process metrics share a duration across cadences.
+RECENT_WINDOW_S = 60.0
+
 
 def finite(value: Optional[float]) -> Optional[float]:
     """A usable number, or ``None``.
@@ -275,6 +278,7 @@ def plan_run_series(
 
 __all__ = [
     "DEFAULT_RUN_SERIES_POLICY",
+    "RECENT_WINDOW_S",
     "finite",
     "HAS_RANGE_FRAME",
     "RunSeriesPlan",

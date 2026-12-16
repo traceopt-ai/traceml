@@ -8,10 +8,11 @@
 
 from __future__ import annotations
 
+import sqlite3
 import time
 from dataclasses import replace
 from datetime import datetime, timezone
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
 import numpy as np
 
@@ -21,6 +22,7 @@ from traceml_ai.renderers.shared.freshness import (
 )
 from traceml_ai.renderers.shared.run_series import (
     DEFAULT_RUN_SERIES_POLICY,
+    RECENT_WINDOW_S,
     RunSeriesPolicy,
     SeriesMode,
     plan_run_series,
@@ -29,7 +31,9 @@ from traceml_ai.renderers.shared.run_series import (
 from .common import gpu_reported as _gpu_reported
 from .common import reading as _opt_float
 from .dashboard_models import (
+    OverviewMetric,
     SystemDashboardPayload,
+    SystemOverview,
     SystemRollups,
     SystemSeries,
 )
@@ -47,45 +51,37 @@ def _positive(value: Any) -> Optional[float]:
     return v if v is not None and v > 0.0 else None
 
 
-def _empty_dashboard_series() -> Dict[str, Any]:
-    """Return the complete dashboard-series schema with no observations."""
-    return {
-        "x_time": [],
-        "cpu": [],
-        "gpu_avg": [],
-        "gpu_power": [],
-        "cpu_run": {
-            "t": [],
-            "avg": [],
-            "max": [],
-            "span_s": 0.0,
-            "window_s": 0.0,
-        },
-        "gpu_power_run": [],
-        "cpu_run_mode": "recent",
-        "power_run_mode": "recent",
-    }
+def _mean(values: Iterable[Optional[float]]) -> Optional[float]:
+    measured = [v for v in values if v is not None]
+    return sum(measured) / len(measured) if measured else None
 
 
-def _typed(
-    *,
-    window_len: int,
-    gpu_available: bool,
-    rollups: Dict[str, Any],
-    series: Dict[str, Any],
-) -> SystemDashboardPayload:
-    """Wrap the compute layer's mappings in the payload's own types.
+def _system_overview(
+    samples: List[sqlite3.Row],
+    gpu_rows: Dict[Tuple[Optional[int], int], List[sqlite3.Row]],
+) -> Optional[SystemOverview]:
+    """Average devices first so each measured tick has equal weight."""
+    if not samples:
+        return None
 
-    The mappings are built as dicts here because that is how the readers
-    and the numpy work naturally produce them; the types are the contract
-    the card reads, and the models own the adaptation so the shape is
-    described in one place.
-    """
-    return SystemDashboardPayload(
-        window_len=window_len,
-        gpu_available=gpu_available,
-        rollups=SystemRollups.from_dict(rollups),
-        series=SystemSeries.from_dict(series),
+    def metric(values: Iterable[Optional[float]]) -> OverviewMetric:
+        points = tuple(values)
+        return OverviewMetric(average=_mean(points), values=points)
+
+    util = []
+    power = []
+    for sample in samples:
+        rows = gpu_rows.get((sample["global_rank"], sample["seq"]), [])
+        live = [row for row in rows if _gpu_reported(row)]
+        util.append(_mean(_opt_float(row["util"]) for row in live))
+        power.append(_mean(_opt_float(row["power_usage_w"]) for row in live))
+
+    return SystemOverview(
+        window_s=RECENT_WINDOW_S,
+        gpu_util=metric(util),
+        gpu_power=metric(power),
+        cpu=metric(_opt_float(row["cpu_percent"]) for row in samples),
+        ram=metric(_opt_float(row["ram_used_bytes"]) for row in samples),
     )
 
 
@@ -298,7 +294,7 @@ class SystemDashboardComputer:
         """
         samples = self._db.fetch_recent_system_samples(conn, limit=window_n)
         if not samples:
-            return self._empty_payload()
+            return SystemDashboardPayload()
 
         # System telemetry is per machine. When the window holds more than
         # one host, show the leader node alone and say so, rather than a
@@ -310,7 +306,7 @@ class SystemDashboardComputer:
                 conn, limit=window_n, hostname=system_node["hostname"]
             )
             if not samples:
-                return self._empty_payload()
+                return SystemDashboardPayload()
 
         last = samples[-1]
         gpu_available = bool(last["gpu_available"] or False)
@@ -332,14 +328,21 @@ class SystemDashboardComputer:
         )
         ram_total = _positive(last["ram_total_bytes"])
 
-        gpu_rows = self._db.fetch_gpu_rows_for_samples(
+        # Detail charts keep their sample count. The overview covers a duration.
+        # Older samples can identify a node by rank alone.
+        node = system_node if system_node["hostname"] is not None else last
+        overview_samples = self._db.fetch_overview_samples(
             conn,
-            sample_keys=[
-                (sample["global_rank"], sample["seq"])
-                for sample in samples
-                if sample["seq"] is not None
-            ],
+            node_rank=node["node_rank"],
+            hostname=node["hostname"],
+            window_s=RECENT_WINDOW_S,
         )
+        sample_keys = dict.fromkeys(
+            (row["global_rank"], row["seq"])
+            for row in samples + overview_samples
+            if row["seq"] is not None
+        )
+        gpu_rows = self._db.fetch_gpu_rows_for_samples(conn, list(sample_keys))
         gpu_rows_by_key = self._db.group_gpu_rows_by_global_rank_seq(gpu_rows)
 
         n = len(samples)
@@ -621,11 +624,8 @@ class SystemDashboardComputer:
 
         x_time = [self._format_time_iso(ts) for ts in ts_hist.tolist()]
 
-        return _typed(
-            window_len=len(samples),
-            gpu_available=gpu_available,
-            rollups=rollups,
-            series={
+        series = SystemSeries.from_dict(
+            {
                 "x_time": x_time,
                 "cpu": _gap_list(cpu_hist),
                 "gpu_avg": (_gap_list(gpu_avg) if gpu_available else []),
@@ -646,7 +646,14 @@ class SystemDashboardComputer:
                 # named in the shared vocabulary both blocks now use.
                 "cpu_run_mode": cpu_mode,
                 "power_run_mode": power_mode if gpu_available else "recent",
-            },
+            }
+        )
+        return SystemDashboardPayload(
+            window_len=len(samples),
+            gpu_available=gpu_available,
+            overview=_system_overview(overview_samples, gpu_rows_by_key),
+            rollups=SystemRollups.from_dict(rollups),
+            series=series,
         )
 
     def _node_liveness(self, samples: Any, ts_hist: Any) -> Dict[str, Any]:
@@ -910,14 +917,4 @@ class SystemDashboardComputer:
 
         return SystemDashboardPayload(
             rollups=SystemRollups(status="No fresh system data"),
-            series=SystemSeries.from_dict(_empty_dashboard_series()),
-        )
-
-    def _empty_payload(self) -> SystemDashboardPayload:
-        """An empty payload carrying the full expected schema."""
-        return _typed(
-            window_len=0,
-            gpu_available=False,
-            rollups={},
-            series=_empty_dashboard_series(),
         )

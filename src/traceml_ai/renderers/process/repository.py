@@ -14,7 +14,10 @@ import sqlite3
 from dataclasses import dataclass
 from typing import Dict, List, Optional, Tuple
 
-from traceml_ai.renderers.shared.run_series import RunSeriesPlan
+from traceml_ai.renderers.shared.run_series import (
+    RECENT_WINDOW_S,
+    RunSeriesPlan,
+)
 
 # The two whole-run metrics this table can serve, as SQL the repository
 # owns. They are named constants rather than parameters on a generic
@@ -308,7 +311,7 @@ class ProcessRepository:
     def fetch_recent_rank_window(
         self,
         conn: sqlite3.Connection,
-        window_s: float = 60.0,
+        window_s: float = RECENT_WINDOW_S,
         newest_timestamp_unix_ns: Optional[int] = None,
         max_rows_per_rank: int = 2000,
     ) -> List[sqlite3.Row]:

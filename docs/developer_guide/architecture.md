@@ -30,6 +30,20 @@ the same unit; durations and chart coordinates remain in seconds. The Process
 and System panels use `observed_timestamp_unix_ns`, assigned when the
 aggregator processes an envelope, for liveness.
 
+### Dashboard resource windows
+
+The System overview and per-rank Process metrics share `RECENT_WINDOW_S`
+(60 seconds). Each stream uses its own latest source timestamp as the end
+of the window. A completed run keeps its final window.
+
+The System payload's `overview` contains host CPU usage (%), RAM used
+(bytes), GPU utilization (%) and power per GPU (watts). For each sample,
+TraceML averages each GPU metric across devices reporting it on the selected
+host. These readings can include other jobs. Each measured sample then
+contributes equally to its metric's average. Missing values leave gaps and
+measured zeros count. The existing System detail charts and CLI keep their
+own sample windows.
+
 ## Layers
 
 | Layer | Directory | Responsibility |
