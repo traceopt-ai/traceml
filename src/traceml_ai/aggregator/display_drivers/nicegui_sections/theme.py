@@ -230,6 +230,43 @@ _TIMING_CSS = """
 """
 
 
+_SYSTEM_CSS = """
+.tml-system-head,.tml-resource-title,.tml-reading{display:flex; align-items:center; gap:8px;}
+.tml-system-head{flex-wrap:wrap; margin:4px 2px 12px;}
+.tml-system-head .ctitle{margin-right:auto;}
+.tml-system-head .cmeta{overflow-wrap:anywhere;}
+.tml-system-window{display:flex; align-items:center; gap:6px;}
+.tml-system-window:has(:last-child:empty){display:none;}
+.tml-system-grid{display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:18px;}
+.tml-system-grid.tml-two{grid-template-columns:repeat(2,minmax(0,1fr));}
+.tml-resource{min-width:0; padding:17px 20px; container-type:inline-size;}
+.tml-resource-title{font-size:14px; font-weight:500; color:#51637e;}
+.tml-info{display:grid; place-items:center; flex-shrink:0; margin-left:auto; padding:4px 0 4px 4px;
+  border:0; background:none; color:#7188ac; cursor:pointer;}
+.tml-info:hover,.tml-info:focus-visible{color:#315ee7;}
+.tml-resource-tip.q-tooltip{display:grid; grid-template-columns:auto 1fr; gap:5px 14px; padding:10px 14px;
+  border-radius:9px; font:13px/1.45 var(--sans); background:#182338; color:white;}
+.tml-resource-tip>:nth-child(odd){color:#bdcbe1;}
+.tml-reading{justify-content:space-between; margin-top:15px; min-height:46px; font-variant-numeric:tabular-nums;}
+.tml-reading .kval{flex-shrink:0; max-width:calc(100% - 50px); font-size:29px; margin:0; letter-spacing:-.045em;}
+.tml-reading .kunit{font-size:16px; margin-left:5px; color:#60728f;}
+.tml-trend{color:var(--trace); width:40%; min-width:0; height:46px; overflow:visible;}
+@media(max-width:960px){.tml-system-grid{grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px;}}
+@media(max-width:1120px){.tml-resource{padding:13px 12px;}}
+@container(max-width:210px){
+  .tml-reading .kval{font-size:25px;}
+  .tml-reading .kunit{font-size:14px;}
+  .tml-resource-title{font-size:12px; gap:4px;}
+}
+@container(max-width:180px){
+  .tml-resource-title>div:first-child{display:none;}
+  .tml-reading{flex-direction:column; align-items:stretch; margin-top:8px;}
+  .tml-reading .kval{max-width:100%;}
+  .tml-trend{width:100%; height:34px;}
+}
+"""
+
+
 def head_html() -> str:
     """Full <style> block: offline @font-face + brand chrome + components."""
     return f"""
@@ -256,12 +293,13 @@ body{{
 }}
 {_HEADER_CSS}
 {_DIAGNOSTICS_CSS}
+{_SYSTEM_CSS}
 .meta-l{{font-family:var(--mono); font-size:9px; letter-spacing:.12em; color:var(--muted);}}
 .meta-v{{font-family:var(--mono); font-size:14px; font-weight:600; color:var(--ink); font-variant-numeric:tabular-nums;}}
 @keyframes tml-rise{{from{{opacity:0;transform:translateY(18px);}}to{{opacity:1;transform:none;}}}}
 .reveal{{animation:tml-rise .7s cubic-bezier(.2,.7,.2,1) both;}}
 .d1{{animation-delay:.07s;}} .d2{{animation-delay:.13s;}} .d3{{animation-delay:.19s;}} .d4{{animation-delay:.25s;}}
-.ctitle{{font-family:var(--sans); font-weight:600; font-size:var(--text-lg); color:var(--ink);}}
+.ctitle,.tml-detail-title{{font-family:var(--sans); font-weight:600; font-size:var(--text-lg); color:var(--ink);}}
 .cmeta{{font-family:var(--sans); font-size:var(--text-sm); color:var(--muted);}}
 {_TIMING_CSS}
 /* KPI tiles */

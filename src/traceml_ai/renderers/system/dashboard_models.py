@@ -42,50 +42,6 @@ class Stat:
 
 
 @dataclass(frozen=True)
-class RamStat:
-    """Host memory, carrying the capacity that makes the level readable.
-
-    Every field is optional because every one of them can be genuinely
-    unread: a window where no sample carried a level, or a row with no
-    capacity. 0.0 is a level a machine can be at, so it cannot also mean
-    "not measured".
-    """
-
-    now: Optional[float] = None
-    p95: Optional[float] = None
-    total: Optional[float] = None
-    headroom: Optional[float] = None
-
-
-@dataclass(frozen=True)
-class GpuMemStat:
-    """Device memory on the GPU holding the most, with its own capacity.
-
-    ``total`` is the capacity of the GPU reported in ``now``, not a sum
-    across devices, so the tile can read "used of total" about one card
-    rather than about an imaginary merged one.
-    """
-
-    now: Optional[float] = None
-    p95: Optional[float] = None
-    headroom: Optional[float] = None
-    total: Optional[float] = None
-
-
-@dataclass(frozen=True)
-class TempStat:
-    """Temperature, and the engine's verdict on it.
-
-    ``status`` is the diagnosis engine's word. The card prints it and does
-    not restate it in its own vocabulary.
-    """
-
-    now: Optional[float] = None
-    p95: Optional[float] = None
-    status: Optional[str] = None
-
-
-@dataclass(frozen=True)
 class PowerStat:
     """Board power, always the busiest GPU rather than a sum.
 
@@ -170,14 +126,10 @@ class CpuRunSeries:
 
 @dataclass(frozen=True)
 class SystemRollups:
-    """Every level the card shows, already decided."""
+    """Chart summaries, GPU details and host status."""
 
     cpu: Optional[Stat] = None
-    ram: Optional[RamStat] = None
-    gpu_util: Optional[Stat] = None
     gpu_delta: Optional[Stat] = None
-    gpu_mem: Optional[GpuMemStat] = None
-    temp: Optional[TempStat] = None
     gpu_power: Optional[PowerStat] = None
     gpus: Tuple[GpuRow, ...] = ()
     ctx: Optional[RunContext] = None
@@ -197,12 +149,6 @@ class SystemRollups:
     # Whether the spread has earned opening the per-GPU rows. A threshold
     # against a measurement is a severity call, so it is decided here.
     rows_over: bool = False
-    # Util readings in the newest tick. This gates the tile's unavailable
-    # state; it is not presented as coverage for the window median. A
-    # device with a NULL util column is absent from this number even when
-    # its other metrics reported. None preserves payload compatibility;
-    # zero explicitly means no current util reading.
-    util_gpu_count: Optional[int] = None
 
     @property
     def gpus_unreported(self) -> bool:
@@ -238,45 +184,12 @@ class SystemRollups:
                 p95=block.get("p95"),
             )
 
-        ram = raw.get("ram") or None
-        mem = raw.get("gpu_mem") or None
-        temp = raw.get("temp") or None
         power = raw.get("gpu_power") or None
         ctx = raw.get("ctx") or None
         span = raw.get("util_range")
         return cls(
             cpu=stat("cpu"),
-            gpu_util=stat("gpu_util"),
             gpu_delta=stat("gpu_delta"),
-            ram=(
-                RamStat(
-                    now=ram.get("now"),
-                    p95=ram.get("p95"),
-                    total=ram.get("total"),
-                    headroom=ram.get("headroom"),
-                )
-                if ram
-                else None
-            ),
-            gpu_mem=(
-                GpuMemStat(
-                    now=mem.get("now"),
-                    p95=mem.get("p95"),
-                    headroom=mem.get("headroom"),
-                    total=mem.get("total"),
-                )
-                if mem
-                else None
-            ),
-            temp=(
-                TempStat(
-                    now=temp.get("now"),
-                    p95=temp.get("p95"),
-                    status=temp.get("status"),
-                )
-                if temp
-                else None
-            ),
             gpu_power=(
                 PowerStat(
                     now=power.get("now"),
@@ -310,11 +223,6 @@ class SystemRollups:
             odd_gpus=tuple(raw.get("odd_gpus") or ()),
             util_range=(tuple(span) if span else None),
             rows_over=bool(raw.get("rows_over")),
-            util_gpu_count=(
-                int(raw["util_gpu_count"])
-                if raw.get("util_gpu_count") is not None
-                else None
-            ),
         )
 
 
@@ -324,7 +232,6 @@ class SystemSeries:
 
     x_time: Tuple[str, ...] = ()
     cpu: Tuple[Optional[float], ...] = ()
-    gpu_avg: Tuple[Optional[float], ...] = ()
     # Per-GPU power over the window: one entry per device, each
     # {"gpu_idx", "values"}. Not a flat series, which is what the
     # annotation used to claim.
@@ -344,7 +251,6 @@ class SystemSeries:
         return cls(
             x_time=tuple(raw.get("x_time") or ()),
             cpu=tuple(raw.get("cpu") or ()),
-            gpu_avg=tuple(raw.get("gpu_avg") or ()),
             gpu_power=tuple(raw.get("gpu_power") or ()),
             cpu_run=CpuRunSeries(
                 t=tuple(run.get("t") or ()),
@@ -361,19 +267,21 @@ class SystemSeries:
 
 @dataclass(frozen=True)
 class OverviewMetric:
-    """One value per host sample, with gaps excluded from the average."""
+    """The displayed statistic, its sample history and optional capacity."""
 
-    average: Optional[float]
+    value: Optional[float]
     values: Tuple[Optional[float], ...]
+    total: Optional[float] = None
 
 
 @dataclass(frozen=True)
 class SystemOverview:
-    """Host readings and per-GPU means over one source-time window."""
+    """One point per host sample on a shared time axis in seconds."""
 
     window_s: float
+    timestamps: Tuple[float, ...]
     gpu_util: OverviewMetric
-    gpu_power: OverviewMetric
+    gpu_memory: OverviewMetric
     cpu: OverviewMetric
     ram: OverviewMetric
 
@@ -391,10 +299,8 @@ class SystemDashboardPayload:
 
 __all__ = [
     "CpuRunSeries",
-    "GpuMemStat",
     "GpuRow",
     "PowerStat",
-    "RamStat",
     "RunContext",
     "Stat",
     "NodeLiveness",
@@ -403,7 +309,6 @@ __all__ = [
     "SystemOverview",
     "SystemRollups",
     "SystemSeries",
-    "TempStat",
 ]
 
 

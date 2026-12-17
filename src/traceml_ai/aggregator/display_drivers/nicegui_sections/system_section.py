@@ -4,20 +4,7 @@
 # you may not use this file except in compliance with the License.
 # SPDX-License-Identifier: Apache-2.0
 
-"""System dashboard block: four resource tiles and three collapsible sections.
-
-The tiles summarize GPU utilisation, memory and temperature plus RAM.
-Below them, CPU utilization, GPU power and GPU details are independent
-collapsible sections sharing one header style. CPU utilization and GPU power
-start closed. The two charts initially show recent raw samples. After the run
-outgrows that window, they use bounded whole-run series: rolling CPU values
-and fixed-duration GPU-power buckets. Both charts share a wall-clock axis.
-
-GPU details opens on its own when the computer says the spread has earned it.
-On a host that reports no GPU, the GPU tiles, the GPU power section and GPU
-details leave the card, which keeps the RAM tile and the CPU section.
-This section presents measurements and leaves verdicts to diagnostics.
-"""
+"""System overview and collapsible host CPU, GPU power and device details."""
 
 from __future__ import annotations
 
@@ -38,8 +25,48 @@ from traceml_ai.renderers.system.dashboard_models import (
 from . import charting, theme
 from .formatting import format_elapsed, format_gb_pair, format_window, gb
 
-# Window-p95 GPU utilisation spread (max - min, percentage points) that
-# automatically opens GPU details.
+_GPU_ICON = (
+    "M2 5h20v13H2z M7 18v2h9v-2 M12.5 11.5a3 3 0 1 1-6 0 3 3 0 1 1 6 0 M17 9v5"
+)
+_MEMORY_ICON = (
+    "M2 6h20v11H2z M5 17v2m4-2v2m6-2v2m4-2v2 M6 10v3m4-3v3m4-3v3m4-3v3"
+)
+_CPU_ICON = "M5 5h14v14H5z M9 9h6v6H9z M9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3m14-6h3m-3 6h3"
+
+_SYSTEM_TILES = (
+    (
+        "util",
+        "GPU utilization",
+        _GPU_ICON,
+        "#0d9e91",
+        "Average utilization",
+        "Average across GPUs",
+    ),
+    (
+        "mem",
+        "GPU memory",
+        _MEMORY_ICON,
+        "#ed862b",
+        "Peak memory used",
+        "Highest usage across GPUs",
+    ),
+    (
+        "cpu",
+        "CPU usage",
+        _CPU_ICON,
+        "#3569ed",
+        "Average CPU usage",
+        "Host CPU usage",
+    ),
+    (
+        "ram",
+        "RAM usage",
+        _MEMORY_ICON,
+        "#8854da",
+        "Peak RAM used",
+        "Host RAM in use",
+    ),
+)
 
 _GPU_COLORS = (
     "#f97316",
@@ -195,31 +222,47 @@ def cpu_axis_max(values: List[Any]) -> float:
     return 100.0
 
 
-def sparkline_svg(
-    values: List[Optional[float]],
-    color: str,
+def overview_sparkline(
+    timestamps: Sequence[float],
+    values: Sequence[Optional[float]],
+    key: str,
     *,
-    width: int = 64,
-    height: int = 14,
+    min_span: float = 0.0,
 ) -> str:
-    """Inline SVG polyline; gaps are dropped, an empty trace is no SVG."""
-    points = [(i, float(v)) for i, v in enumerate(values) if v is not None]
-    if not points:
+    """Draw a time-scaled trace, breaking the line at missing samples."""
+    measured = [v for v in values if v is not None]
+    if not measured:
         return ""
-    lo = min(v for _, v in points)
-    hi = max(v for _, v in points)
-    span = (hi - lo) or 1.0
-    step = width / max(len(values) - 1, 1)
-    inner = height - 4
-    coords = " ".join(
-        f"{i * step:.1f},{1 + inner - (v - lo) / span * inner:.1f}"
-        for i, v in points
-    )
+    low, high = min(measured), max(measured)
+    if high > low:
+        low, high, _ = charting.drift_axis_bounds(measured, min_span=min_span)
+    span = timestamps[-1] - timestamps[0]
+    lines, fills = [], []
+    for i, (timestamp, value) in enumerate(zip(timestamps, values)):
+        if value is None:
+            continue
+        x = f"{100 * (timestamp - timestamps[0]) / span:.1f}" if span else "50"
+        y = 38 - 34 * (value - low) / (high - low) if high > low else 21
+        point = f"{x},{y:.1f}"
+        if i == 0 or values[i - 1] is None:
+            # A round cap makes an isolated reading visible.
+            lines.append(f"M{point}l0,0")
+            fills.append(f"M{x},46L{point}")
+        else:
+            lines.append(f"L{point}")
+            fills.append(f"L{point}")
+        if i + 1 == len(values) or values[i + 1] is None:
+            fills.append("V46Z")
+
     return (
-        f'<svg viewBox="0 0 {width} {height}" '
-        f'style="width:{width}px;height:{height}px;vertical-align:middle">'
-        f'<polyline points="{coords}" fill="none" stroke="{color}" '
-        'stroke-width="1.4"/></svg>'
+        '<svg class="tml-trend" aria-hidden="true" viewBox="0 0 100 46" preserveAspectRatio="none">'
+        f'<defs><linearGradient id="tml-fill-{key}" x2="0" y2="1">'
+        '<stop stop-color="currentColor" stop-opacity=".18"/>'
+        '<stop offset="1" stop-color="currentColor" stop-opacity="0"/>'
+        "</linearGradient></defs>"
+        f'<path d="{"".join(fills)}" fill="url(#tml-fill-{key})"/>'
+        f'<path d="{"".join(lines)}" fill="none" stroke="currentColor" stroke-width="{4 if len(measured) == 1 else 1.7}" '
+        'vector-effect="non-scaling-stroke" stroke-linecap="round" stroke-linejoin="round"/></svg>'
     )
 
 
@@ -314,7 +357,7 @@ def rows_html(
             f"<tr{cls}>"
             f'<td><span style="color:{color}">■</span> gpu{idx}</td>'
             f'<td class="tml-util">{_num(util)}</td>'
-            f"<td>{sparkline_svg(series_by_idx.get(idx, []), color)}</td>"
+            f"<td>{charting.sparkline_svg(series_by_idx.get(idx, []), color)}</td>"
             f"<td>{mem}</td><td>{_num(g.temp)}</td><td>{watts}</td>"
             "</tr>"
         )
@@ -457,52 +500,91 @@ def _resize_on_open(exp: Any, chart: Any) -> None:
     exp.on("after-show", lambda: chart.run_chart_method("resize"))
 
 
-def build_system_section() -> Dict[str, Any]:
+def _build_overview(panel: Dict[str, Any]) -> None:
+    """Create the four cards once. Only readings and status change on each tick."""
+    with ui.element("div").classes("tml-system-head"):
+        ui.label("System").classes("ctitle")
+        panel["note"] = ui.label("waiting for data").classes("cmeta")
+        with ui.element("div").classes("cmeta tml-system-window"):
+            ui.icon("schedule", size="15px")
+            panel["window"] = ui.label("")
+
+    with ui.element("div").classes("tml-system-grid") as grid:
+        panel["grid"] = grid
+        for key, title, icon, color, summary, point in _SYSTEM_TILES:
+            tile = (
+                ui.element("article")
+                .classes("glass tml-resource")
+                .style(f"--trace:{color}")
+            )
+            panel["tile_els"][key] = tile
+            with tile:
+                with ui.element("div").classes("tml-resource-title"):
+                    ui.html(
+                        f'<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" '
+                        f'fill="none" stroke="{color}" stroke-width="1.7"><path d="{icon}"/></svg>',
+                        sanitize=False,
+                    )
+                    ui.label(title)
+                    info = (
+                        ui.element("button")
+                        .classes("tml-info")
+                        .props(f'type=button aria-label="About {title}"')
+                    )
+                    with info:
+                        ui.icon("info_outline", size="17px")
+                        with (
+                            ui.tooltip()
+                            .classes("tml-resource-tip")
+                            .props(
+                                'anchor="top middle" self="bottom middle"'
+                            ) as tip
+                        ):
+                            ui.label("Value")
+                            ui.label(summary)
+                            ui.label("Each point")
+                            panel["points"][key] = ui.label(point)
+                    # Quasar handles hover. Keep taps and keyboard access local.
+                    for event in ("focus", "click"):
+                        info.on(
+                            event,
+                            js_handler=f"() => getElement({tip.id}).show()",
+                        )
+                    for event in ("blur", "keydown.esc"):
+                        info.on(
+                            event,
+                            js_handler=f"() => getElement({tip.id}).hide()",
+                        )
+                panel["tiles"][key] = ui.html(NA, sanitize=False).classes(
+                    "tml-reading"
+                )
+
+
+def build_system_section(
+    overview_slot: Optional[ui.element] = None,
+) -> Dict[str, Any]:
     panel: Dict[str, Any] = {
         "tiles": {},
-        "subs": {},
         "tile_els": {},
-        # The built card is the GPU layout: every slot shown, no
-        # placeholder.
+        "points": {},
         "gpu_layout": "gpu",
         "_over": False,
         "_sig": None,
     }
+    with (
+        overview_slot
+        if overview_slot is not None
+        else ui.element("section").classes("w-full")
+    ):
+        _build_overview(panel)
+
     card = ui.element("div").classes("glass reveal")
     card.style(
         "padding:18px 20px; width:100%; height:100%; "
         "display:flex; flex-direction:column; overflow:hidden;"
     )
     with card:
-        with (
-            ui.row()
-            .classes("w-full items-center")
-            .style("margin-bottom:10px; gap:12px;")
-        ):
-            ui.label("System").classes("ctitle")
-            ui.element("div").style("flex:1;")
-            panel["note"] = ui.label("waiting for data").classes("cmeta")
-
-        with ui.element("div").classes("tilerow").style("margin-bottom:10px;"):
-            for key, label, acc in (
-                ("util", "gpu util", theme.C_GPU),
-                ("mem", "gpu mem", theme.C_GPU),
-                ("temp", "gpu temp", theme.C_GPU),
-                ("ram", "ram usage", theme.C_CPU),
-            ):
-                tile = (
-                    ui.element("div")
-                    .classes("kpi")
-                    .style(f"--acc:{acc}; min-width:0;")
-                )
-                with tile:
-                    ui.label(label).classes("klab")
-                    panel["tiles"][key] = ui.html(NA, sanitize=False).classes(
-                        "kval"
-                    )
-                    panel["subs"][key] = ui.label("").classes("ksub")
-                panel["tile_els"][key] = tile
-
+        ui.label("System details").classes("tml-detail-title mb-2")
         cpu, panel["cpu_hint"] = _collapsible(
             "CPU utilization",
             margin_top="2px",
@@ -562,8 +644,10 @@ def build_system_section() -> Dict[str, Any]:
                 panel["power_label"] = ui.label("gpu power · per GPU").classes(
                     "estlabel"
                 )
-                # On a one-GPU run the current reading sits here, at the right
-                # edge like the CPU value, in place of GPU details.
+                with panel["power_label"]:
+                    panel["power_label_tip"] = ui.tooltip("").props(
+                        _TIP_FROM_LEFT
+                    )
                 ui.element("div").style("flex:1;")
                 panel["power_value"] = ui.label("").style(
                     f"{_MONO} font-size:var(--text-sm); font-weight:600; "
@@ -598,23 +682,18 @@ def build_system_section() -> Dict[str, Any]:
 
 
 def _set_gpu_layout(panel: Dict[str, Any], layout: str) -> None:
-    """Show the GPU slots that the layout from ``gpu_layout`` calls for.
-
-    A CPU-only host has no GPU slots at all. The three GPU tiles, the
-    GPU power section (heading, chart and placeholder) and GPU details
-    all leave the layout, so the card shrinks to what was measured instead of
-    repeating the same absence in every slot. In the waiting layout,
-    every slot keeps its place and the placeholders stand in for the
-    chart and the rows. A card waits before its first sample. A GPU
-    host's card also waits once its reads have failed past the stale TTL.
-    """
+    """Keep placeholders until the host reports whether it has GPUs."""
     if panel.get("gpu_layout") == layout:
         return
     panel["gpu_layout"] = layout
+    panel["_overview"] = None
     gpu = layout == "gpu"
     waiting = layout == "waiting"
     kept = layout != "cpu_only"
-    for key in ("util", "mem", "temp"):
+    panel["grid"].classes(
+        replace="tml-system-grid" if kept else "tml-system-grid tml-two"
+    )
+    for key in ("util", "mem"):
         panel["tile_els"][key].style(f"display:{'block' if kept else 'none'};")
     panel["power"].style(f"display:{'block' if kept else 'none'};")
     panel["power_head"].style(f"display:{'flex' if kept else 'none'};")
@@ -715,99 +794,69 @@ def _update_cpu_chart(
 
 
 def _update_system_tiles(
-    panel: Dict[str, Any],
-    roll: SystemRollups,
-    *,
-    layout: str,
-    has_data: bool,
+    panel: Dict[str, Any], data: SystemDashboardPayload, layout: str
 ) -> None:
-    """Update the System header and four resource tiles.
-
-    Reads the typed rollups. Absence is a ``None`` field rather than a
-    missing key, so a tile that has nothing to say says so instead of
-    asking whether somebody remembered to put the key there.
-    """
-    ram = roll.ram
-    num, rest = format_gb_pair(
-        ram.now if ram else None, ram.total if ram else None
-    )
-    panel["tiles"]["ram"].content = theme.kval(num, f" {rest}" if rest else "")
-    panel["subs"]["ram"].text = "used / total"
-
+    roll = data.rollups
+    overview = data.overview
     notes = []
     node_note = node_scope_text(roll.ctx)
     if node_note:
         notes.append(node_note)
-    # The compute layer's error boundary serves the last good payload and
-    # says why here. Without this the card showed held-over numbers as
-    # current, which is a frozen card a reader cannot tell from a live
-    # one. The wording is the computer's, not the card's.
-    # Two different absences, both worth saying and neither the other:
-    # `status` means a READ failed and these numbers are held over,
-    # liveness means the MACHINE stopped sending. The verdict word is
-    # the compute layer's; this only turns it into a sentence.
     live = roll.node_liveness
     if live is not None and live.state == "stale":
         age = format_elapsed(live.age_s) if live.age_s is not None else ""
         notes.append(f"not reporting for {age}" if age else "not reporting")
     if roll.status:
         notes.append(roll.status)
-    if not has_data:
+    if not data.window_len and not roll.status:
         notes.append("waiting for data")
+    elif roll.gpus_unreported:
+        notes.append("GPU sample unreported")
     panel["note"].text = " · ".join(notes)
 
-    if layout != "gpu":
-        # Waiting, the tiles hold their place without a reading. CPU-only,
-        # they are hidden and cleared, so no absence marker is left in them.
-        waiting = layout == "waiting"
-        for key in ("util", "mem", "temp"):
-            panel["tiles"][key].content = NA if waiting else ""
-            panel["subs"][key].text = ""
+    single = len(roll.gpus) == 1
+    panel["points"]["util"].text = (
+        "GPU utilization" if single else "Average across GPUs"
+    )
+    panel["points"]["mem"].text = (
+        "GPU memory used" if single else "Highest usage across GPUs"
+    )
+    if overview is not None and overview == panel.get("_overview"):
         return
-
-    n_gpus = len(roll.gpus) or (roll.ctx.gpu_count if roll.ctx else 0)
-    unreported = roll.gpus_unreported
-
-    util = roll.gpu_util
-    panel["tiles"]["util"].content = theme.kval(
-        _num(util.p50 if util else None), "%"
+    panel["_overview"] = overview
+    panel["window"].text = (
+        f"Last {overview.window_s:g} seconds" if overview else ""
     )
-    one_gpu = n_gpus == 1
-    # The tile is a window median; this count describes only the latest tick.
-    # Label that scope explicitly so it is not mistaken for window coverage.
-    latest_count = roll.util_gpu_count
-    if unreported or latest_count == 0:
-        # Nothing was read, so there is no mean to qualify. The tile said
-        # 0% here, which is a measurement, and no device measured it.
-        panel["tiles"]["util"].content = NA
-        util_sub = "GPU sample unreported"
-    elif one_gpu:
-        util_sub = "1 GPU"
-    elif latest_count is not None:
-        util_sub = f"latest: {latest_count}/{n_gpus} reporting"
-    else:
-        util_sub = "avg of reporting GPUs"
-    panel["subs"]["util"].text = util_sub
-
-    if unreported:
-        panel["tiles"]["mem"].content = NA
-        panel["subs"]["mem"].text = "GPU sample unreported"
-        panel["tiles"]["temp"].content = NA
-        panel["subs"]["temp"].text = "GPU sample unreported"
-        return
-
-    mem = roll.gpu_mem
-    num, rest = format_gb_pair(
-        mem.now if mem else None, mem.total if mem else None
-    )
-    panel["tiles"]["mem"].content = theme.kval(num, f" {rest}" if rest else "")
-    panel["subs"]["mem"].text = "used / total" if one_gpu else "max GPU"
-    temp = roll.temp
-    panel["tiles"]["temp"].content = theme.kval(
-        _num(temp.now if temp else None), " °C"
-    )
-    # A qualifier keeps all four tile heights equal on single-GPU hosts.
-    panel["subs"]["temp"].text = "1 GPU" if one_gpu else "max GPU"
+    metrics = {}
+    if overview:
+        metrics = {
+            "util": overview.gpu_util,
+            "mem": overview.gpu_memory,
+            "cpu": overview.cpu,
+            "ram": overview.ram,
+        }
+    for key, tile in panel["tiles"].items():
+        metric = metrics.get(key)
+        if layout == "cpu_only" and key in ("util", "mem"):
+            tile.content = ""
+            continue
+        if overview is None or metric is None or metric.value is None:
+            tile.content = NA
+            continue
+        # Keep small changes in proportion without smoothing away peaks.
+        if key in ("mem", "ram"):
+            number, unit = format_gb_pair(metric.value, metric.total)
+            unit = unit.replace(".0 GiB", " GiB")
+            min_span = 0.02 * (metric.total or metric.value)
+        else:
+            number, unit = f"{metric.value:.1f}", "%"
+            min_span = 5.0  # percentage points
+        trend = overview_sparkline(
+            overview.timestamps, metric.values, key, min_span=min_span
+        )
+        tile.content = (
+            f'<div class="kval">{theme.kval(number, unit)}</div>{trend}'
+        )
 
 
 def _update_power_chart(
@@ -827,6 +876,7 @@ def _update_power_chart(
     if layout != "gpu":
         # Only a waiting card shows this slot; a CPU-only card hides it.
         panel["power_label"].text = "gpu power"
+        panel["power_label_tip"].text = ""
         panel["power_value"].text = ""
         panel["power_placeholder"].text = (
             "waiting for data" if layout == "waiting" else ""
@@ -835,8 +885,6 @@ def _update_power_chart(
 
     gpu_power = roll.gpu_power
     limit = gpu_power.limit if gpu_power else None
-    # One GPU: its current reading beside the chart replaces the per-GPU
-    # row that leaves the card. With several GPUs the rows carry it.
     if len(roll.gpus) == 1:
         now = gpu_power.now if gpu_power else None
         panel["power_value"].text = power_value_text(now, limit)
@@ -848,6 +896,7 @@ def _update_power_chart(
     if not any(value is not None for value in flat):
         chart.style("display:none;")
         panel["power_label"].text = "gpu power · not reported"
+        panel["power_label_tip"].text = ""
         return
     if not changed:
         return
@@ -962,7 +1011,7 @@ def _update_power_chart(
         panel["power_label"].text = f"{head} · recent history" + (
             f" · average and lowest every {window}" if window else ""
         )
-        panel["power_label"].tooltip(
+        panel["power_label_tip"].text = (
             f"Available history, {format_span(run_span)[5:]}. "
             + (
                 f"The solid line shows the GPU's average power every "
@@ -979,7 +1028,7 @@ def _update_power_chart(
         panel["power_label"].text = (
             f"{head} · {span_words}" if span_words else head
         )
-        panel["power_label"].tooltip(
+        panel["power_label_tip"].text = (
             "Recent power readings for "
             + ("the GPU" if single else "each GPU")
             + ", compared with its power limit."
@@ -1002,13 +1051,6 @@ def _update_gpu_rows(
         return
 
     gpus = list(roll.gpus)
-    # One GPU has nothing to compare against: its row would repeat the
-    # tiles and its sparkline would repeat the power chart, so the rows
-    # leave the card. Shown again if more GPUs report.
-    if len(gpus) == 1:
-        panel["rows"].style("display:none;")
-        return
-    panel["rows"].style("display:block;")
     pseries = list(series.gpu_power)
     over = roll.rows_over
     if should_auto_open(prev_over=panel["_over"], over=over):
@@ -1079,12 +1121,7 @@ def update_system_section(panel: Dict[str, Any], data: Any) -> None:
         whole_run=cpu_whole,
         aligned=aligned,
     )
-    _update_system_tiles(
-        panel,
-        roll,
-        layout=layout,
-        has_data=has_data,
-    )
+    _update_system_tiles(panel, data, layout)
     _update_power_chart(
         panel,
         roll,

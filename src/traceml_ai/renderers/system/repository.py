@@ -176,7 +176,8 @@ class SystemRepository:
         scope = (node_rank, hostname)
         return conn.execute(
             """
-            SELECT global_rank, seq, cpu_percent, ram_used_bytes
+            SELECT global_rank, seq, timestamp_unix_ns, cpu_percent,
+                   ram_used_bytes, ram_total_bytes
             FROM system_samples
             WHERE node_rank IS ? AND hostname IS ?
               AND timestamp_unix_ns >= (

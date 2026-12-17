@@ -83,23 +83,15 @@ def define_pages(cls):
                     update_model_combined_section,
                 )
 
-            # System | Process: the evidence pair (the node, its ranks),
-            # side by side at exactly half the width each. Heights are not
-            # stretched to match (items-start): the two blocks share one
-            # skeleton (a tiles row, fixed-height chart slots, one
-            # disclosure), so they are equal by construction while their
-            # disclosures are closed, and an opened disclosure grows only
-            # its own card. Process adopts the skeleton in its own PR; until
-            # then it is today's card. The System block carries the GPU
-            # headline itself (util tile + per-GPU rows), so there is no
-            # gauge.
+            # The overview and detail charts share one System subscription.
+            overview = ui.element("section").classes("w-full")
             with (
                 ui.row()
                 .classes("w-full items-start")
                 .style("gap:16px; flex-wrap:wrap;")
             ):
                 with _cell("1 1 0"):
-                    system_cards = build_system_section()
+                    system_cards = build_system_section(overview)
                 with _cell("1 1 0"):
                     cards = build_process_section()
                     cls.subscribe_layout(

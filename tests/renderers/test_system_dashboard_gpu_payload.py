@@ -4,15 +4,7 @@
 # you may not use this file except in compliance with the License.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Per-GPU facts in the SYSTEM dashboard payload: power and the GPU rows.
-
-The settled System block shows the across-GPU average for utilisation and
-pairs it with the per-GPU rows, so the payload has to carry what the rows
-need: each GPU's own utilisation, memory, temperature, power and limit, plus
-a power history per GPU for the power chart. Every aggregate cell is the
-max GPU, never a sum, and a GPU that did not report in a tick is a gap in
-its series, not a zero.
-"""
+"""System overview reductions, detail charts and per-device readings."""
 
 from __future__ import annotations
 
@@ -125,7 +117,7 @@ def test_one_busy_of_four_reads_average_with_full_spread(
 
     # The headline stays the across-GPU average (25) and the spread that
     # opens the per-GPU rows reads the full 100 points.
-    assert roll.gpu_util.p50 == 25.0
+    assert out.overview.gpu_util.value == 25.0
     assert roll.gpu_delta.p95 == 100.0
 
     # The detail view retains the maximum board power.
@@ -135,9 +127,9 @@ def test_one_busy_of_four_reads_average_with_full_spread(
         limit=LIMIT,
         floor=33.0,  # the idle GPUs' draw, the run's lowest
     )
-    assert roll.gpu_mem.now == 6.67 * GB
-    assert roll.gpu_mem.total == 16.1 * GB
-    assert roll.temp.now == 54.0
+    assert out.overview.gpu_memory.value == 6.67 * GB
+    assert out.overview.gpu_memory.total == 16.1 * GB
+    assert roll.gpus[0].temp == 54.0
 
     gpus = roll.gpus
     assert [g.gpu_idx for g in gpus] == [0, 1, 2, 3]
@@ -180,9 +172,9 @@ def test_overview_averages_devices_then_samples(tmp_path: Path) -> None:
     overview = _payload(db).overview
     assert overview is not None
     assert overview.gpu_util.values == (25.0, 100.0)
-    assert overview.gpu_util.average == 62.5
-    assert overview.gpu_power.values == (41.75, 66.0)
-    assert overview.gpu_power.average == 53.875
+    assert overview.gpu_util.value == 62.5
+    assert overview.timestamps == (1000.0, 1002.0)
+    assert overview.gpu_memory.values == (6.67 * GB, 6.31 * GB)
 
 
 def test_overview_uses_source_time_at_fast_sampling_rates(
@@ -209,21 +201,22 @@ def test_overview_uses_source_time_at_fast_sampling_rates(
     assert overview is not None and overview.window_s == 60
     # Both endpoints count. The first sample is 60.1 seconds old.
     assert overview.gpu_util.values == (0.0,) * 601
-    assert overview.gpu_util.average == 0.0
-    assert overview.cpu.average == 10.0
+    assert overview.gpu_util.value == 0.0
+    assert overview.cpu.value == 10.0
     assert overview.ram.values[0] == GB
     assert overview.ram.values[-1] == 601 * GB
-    assert overview.ram.average == 301 * GB
+    assert overview.ram.value == 601 * GB
 
 
 def test_all_busy_reads_zero_spread(tmp_path: Path) -> None:
     db = tmp_path / "a.db"
     _write(db, lambda seq: _all_busy())
-    roll = _payload(db).rollups
-    assert roll.gpu_util.p50 == 100.0
+    out = _payload(db)
+    roll = out.rollups
+    assert out.overview.gpu_util.value == 100.0
     assert roll.gpu_delta.p95 == 0.0
     assert roll.gpu_power.now == 69.0  # max GPU (gpu3), not 270
-    assert roll.temp.now == 56.0
+    assert roll.gpus[3].temp == 56.0
 
 
 def test_missing_gpu_row_is_a_gap_not_a_zero(tmp_path: Path) -> None:
@@ -253,9 +246,9 @@ def test_no_gpu_payload_carries_empty_gpu_lists(tmp_path: Path) -> None:
     assert out.series.gpu_power == ()
     assert list(out.series.cpu) == [8.0] * TICKS
     assert out.overview is not None
-    assert out.overview.cpu.average == 8.0
-    assert out.overview.gpu_util.average is None
-    assert out.overview.gpu_power.average is None
+    assert out.overview.cpu.value == 8.0
+    assert out.overview.gpu_util.value is None
+    assert out.overview.gpu_memory.value is None
 
 
 def test_unreported_power_stays_none(tmp_path: Path) -> None:
@@ -266,16 +259,19 @@ def test_unreported_power_stays_none(tmp_path: Path) -> None:
     assert out.rollups.gpus[0].power is None
     assert out.series.gpu_power[0]["values"] == [None] * TICKS
     # Utilisation is unaffected by a missing power column.
-    assert out.rollups.gpu_util.p50 == 25.0
+    assert out.overview.gpu_util.value == 25.0
 
 
 def test_empty_database_payload_keeps_the_schema(tmp_path: Path) -> None:
     db = tmp_path / "e.db"
     with sqlite_database(db, init_summary_schema):
         pass
-    out = _payload(db)
+    computer = SystemDashboardComputer(str(db))
+    out = computer.compute()
     assert out.window_len == 0
     assert out.overview is None
+    # Polling before the first sample should keep waiting without a stale warning.
+    assert computer.compute().rollups.status is None
     assert out.series.gpu_power == ()
     assert out.series.cpu_run == CpuRunSeries()
     assert out.series.gpu_power_run == ()
@@ -329,10 +325,9 @@ def test_two_node_window_shows_the_leader_node_only(tmp_path: Path) -> None:
     # Node 0's own window, not a zig-zag between the two hosts.
     assert set(out.series.cpu) == {10.0}
     assert out.overview is not None
-    assert out.overview.cpu.average == 10.0
-    assert out.overview.gpu_power.average == 66.0
+    assert out.overview.cpu.value == 10.0
     assert roll.cpu.p50 == 10.0
-    assert roll.gpu_util.p50 == 100.0
+    assert out.overview.gpu_util.value == 100.0
     assert [g.gpu_idx for g in roll.gpus] == [0]
     assert roll.gpus[0].power == 66.0
     assert out.series.gpu_power[0]["values"] == [66.0] * TICKS
@@ -387,6 +382,9 @@ def test_legacy_zero_placeholder_tick_is_unreported(tmp_path: Path) -> None:
     assert roll.gpu_power.limit == LIMIT
     assert roll.gpu_power.now is None
     assert roll.gpu_power.floor == 66.0
+    assert out.overview.gpu_memory.values[-1] is None
+    assert out.overview.gpu_memory.value == 6.31 * GB
+    assert out.overview.gpu_memory.total == 16.1 * GB
     for g in roll.gpus:
         assert g.power is None and g.power_limit is None
         assert g.mem_total is None and g.temp is None
@@ -680,17 +678,12 @@ def test_an_unreported_gpu_does_not_drag_the_average_down(tmp_path: Path):
         return out
 
     _write(db, rows)
-    roll = _payload(db).rollups
+    out = _payload(db)
+    roll = out.rollups
 
-    assert roll.gpu_util.p50 == 100.0
+    assert out.overview.gpu_util.value == 100.0
     assert roll.gpu_delta.p95 == 0.0
     assert roll.rows_over is False
-    # The count is the MEAN's denominator, not the number of devices that
-    # reported. gpu1 reported, so it is live, but its util is absent, so
-    # the mean covers three. A label saying "avg of 4 GPUs" over three
-    # readings is the same defect this test exists to prevent, and every
-    # assertion above passes with that label.
-    assert roll.util_gpu_count == 3
 
 
 def test_a_legacy_zero_placeholder_is_not_an_idle_gpu(tmp_path: Path):
@@ -724,35 +717,13 @@ def test_a_legacy_zero_placeholder_is_not_an_idle_gpu(tmp_path: Path):
     roll = out.rollups
 
     assert [g.gpu_idx for g in roll.gpus if not g.reported] == [1]
-    assert roll.gpu_util.p50 == 100.0
+    assert out.overview.gpu_util.value == 100.0
     assert roll.gpu_delta.p95 == 0.0
     assert roll.rows_over is False
-    # The tile must not claim to average devices it did not read.
-    assert roll.util_gpu_count == 3
-
-
-def test_all_reporting_leaves_the_count_at_the_device_count(tmp_path: Path):
-    db = tmp_path / "healthy.db"
-    _write(
-        db,
-        lambda seq: [
-            _gpu(i, 100.0, 66.0, temp=45.0, mem_used=6.3 * GB)
-            for i in range(4)
-        ],
-    )
-    roll = _payload(db).rollups
-    assert roll.util_gpu_count == 4
-    assert roll.gpu_util.p50 == 100.0
 
 
 def test_a_host_where_no_gpu_reports_has_no_average_to_show(tmp_path: Path):
-    """Trigger (b) at full scale, which had no coverage at all.
-
-    This fixture uses legacy all-zero placeholders for a host-wide failure.
-    The mean then covers nothing. A tile reading 0% would be a measurement
-    that no device made, so the payload states a count of zero and the card
-    reads n/a rather than inventing an idle host.
-    """
+    """Legacy placeholders for a host-wide failure must stay absent."""
     db = tmp_path / "all-failed.db"
     zero = {
         "gpu_idx": 0,
@@ -764,9 +735,10 @@ def test_a_host_where_no_gpu_reports_has_no_average_to_show(tmp_path: Path):
         "power_limit_w": 0.0,
     }
     _write(db, lambda seq: [dict(zero, gpu_idx=i) for i in range(4)])
-    roll = _payload(db).rollups
+    out = _payload(db)
+    roll = out.rollups
 
-    assert roll.util_gpu_count == 0
+    assert out.overview.gpu_util.value is None
     assert roll.gpus_unreported is True
     assert all(not g.reported for g in roll.gpus)
 
@@ -789,15 +761,15 @@ def test_memory_pairs_stay_with_their_own_device(tmp_path: Path):
         ]
 
     _write(db, rows)
-    rollups = _payload(db).rollups
+    out = _payload(db)
+    rollups = out.rollups
     entry = next(row for row in rollups.gpus if row.gpu_idx == 1)
     assert (entry.mem_used, entry.mem_total) == (7.0 * GB, 8.0 * GB)
 
-    mem = rollups.gpu_mem
+    mem = out.overview.gpu_memory
     assert mem is not None
-    assert mem.now == 7.0 * GB
+    assert mem.value == 7.0 * GB
     assert mem.total == 8.0 * GB
-    assert mem.headroom == 1.0 * GB
 
 
 def test_a_gpu_that_goes_quiet_midway_only_leaves_its_own_ticks(tmp_path):
@@ -827,12 +799,12 @@ def test_a_gpu_that_goes_quiet_midway_only_leaves_its_own_ticks(tmp_path):
         return out
 
     _write(db, rows)
-    roll = _payload(db).rollups
+    out = _payload(db)
+    roll = out.rollups
     # The mean never dips: the ticks gpu1 missed averaged the other three.
-    assert roll.gpu_util.p50 == 100.0
+    assert out.overview.gpu_util.value == 100.0
     assert roll.gpu_delta.p95 == 0.0
-    # The newest tick is one of the ones it missed.
-    assert roll.util_gpu_count == 3
+    assert out.overview.gpu_util.values == (100.0,) * TICKS
 
 
 # --- a tick where nothing reported is a gap, not a zero (#430) -----------
@@ -870,21 +842,14 @@ def test_a_tick_where_no_gpu_reported_is_a_gap_in_the_chart(tmp_path: Path):
     _write(db, rows)
     out = _payload(db)
 
-    series = list(out.series.gpu_avg)
+    series = out.overview.gpu_util.values
     assert series[TICKS // 2] is None
     assert all(v == 100.0 for i, v in enumerate(series) if i != TICKS // 2)
-    assert out.overview is not None
-    assert out.overview.gpu_util.values == tuple(series)
-    assert out.overview.gpu_power.average == 66.0
+    assert out.overview.gpu_memory.values[TICKS // 2] is None
 
 
 def test_a_blind_tick_does_not_drag_the_window_statistics(tmp_path: Path):
-    """The tile summarises what was measured, not what was not.
-
-    A zero in the array is not only drawn, it is also fed to the window
-    percentiles, so repeated blind ticks pull the headline number down on
-    a host that never left 100%.
-    """
+    """Repeated missing samples leave the measured average unchanged."""
     db = tmp_path / "blind-many.db"
     zero = {
         "gpu_idx": 0,
@@ -897,8 +862,6 @@ def test_a_blind_tick_does_not_drag_the_window_statistics(tmp_path: Path):
     }
 
     def rows(seq: int):
-        # Half the window blind, so the median moves if the blind ticks
-        # are counted: ten zeros and ten hundreds median to 50.
         if seq % 2 == 0:
             return [dict(zero, gpu_idx=i) for i in range(4)]
         return [
@@ -907,10 +870,11 @@ def test_a_blind_tick_does_not_drag_the_window_statistics(tmp_path: Path):
         ]
 
     _write(db, rows)
-    roll = _payload(db).rollups
-    assert roll.gpu_util.p50 == 100.0
+    out = _payload(db)
+    roll = out.rollups
+    assert out.overview.gpu_util.value == 100.0
     assert roll.gpu_delta.p95 == 0.0
-    assert roll.temp.p95 == 45.0
+    assert roll.gpus[0].temp == 45.0
 
 
 def test_missing_host_readings_are_not_counted_as_zero(tmp_path: Path):
@@ -949,8 +913,6 @@ def test_missing_host_readings_are_not_counted_as_zero(tmp_path: Path):
     conn.execute(
         "UPDATE system_samples SET cpu_percent = NULL WHERE seq % 2 = 0"
     )
-    # Leave the newest RAM reading absent to cover both the percentile and
-    # the newest-measured value used to derive headroom.
     conn.execute(
         "UPDATE system_samples SET ram_used_bytes = NULL WHERE seq % 2 = 1"
     )
@@ -962,44 +924,45 @@ def test_missing_host_readings_are_not_counted_as_zero(tmp_path: Path):
     assert out.rollups.cpu.p95 == 80.0
     # And the chart shows the gaps rather than drawing them at zero.
     assert list(out.series.cpu).count(None) == 10
-    assert out.rollups.ram is not None
-    assert out.rollups.ram.now == 8.0 * GB
-    assert out.rollups.ram.p95 == 8.0 * GB
-    assert out.rollups.ram.headroom == 8.0 * GB
+    assert out.overview.cpu.value == 80.0
+    assert out.overview.ram.value == 8.0 * GB
+    assert out.overview.ram.total == 16.0 * GB
 
 
 def test_memory_and_its_capacity_come_from_the_same_tick(tmp_path: Path):
-    """A level and the capacity it is measured against must be one moment.
-
-    Skipping backwards past a blind tick for the value while leaving the
-    capacity at the newest tick pairs two different moments, and when the
-    newest tick is blind the capacity is zero, so the tile silently drops
-    its denominator and renders a bare number.
-    """
+    """Track the busiest device at each tick, keeping the peak's own capacity."""
     db = tmp_path / "paired.db"
-    zero = {
-        "gpu_idx": 0,
-        "util": 0.0,
-        "mem_used_bytes": 0.0,
-        "mem_total_bytes": 0.0,
-        "temperature_c": 0.0,
-        "power_usage_w": 0.0,
-        "power_limit_w": 0.0,
-    }
+    with sqlite_database(db, init_summary_schema) as conn:
+        for i, (a, b) in enumerate([(7, 3), (2, 6), (0, 0)]):
+            insert_system_sample(
+                conn,
+                row_id=i + 1,
+                rank=0,
+                seq=i,
+                ts=1000 + i,
+                gpu_available=True,
+                gpu_count=2,
+                gpu_samples=[
+                    _gpu(
+                        0, 80, 66, temp=45, mem_used=a * GB, mem_total=8 * GB
+                    ),
+                    _gpu(
+                        1, 80, 66, temp=45, mem_used=b * GB, mem_total=16 * GB
+                    ),
+                ],
+                cpu_percent=10 + i * 10,
+                ram_used_bytes=(8 - i) * GB,
+                ram_total_bytes=(32 + i) * GB,
+            )
 
-    def rows(seq: int):
-        if seq == TICKS - 1:  # the NEWEST tick is blind
-            return [dict(zero, gpu_idx=i) for i in range(4)]
-        return [
-            _gpu(i, 100.0, 66.0, temp=45.0, mem_used=6.3 * GB)
-            for i in range(4)
-        ]
-
-    _write(db, rows)
-    mem = _payload(db).rollups.gpu_mem
-    assert mem is not None
-    assert mem.now == 6.3 * GB
-    assert mem.total == 16.1 * GB
+    overview = _payload(db).overview
+    assert overview.gpu_memory.values == (7 * GB, 6 * GB, 0)
+    assert overview.gpu_memory.value == 7 * GB
+    assert overview.gpu_memory.total == 8 * GB
+    assert overview.cpu.value == 20
+    assert overview.ram.values == (8 * GB, 7 * GB, 6 * GB)
+    assert overview.ram.value == 8 * GB
+    assert overview.ram.total == 32 * GB
 
 
 def test_a_tick_with_no_gpu_rows_at_all_is_also_a_gap(tmp_path: Path):
@@ -1021,8 +984,8 @@ def test_a_tick_with_no_gpu_rows_at_all_is_also_a_gap(tmp_path: Path):
 
     _write(db, rows)
     out = _payload(db)
-    assert list(out.series.gpu_avg)[TICKS // 2] is None
-    assert out.rollups.gpu_util.p50 == 100.0
+    assert out.overview.gpu_util.values[TICKS // 2] is None
+    assert out.overview.gpu_util.value == 100.0
 
 
 def _all_null_host(path: Path, *, gpu_available: bool) -> None:
@@ -1045,21 +1008,15 @@ def test_a_window_with_no_host_readings_abstains(tmp_path: Path) -> None:
     db = tmp_path / "host-absent.db"
     _all_null_host(db, gpu_available=False)
 
-    roll = _payload(db).rollups
+    out = _payload(db)
+    roll = out.rollups
 
     assert roll.cpu is not None
     assert roll.cpu.now is None
     assert roll.cpu.p50 is None
     assert roll.cpu.p95 is None
-    assert roll.ram is not None
-    assert roll.ram.now is None
-    assert roll.ram.p95 is None
-    # Headroom is derived from a level nothing measured, so it has no value
-    # either. A zero here would read as a full machine.
-    assert roll.ram.headroom is None
-    # The capacity is a different reading and these rows still carry it.
-    # Abstaining here too would be over-reach, not a fix.
-    assert roll.ram.total == 200.0 * GB
+    assert out.overview.cpu.value is None
+    assert out.overview.ram.value is None
 
 
 def _all_devices_failed(path: Path) -> None:
@@ -1098,28 +1055,18 @@ def test_a_host_where_no_device_reported_abstains(tmp_path: Path) -> None:
     db = tmp_path / "all-failed.db"
     _all_devices_failed(db)
 
-    roll = _payload(db).rollups
+    out = _payload(db)
+    roll = out.rollups
 
     assert roll.gpus_unreported is True
-    assert roll.gpu_mem is not None
-    assert roll.gpu_mem.now is None
-    assert roll.gpu_mem.total is None
-    assert roll.gpu_mem.headroom is None
-    assert roll.temp is not None
-    assert roll.temp.now is None
-    # A verdict computed from no temperature is not a verdict.
-    assert roll.temp.status is None
-    assert roll.gpu_util is not None
-    assert roll.gpu_util.p50 is None
+    assert out.overview.gpu_memory.value is None
+    assert out.overview.gpu_memory.total is None
+    assert out.overview.gpu_util.value is None
+    assert all(g.temp is None for g in roll.gpus)
 
 
 def test_a_partly_measured_window_still_reports(tmp_path: Path) -> None:
-    """Abstention is for the all-absent window, not for any absence.
-
-    The narrower behaviour is the point: one measured tick is enough for a
-    percentile and for a newest-value read, and this is what separates this
-    change from suppressing the whole card whenever a sample goes missing.
-    """
+    """One reading is enough to summarize a partially measured window."""
     db = tmp_path / "partly.db"
     _all_null_host(db, gpu_available=False)
     with sqlite_database(db, init_summary_schema) as conn:
@@ -1130,12 +1077,13 @@ def test_a_partly_measured_window_still_reports(tmp_path: Path) -> None:
         )
         conn.commit()
 
-    roll = _payload(db).rollups
+    out = _payload(db)
+    roll = out.rollups
 
     assert roll.cpu.now == 80.0
     assert roll.cpu.p50 == 80.0
-    assert roll.ram.now == 9.0 * GB
-    assert roll.ram.headroom == 191.0 * GB
+    assert out.overview.ram.value == 9.0 * GB
+    assert out.overview.ram.total == 200.0 * GB
 
 
 def test_a_genuine_zero_reading_is_reported_as_zero(tmp_path: Path) -> None:
@@ -1156,18 +1104,16 @@ def test_a_genuine_zero_reading_is_reported_as_zero(tmp_path: Path) -> None:
         conn.execute("UPDATE system_samples SET cpu_percent = 0.0")
         conn.commit()
 
-    roll = _payload(db).rollups
+    out = _payload(db)
+    roll = out.rollups
 
     assert roll.cpu.now == 0.0
     assert roll.cpu.p50 == 0.0
-    assert roll.gpu_util.p50 == 0.0
-    assert roll.gpu_mem.now == 0.0
-    assert roll.temp.now == 0.0
-    # A verdict computed from a real 0 degrees is still a verdict.
-    assert roll.temp.status == "OK"
+    assert out.overview.gpu_util.value == 0.0
+    assert out.overview.gpu_memory.value == 0.0
+    assert roll.gpus[0].temp == 0.0
     # The capacity pairs with a measured level, so it is present.
-    assert roll.gpu_mem.total == 16.1 * GB
-    assert roll.util_gpu_count == 4
+    assert out.overview.gpu_memory.total == 16.1 * GB
 
 
 def test_a_held_over_payload_carries_why_it_is_held(tmp_path: Path) -> None:

@@ -215,6 +215,23 @@ average step time and how much of it each phase takes. The graph and
 overall average stay the same when you switch ranks. A dash (`—`) means
 a measurement or percentage is unavailable.
 
+The **System** cards cover the last 60 seconds of host samples. Each point
+on a chart represents one sample. The cards include activity from other
+jobs on the host.
+
+| Card | Value | Each point |
+| --- | --- | --- |
+| GPU utilization | Average | Average across reporting GPUs |
+| GPU memory | Peak used / capacity | Highest memory used on any one GPU |
+| CPU usage | Average | Host CPU usage |
+| RAM usage | Peak used / capacity | Host RAM in use |
+
+The GPU memory card shows the capacity of the device that recorded the
+peak. CPU-only hosts show CPU usage and RAM usage.
+
+Open **System details** for CPU history, GPU power and per-device readings.
+The trainer panel shows resource usage by the training processes.
+
 `traceml watch` provides system and process visibility without training-step
 measurements or a performance verdict. To diagnose step timing, use `run`
 with a supported trainer or explicit loop setup.
