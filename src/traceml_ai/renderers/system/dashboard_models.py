@@ -360,6 +360,25 @@ class SystemSeries:
 
 
 @dataclass(frozen=True)
+class OverviewMetric:
+    """One value per host sample, with gaps excluded from the average."""
+
+    average: Optional[float]
+    values: Tuple[Optional[float], ...]
+
+
+@dataclass(frozen=True)
+class SystemOverview:
+    """Host readings and per-GPU means over one source-time window."""
+
+    window_s: float
+    gpu_util: OverviewMetric
+    gpu_power: OverviewMetric
+    cpu: OverviewMetric
+    ram: OverviewMetric
+
+
+@dataclass(frozen=True)
 class SystemDashboardPayload:
     """Everything the System card needs, and nothing it has to derive."""
 
@@ -367,6 +386,7 @@ class SystemDashboardPayload:
     gpu_available: bool = False
     rollups: SystemRollups = field(default_factory=SystemRollups)
     series: SystemSeries = field(default_factory=SystemSeries)
+    overview: Optional[SystemOverview] = None
 
 
 __all__ = [
@@ -378,7 +398,9 @@ __all__ = [
     "RunContext",
     "Stat",
     "NodeLiveness",
+    "OverviewMetric",
     "SystemDashboardPayload",
+    "SystemOverview",
     "SystemRollups",
     "SystemSeries",
     "TempStat",

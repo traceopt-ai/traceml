@@ -128,7 +128,7 @@ def test_one_busy_of_four_reads_average_with_full_spread(
     assert roll.gpu_util.p50 == 25.0
     assert roll.gpu_delta.p95 == 100.0
 
-    # Every aggregate cell is the max GPU, never a sum.
+    # The detail view retains the maximum board power.
     assert roll.gpu_power == PowerStat(
         now=68.0,
         p50=68.0,
@@ -169,6 +169,53 @@ def test_one_busy_of_four_reads_average_with_full_spread(
     assert out.series.gpu_power_run == ()
 
 
+def test_overview_averages_devices_then_samples(tmp_path: Path) -> None:
+    db = tmp_path / "overview.db"
+    # The first tick has four readings, the second has just one.
+    _write(
+        db,
+        lambda seq: _one_busy_of_four() if seq == 0 else _all_busy()[:1],
+        ticks=2,
+    )
+    overview = _payload(db).overview
+    assert overview is not None
+    assert overview.gpu_util.values == (25.0, 100.0)
+    assert overview.gpu_util.average == 62.5
+    assert overview.gpu_power.values == (41.75, 66.0)
+    assert overview.gpu_power.average == 53.875
+
+
+def test_overview_uses_source_time_at_fast_sampling_rates(
+    tmp_path: Path,
+) -> None:
+    db = tmp_path / "fast.db"
+    with sqlite_database(db, init_summary_schema) as conn:
+        for i in range(602):
+            insert_system_sample(
+                conn,
+                row_id=i + 1,
+                rank=0,
+                ts=1000 + i / 10,
+                gpu_available=True,
+                gpu_count=1,
+                gpu_util=100 if i == 0 else 0,
+                cpu_percent=100 if i == 0 else 10,
+                ram_used_bytes=i * GB,
+            )
+
+    out = _payload(db)
+    assert out.window_len == 100
+    overview = out.overview
+    assert overview is not None and overview.window_s == 60
+    # Both endpoints count. The first sample is 60.1 seconds old.
+    assert overview.gpu_util.values == (0.0,) * 601
+    assert overview.gpu_util.average == 0.0
+    assert overview.cpu.average == 10.0
+    assert overview.ram.values[0] == GB
+    assert overview.ram.values[-1] == 601 * GB
+    assert overview.ram.average == 301 * GB
+
+
 def test_all_busy_reads_zero_spread(tmp_path: Path) -> None:
     db = tmp_path / "a.db"
     _write(db, lambda seq: _all_busy())
@@ -205,6 +252,10 @@ def test_no_gpu_payload_carries_empty_gpu_lists(tmp_path: Path) -> None:
     assert out.rollups.gpu_power == PowerStat()
     assert out.series.gpu_power == ()
     assert list(out.series.cpu) == [8.0] * TICKS
+    assert out.overview is not None
+    assert out.overview.cpu.average == 8.0
+    assert out.overview.gpu_util.average is None
+    assert out.overview.gpu_power.average is None
 
 
 def test_unreported_power_stays_none(tmp_path: Path) -> None:
@@ -224,6 +275,7 @@ def test_empty_database_payload_keeps_the_schema(tmp_path: Path) -> None:
         pass
     out = _payload(db)
     assert out.window_len == 0
+    assert out.overview is None
     assert out.series.gpu_power == ()
     assert out.series.cpu_run == CpuRunSeries()
     assert out.series.gpu_power_run == ()
@@ -276,6 +328,9 @@ def test_two_node_window_shows_the_leader_node_only(tmp_path: Path) -> None:
     }
     # Node 0's own window, not a zig-zag between the two hosts.
     assert set(out.series.cpu) == {10.0}
+    assert out.overview is not None
+    assert out.overview.cpu.average == 10.0
+    assert out.overview.gpu_power.average == 66.0
     assert roll.cpu.p50 == 10.0
     assert roll.gpu_util.p50 == 100.0
     assert [g.gpu_idx for g in roll.gpus] == [0]
@@ -818,6 +873,9 @@ def test_a_tick_where_no_gpu_reported_is_a_gap_in_the_chart(tmp_path: Path):
     series = list(out.series.gpu_avg)
     assert series[TICKS // 2] is None
     assert all(v == 100.0 for i, v in enumerate(series) if i != TICKS // 2)
+    assert out.overview is not None
+    assert out.overview.gpu_util.values == tuple(series)
+    assert out.overview.gpu_power.average == 66.0
 
 
 def test_a_blind_tick_does_not_drag_the_window_statistics(tmp_path: Path):

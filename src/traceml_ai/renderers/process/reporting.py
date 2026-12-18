@@ -30,16 +30,9 @@ from traceml_ai.renderers.shared.freshness import (
     FreshnessPolicy,
     RankReporting,
 )
-from traceml_ai.renderers.shared.run_series import finite
+from traceml_ai.renderers.shared.run_series import RECENT_WINDOW_S, finite
 
 from .repository import ProcessRepository
-
-# The recent window the tiles describe, as a DURATION. A sample count
-# means a different span at every sampling rate, so two runs sampling at
-# different cadences could not be compared and the card could not say what
-# period it was summarising. The same duration drives both the repository
-# read and the recent-to-retained chart transition.
-RECENT_WINDOW_S = 60.0
 
 
 def opt_float(value: Any) -> Optional[float]:

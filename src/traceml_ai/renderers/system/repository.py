@@ -164,6 +164,30 @@ class SystemRepository:
         """
         return conn.execute(sql, (*bound, int(limit))).fetchall()
 
+    def fetch_overview_samples(
+        self,
+        conn: sqlite3.Connection,
+        *,
+        node_rank: Optional[int],
+        hostname: Optional[str],
+        window_s: float,
+    ) -> List[sqlite3.Row]:
+        """Read one host's trailing window, anchored to its newest sample."""
+        scope = (node_rank, hostname)
+        return conn.execute(
+            """
+            SELECT global_rank, seq, cpu_percent, ram_used_bytes
+            FROM system_samples
+            WHERE node_rank IS ? AND hostname IS ?
+              AND timestamp_unix_ns >= (
+                  SELECT MAX(timestamp_unix_ns) FROM system_samples
+                  WHERE node_rank IS ? AND hostname IS ?
+              ) - ?
+            ORDER BY timestamp_unix_ns, id
+            """,
+            (*scope, *scope, round(window_s * 1_000_000_000)),
+        ).fetchall()
+
     def _run_scope(self, hostname: Optional[str]) -> Tuple[str, List[Any]]:
         """The node filter every whole-run read shares."""
         where_sql, params = self.node_rank_filter()
@@ -365,7 +389,7 @@ class SystemRepository:
         sample_keys: List[Tuple[Optional[int], int]],
     ) -> List[sqlite3.Row]:
         """
-        Bulk-fetch GPU rows for many samples in one query.
+        Bulk-fetch GPU rows for many samples.
 
         Parameters
         ----------
@@ -379,12 +403,21 @@ class SystemRepository:
 
         Notes
         -----
-        This performs one bounded bulk read for the full dashboard window,
-        which is faster than issuing one GPU query per sample.
+        Two bindings per key must fit SQLite's legacy 999-variable limit
+        even when a minute contains hundreds of high-frequency samples.
         """
-        if not sample_keys:
-            return []
+        batch_size = 999 // 2
+        rows = []
+        for i in range(0, len(sample_keys), batch_size):
+            batch = sample_keys[i : i + batch_size]
+            rows.extend(self._fetch_gpu_batch(conn, batch))
+        return rows
 
+    @staticmethod
+    def _fetch_gpu_batch(
+        conn: sqlite3.Connection,
+        sample_keys: List[Tuple[Optional[int], int]],
+    ) -> List[sqlite3.Row]:
         non_null_global_rank_keys = [
             (int(global_rank), int(seq))
             for global_rank, seq in sample_keys
