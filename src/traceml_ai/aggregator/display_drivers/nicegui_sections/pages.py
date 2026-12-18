@@ -1,4 +1,4 @@
-"""Dashboard pages: context strip, then the sections the profile owns."""
+"""Shared run header and the Overview and Resources tabs."""
 
 from nicegui import app, ui
 
@@ -34,14 +34,49 @@ from .step_memory_section import (
 from .system_section import build_system_section, update_system_section
 
 
-def _cell(flex: str):
-    return ui.element("div").style(
-        f"flex:{flex}; min-width:300px; display:flex; flex-direction:column;"
-    )
+def _build_overview(cls, shown):
+    if "model_diagnostics" in shown:
+        with ui.element("div").classes("w-full"):
+            cards = build_model_diagnostics_section()
+            cls.subscribe_layout(
+                MODEL_DIAGNOSTICS_LAYOUT,
+                cards,
+                update_model_diagnostics_section,
+            )
+
+    if "model_combined" in shown:
+        cards = build_model_combined_section()
+        cls.subscribe_layout(
+            MODEL_COMBINED_LAYOUT, cards, update_model_combined_section
+        )
+
+    # The System builder fills this slot and its detail charts from one subscription.
+    system_slot = ui.element("section").classes("w-full")
+
+    if "step_memory" in shown:
+        with ui.element("div").classes("w-full") as cell:
+            cards = build_step_memory_section()
+            cards["container"] = cell  # Hidden when the run has no GPU.
+            cls.subscribe_layout(
+                MODEL_MEMORY_LAYOUT, cards, update_step_memory_section
+            )
+
+    return system_slot
+
+
+def _build_resources(cls, system_slot):
+    with ui.row().classes("w-full items-start tml-resource-pair"):
+        with ui.element("div"):
+            system = build_system_section(system_slot)
+        with ui.element("div"):
+            process = build_process_section()
+
+    cls.subscribe_layout(SYSTEM_LAYOUT, system, update_system_section)
+    cls.subscribe_layout(PROCESS_LAYOUT, process, update_process_section)
 
 
 def define_pages(cls):
-    """Attach the NiceGUI pages: context strip, then the profile's sections."""
+    """Build both views once per client and keep the run header shared."""
     theme.register_static_fonts(app)
     profile = str(getattr(cls._settings, "profile", "run") or "run")
     deep_enabled = profile == "deep"
@@ -61,63 +96,13 @@ def define_pages(cls):
         )
         cls.subscribe_layout(CONTEXT_LAYOUT, strip, update_context_section)
 
-        with (
-            ui.column()
-            .classes("w-full tml-wrap")
-            .style("gap:16px; padding-bottom:22px;")
-        ):
-            if "model_diagnostics" in shown:
-                with ui.element("div").classes("w-full"):
-                    diag_cards = build_model_diagnostics_section()
-                    cls.subscribe_layout(
-                        MODEL_DIAGNOSTICS_LAYOUT,
-                        diag_cards,
-                        update_model_diagnostics_section,
-                    )
-
-            if "model_combined" in shown:
-                hero_cards = build_model_combined_section()
-                cls.subscribe_layout(
-                    MODEL_COMBINED_LAYOUT,
-                    hero_cards,
-                    update_model_combined_section,
-                )
-
-            # The overview and detail charts share one System subscription.
-            overview = ui.element("section").classes("w-full")
-            with (
-                ui.row()
-                .classes("w-full items-start")
-                .style("gap:16px; flex-wrap:wrap;")
-            ):
-                with _cell("1 1 0"):
-                    system_cards = build_system_section(overview)
-                with _cell("1 1 0"):
-                    cards = build_process_section()
-                    cls.subscribe_layout(
-                        PROCESS_LAYOUT, cards, update_process_section
-                    )
-
-            cls.subscribe_layout(
-                SYSTEM_LAYOUT, system_cards, update_system_section
-            )
-
-            # Step Memory (training runs only)
-            if "step_memory" in shown:
-                with (
-                    ui.row()
-                    .classes("w-full items-stretch")
-                    .style("gap:16px; flex-wrap:wrap;")
-                ):
-                    with _cell("1") as cell:
-                        cards = build_step_memory_section()
-                        # The card hides this cell on a run with no GPU.
-                        cards["container"] = cell
-                        cls.subscribe_layout(
-                            MODEL_MEMORY_LAYOUT,
-                            cards,
-                            update_step_memory_section,
-                        )
+        with ui.tab_panels(
+            strip["tabs"], value="Overview", animated=False
+        ).classes("w-full tml-views"):
+            with ui.tab_panel("Overview").classes("tml-wrap"):
+                system_slot = _build_overview(cls, shown)
+            with ui.tab_panel("Resources").classes("tml-wrap"):
+                _build_resources(cls, system_slot)
 
         cls.ensure_ui_timer(0.75)
         if not cls._ui_ready:

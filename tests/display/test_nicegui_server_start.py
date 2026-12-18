@@ -132,20 +132,18 @@ print(f"LISTENING={listening} HTTP={status}", flush=True)
 sys.exit(0 if listening and status == 200 else 1)
 """
 
-# Every section card titles itself with a ``ctitle`` label; the default
-# ``run`` profile shows all five, in page order. Diagnostics sits beside run
-# information at the top, which has no ``ctitle`` of its own.
+# Section titles in display order across Overview and Resources.
 _SECTION_TITLES = [
     "Diagnostics",
     "Step time",
     "System",
-    "Trainer process",
     "Step memory",
+    "Trainer process",
 ]
 
 
 def _section_titles(page: str) -> list:
-    """Texts of the ``ctitle`` elements in the served page, in page order.
+    """Texts of the ``ctitle`` elements across both tabs.
 
     NiceGUI renders the DOM in the browser, but the page it serves embeds
     the whole element tree as JSON (element id -> tag, text, classes).
@@ -155,11 +153,19 @@ def _section_titles(page: str) -> list:
     start = re.search(r'\{"0"\s*:\s*\{', page)
     assert start, "no NiceGUI element tree in the served page"
     tree, _ = json.JSONDecoder().raw_decode(page, start.start())
-    return [
-        tree[key].get("text")
-        for key in sorted(tree, key=int)
-        if "ctitle" in (tree[key].get("class") or [])
-    ]
+    # System fills the Overview slot while building Resources, so element
+    # ids reflect creation order. Follow the actual layout instead.
+    titles = []
+
+    def visit(key):
+        item = tree[str(key)]
+        if "ctitle" in (item.get("class") or []):
+            titles.append(item["text"])
+        for child in item.get("children", ()):
+            visit(child)
+
+    visit(0)
+    return titles
 
 
 def test_real_server_binds_and_serves_http(tmp_path: Path) -> None:
