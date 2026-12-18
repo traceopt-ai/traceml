@@ -36,13 +36,18 @@ The System overview and per-rank Process metrics share `RECENT_WINDOW_S`
 (60 seconds). Each stream uses its own latest source timestamp as the end
 of the window. A completed run keeps its final window.
 
-The System payload's `overview` contains host CPU usage (%), RAM used
-(bytes), GPU utilization (%) and power per GPU (watts). For each sample,
-TraceML averages each GPU metric across devices reporting it on the selected
-host. These readings can include other jobs. Each measured sample then
-contributes equally to its metric's average. Missing values leave gaps and
-measured zeros count. The existing System detail charts and CLI keep their
-own sample windows.
+The System overview has one timestamp per host sample. GPU utilization
+averages the reporting devices at each timestamp, then averages those
+points. CPU usage averages the host samples. GPU memory takes the largest
+device reading at each timestamp. Both GPU memory and host RAM show the
+peak of their series, with capacity from the same sample and device.
+Missing readings leave gaps and measured zeros count. The detail charts
+and CLI keep their own windows.
+
+To keep small changes in proportion, the overview sparklines use a soft
+minimum vertical range of 5 percentage points for utilization and 2% of
+capacity for memory. When capacity is unknown, the memory scale uses 2%
+of the sampled peak. Scaling leaves the samples and card values unchanged.
 
 ## Layers
 

@@ -56,32 +56,57 @@ def _mean(values: Iterable[Optional[float]]) -> Optional[float]:
     return sum(measured) / len(measured) if measured else None
 
 
+def _peak(
+    readings: Iterable[Tuple[Optional[float], Optional[float]]],
+) -> Tuple[Optional[float], Optional[float]]:
+    """Keep the peak and its capacity on the same device and sample."""
+    return max(
+        ((used, total) for used, total in readings if used is not None),
+        key=lambda pair: pair[0],
+        default=(None, None),
+    )
+
+
 def _system_overview(
     samples: List[sqlite3.Row],
     gpu_rows: Dict[Tuple[Optional[int], int], List[sqlite3.Row]],
 ) -> Optional[SystemOverview]:
-    """Average devices first so each measured tick has equal weight."""
+    """Reduce devices first so each host sample contributes one point."""
     if not samples:
         return None
 
-    def metric(values: Iterable[Optional[float]]) -> OverviewMetric:
-        points = tuple(values)
-        return OverviewMetric(average=_mean(points), values=points)
-
     util = []
-    power = []
+    memory = []
     for sample in samples:
         rows = gpu_rows.get((sample["global_rank"], sample["seq"]), [])
         live = [row for row in rows if _gpu_reported(row)]
         util.append(_mean(_opt_float(row["util"]) for row in live))
-        power.append(_mean(_opt_float(row["power_usage_w"]) for row in live))
+        memory.append(
+            _peak(
+                (
+                    _opt_float(row["mem_used_bytes"]),
+                    _positive(row["mem_total_bytes"]),
+                )
+                for row in live
+            )
+        )
 
+    cpu = tuple(_opt_float(row["cpu_percent"]) for row in samples)
+    ram = [
+        (_opt_float(row["ram_used_bytes"]), _positive(row["ram_total_bytes"]))
+        for row in samples
+    ]
+    gpu_peak, gpu_total = _peak(memory)
+    ram_peak, ram_total = _peak(ram)
     return SystemOverview(
         window_s=RECENT_WINDOW_S,
-        gpu_util=metric(util),
-        gpu_power=metric(power),
-        cpu=metric(_opt_float(row["cpu_percent"]) for row in samples),
-        ram=metric(_opt_float(row["ram_used_bytes"]) for row in samples),
+        timestamps=tuple(row["timestamp_unix_ns"] / 1e9 for row in samples),
+        gpu_util=OverviewMetric(_mean(util), tuple(util)),
+        gpu_memory=OverviewMetric(
+            gpu_peak, tuple(v for v, _ in memory), gpu_total
+        ),
+        cpu=OverviewMetric(_mean(cpu), cpu),
+        ram=OverviewMetric(ram_peak, tuple(v for v, _ in ram), ram_total),
     )
 
 
@@ -98,15 +123,6 @@ def _nan_pct(values: Any, q: float) -> Optional[float]:
     return float(np.nanpercentile(values, q))
 
 
-def _last_measured_index(values: Any) -> Optional[int]:
-    """Index of the newest measured tick, or None if there is none."""
-    listed = values.tolist()
-    for i in range(len(listed) - 1, -1, -1):
-        if listed[i] == listed[i]:  # not NaN
-            return i
-    return None
-
-
 def _last_measured(values: Any) -> Optional[float]:
     """The newest measured value, skipping absent ticks.
 
@@ -117,20 +133,6 @@ def _last_measured(values: Any) -> Optional[float]:
         if value == value:  # not NaN
             return float(value)
     return None
-
-
-def _paired_total(levels: Any, totals: Any) -> Optional[float]:
-    """The capacity belonging to the tick the level was read from.
-
-    None when no level was measured: with no tick to read from there is
-    no capacity that belongs to the reported value, and pairing one
-    anyway is how a level and its denominator come from two moments.
-    """
-    i = _last_measured_index(levels)
-    if i is None:
-        return None
-    total = totals.tolist()[i]
-    return float(total) if total == total else None
 
 
 # A clock can jitter backwards by a hair without having stepped; only a
@@ -275,7 +277,9 @@ class SystemDashboardComputer:
         except Exception as e:
             return self._return_stale(f"STALE (exception: {type(e).__name__})")
 
-        if out.window_len == 0 and self._last_ok is not None:
+        if out.window_len == 0:
+            if self._last_ok is None:
+                return out
             return self._return_stale("STALE (empty window)")
 
         self._last_ok = out
@@ -322,12 +326,6 @@ class SystemDashboardComputer:
             [_opt_float(r["cpu_percent"]) for r in samples],
             dtype=np.float64,
         )
-        ram_used_hist = np.array(
-            [_opt_float(r["ram_used_bytes"]) for r in samples],
-            dtype=np.float64,
-        )
-        ram_total = _positive(last["ram_total_bytes"])
-
         # Detail charts keep their sample count. The overview covers a duration.
         # Older samples can identify a node by rank alone.
         node = system_node if system_node["hostname"] is not None else last
@@ -346,27 +344,7 @@ class SystemDashboardComputer:
         gpu_rows_by_key = self._db.group_gpu_rows_by_global_rank_seq(gpu_rows)
 
         n = len(samples)
-        # NaN, not zero: a tick in which nothing reported is an absence,
-        # and a zero here is drawn as a real 0% and folded into the window
-        # percentiles. Same rule the per-GPU histories below follow with
-        # None, and the same rule the per-device aggregates follow.
-        gpu_avg = np.full(n, np.nan, dtype=np.float64)
         gpu_delta = np.full(n, np.nan, dtype=np.float64)
-        gpu_mem_worst = np.full(n, np.nan, dtype=np.float64)
-        # The capacity of the device in gpu_mem_worst, per tick.
-        # Kept per tick so the level and the capacity it is
-        # measured against can be read from the SAME moment; a
-        # level that skips back past a blind tick while its
-        # capacity does not describes two different instants.
-        gpu_mem_total_hist = np.full(n, np.nan, dtype=np.float64)
-        gpu_mem_headroom_min = np.full(n, np.nan, dtype=np.float64)
-        temp_max = np.full(n, np.nan, dtype=np.float64)
-        # Util readings in the newest tick. This distinguishes a measured
-        # zero from no current reading; it does not describe coverage of
-        # the window median shown by the tile. A device can report and
-        # still carry a NULL util column, so count readings, not devices.
-        util_gpu_count = 0
-
         # Per-GPU history keyed by gpu_idx, one slot per tick. A tick in
         # which a GPU has no row stays None: a gap in its trace, not a 0.
         # Power feeds the power chart and the per-GPU rows; per-GPU util
@@ -384,111 +362,33 @@ class SystemDashboardComputer:
             key = (sample["global_rank"], sample["seq"])
             rows = gpu_rows_by_key.get(key, [])
 
-            if rows:
-                # The aggregates describe the devices that REPORTED, for
-                # the same reason the per-GPU histories below store None
-                # rather than 0: an unread device is an absence, not a
-                # measurement of zero. Substituting 0.0 pulled the mean
-                # down and manufactured an across-GPU spread, which is
-                # what opens the per-GPU rows.
-                live = [g for g in rows if _gpu_reported(g)]
-                utils = [
-                    v
-                    for v in (_opt_float(g["util"]) for g in live)
-                    if v is not None
-                ]
-                mem_pairs = [
-                    (used, _opt_float(g["mem_total_bytes"]))
-                    for g, used in (
-                        (g, _opt_float(g["mem_used_bytes"])) for g in live
-                    )
-                    if used is not None
-                ]
-                temps = [
-                    v
-                    for v in (_opt_float(g["temperature_c"]) for g in live)
-                    if v is not None
-                ]
-
+            utils = []
+            powers = []
+            for g in rows:
+                idx = int(g["gpu_idx"])
                 if i == n - 1:
-                    util_gpu_count = len(utils)
-                if utils:
-                    gpu_avg[i] = sum(utils) / float(len(utils))
-                    gpu_delta[i] = max(utils) - min(utils)
-                if mem_pairs:
-                    worst_used, worst_total = max(
-                        mem_pairs, key=lambda pair: pair[0]
-                    )
-                    gpu_mem_worst[i] = worst_used
-                    if worst_total is not None:
-                        gpu_mem_total_hist[i] = worst_total
-                if temps:
-                    temp_max[i] = max(temps)
-                if i == n - 1:
-                    # Every row, reported or not: the per-GPU rows keep a
-                    # slot for a silent device and mark it themselves.
-                    latest_rows = {int(g["gpu_idx"]): g for g in rows}
-
-                powers = []
-                for g in rows:
-                    idx = int(g["gpu_idx"])
-                    reported = _gpu_reported(g)
-                    power = (
-                        _opt_float(g["power_usage_w"]) if reported else None
-                    )
-                    util = _opt_float(g["util"]) if reported else None
-                    power_hist.setdefault(idx, [None] * n)[i] = power
-                    util_hist.setdefault(idx, [None] * n)[i] = util
-                    if power is not None:
-                        powers.append(power)
-                    limit = _positive(g["power_limit_w"])
-                    if limit is not None and (
-                        power_limit is None or limit > power_limit
-                    ):
-                        power_limit = limit
-                power_max_hist[i] = max(powers) if powers else None
-
-                # Headroom needs both halves from the same device, and a
-                # device that did not report has neither.
-                headrooms = [
-                    max(total - used, 0.0)
-                    for used, total in mem_pairs
-                    if total is not None and total > 0.0
-                ]
-                if headrooms:
-                    gpu_mem_headroom_min[i] = min(headrooms)
-            else:
-                # No rows for this tick at all: leave every slot absent,
-                # which is what the pre-fill already says.
-                pass
-
-        ram_now = _last_measured(ram_used_hist)
-        cpu_p50 = _nan_pct(cpu_hist, 50)
-        cpu_p95 = _nan_pct(cpu_hist, 95)
-
-        ram_p95 = _nan_pct(ram_used_hist, 95)
-
-        # nanpercentile, not percentile: a blind tick must not be counted
-        # as a measured zero when the window is summarised, and a window
-        # with no measured tick at all has no percentile to state.
-        gpu_p50 = _nan_pct(gpu_avg, 50)
-        gpu_p95 = _nan_pct(gpu_avg, 95)
-        delta_p95 = _nan_pct(gpu_delta, 95)
-        mem_p95 = _nan_pct(gpu_mem_worst, 95)
-        temp_p95 = _nan_pct(temp_max, 95)
-
-        temp_now = _last_measured(temp_max)
-        # A verdict needs a reading. With no temperature there is
-        # nothing to be OK about. Nothing renders this field today, so
-        # the change is not visible; it is here because a derived
-        # judgment must not outlive the measurement it came from.
-        temp_status = (
-            None
-            if temp_now is None
-            else (
-                "Hot" if temp_now >= 85 else "Warm" if temp_now >= 80 else "OK"
-            )
-        )
+                    latest_rows[idx] = g
+                reported = _gpu_reported(g)
+                power = _opt_float(g["power_usage_w"]) if reported else None
+                util = _opt_float(g["util"]) if reported else None
+                if idx not in power_hist:
+                    power_hist[idx] = [None] * n
+                    util_hist[idx] = [None] * n
+                power_hist[idx][i] = power
+                util_hist[idx][i] = util
+                if power is not None:
+                    powers.append(power)
+                if util is not None:
+                    utils.append(util)
+                limit = _positive(g["power_limit_w"])
+                if limit is not None and (
+                    power_limit is None or limit > power_limit
+                ):
+                    power_limit = limit
+            if utils:
+                gpu_delta[i] = max(utils) - min(utils)
+            if powers:
+                power_max_hist[i] = max(powers)
 
         host = (
             system_node["hostname"]
@@ -538,42 +438,12 @@ class SystemDashboardComputer:
         rollups = {
             "cpu": {
                 "now": _last_measured(cpu_hist),
-                "p50": cpu_p50,
-                "p95": cpu_p95,
-            },
-            "ram": {
-                "now": ram_now,
-                "p95": ram_p95,
-                "total": ram_total,
-                # Free memory is the difference between two readings, so
-                # it exists only when both of them do.
-                "headroom": (
-                    max(ram_total - ram_now, 0.0)
-                    if ram_total is not None and ram_now is not None
-                    else None
-                ),
-            },
-            "gpu_util": {
-                "now": _last_measured(gpu_avg),
-                "p50": gpu_p50,
-                "p95": gpu_p95,
+                "p50": _nan_pct(cpu_hist, 50),
+                "p95": _nan_pct(cpu_hist, 95),
             },
             "gpu_delta": {
                 "now": _last_measured(gpu_delta),
-                "p95": delta_p95,
-            },
-            "gpu_mem": {
-                "now": _last_measured(gpu_mem_worst),
-                "p95": mem_p95,
-                "headroom": _last_measured(gpu_mem_headroom_min),
-                # Capacity of the GPU shown in "now" (the max-used one),
-                # so the tile can read "used / total".
-                "total": _paired_total(gpu_mem_worst, gpu_mem_total_hist),
-            },
-            "temp": {
-                "now": temp_now,
-                "p95": temp_p95,
-                "status": temp_status,
+                "p95": _nan_pct(gpu_delta, 95),
             },
             # Power is a per-GPU quantity; any aggregate cell is the max
             # GPU, never a sum. None when no GPU reported power.
@@ -596,7 +466,6 @@ class SystemDashboardComputer:
             ),
         }
 
-        rollups["util_gpu_count"] = util_gpu_count
         gpu_rows = rollups["gpus"]
         rollups["odd_gpus"] = _odd_gpus(gpu_rows)
         rollups["util_range"] = _util_range(gpu_rows)
@@ -628,7 +497,6 @@ class SystemDashboardComputer:
             {
                 "x_time": x_time,
                 "cpu": _gap_list(cpu_hist),
-                "gpu_avg": (_gap_list(gpu_avg) if gpu_available else []),
                 "gpu_power": (
                     [
                         {"gpu_idx": idx, "values": power_hist[idx]}
