@@ -161,11 +161,11 @@ def test_step_time_dashboard_hero_renders_sparse_metrics() -> None:
     assert panel["win"].text == "Last 5 steps · CPU clock · partial: Residual"
     phases = _rows(panel["phases"].content)
     # H2D is occurrence-driven and absent, so it's plain measured-zero.
-    assert phases["Host to device"] == ("0.0 ms", "0%")
+    assert phases["Host to device"] == ("0.000 ms", "0%")
     # residual_proxy is genuinely unmeasured: a dash, never a fake 0%.
     assert phases["Residual"] == ("—", "—")
     # Measured phases use the canonical 110 ms Step Time denominator directly.
-    assert phases["Input wait"] == ("10.0 ms", "9.1%")
+    assert phases["Input wait"] == ("10.000 ms", "9.1%")
     assert "Step Time" not in phases
 
 
@@ -179,7 +179,10 @@ def test_step_time_dashboard_hero_measured_zero_is_not_partial() -> None:
 
     # A measured-zero H2D is complete coverage, not partial signals.
     assert panel["win"].text == "Last 5 steps · CPU clock"
-    assert _rows(panel["phases"].content)["Host to device"] == ("0.0 ms", "0%")
+    assert _rows(panel["phases"].content)["Host to device"] == (
+        "0.000 ms",
+        "0%",
+    )
     assert "—" not in panel["phases"].content
 
 
@@ -194,7 +197,10 @@ def test_step_time_dashboard_hero_absent_h2d_is_not_partial() -> None:
     update_model_combined_section(panel, payload)
 
     assert panel["win"].text == "Last 5 steps · CPU clock"
-    assert _rows(panel["phases"].content)["Host to device"] == ("0.0 ms", "0%")
+    assert _rows(panel["phases"].content)["Host to device"] == (
+        "0.000 ms",
+        "0%",
+    )
 
 
 def test_step_time_dashboard_hero_step_time_only_extreme() -> None:
@@ -222,7 +228,7 @@ def test_absent_optimizer_step_is_not_a_measured_zero() -> None:
     assert phases["Optimizer"] == ("—", "—")
     assert "Compute" not in phases
     # The available phases keep their own shares rather than rescaling.
-    assert phases["Forward"] == ("20.0 ms", "18.2%")
+    assert phases["Forward"] == ("20.000 ms", "18.2%")
     assert panel["win"].text == "Last 5 steps · CPU clock · partial: Optimizer"
 
 
@@ -247,7 +253,10 @@ def test_dashboard_clears_when_input_wait_makes_step_time_unavailable() -> (
     with_wait = _payload(_metrics(overrides={"residual_proxy": 10.0}))
     control = build_model_combined_section()
     update_model_combined_section(control, with_wait)
-    assert _rows(control["phases"].content)["Residual"] == ("10.0 ms", "9.1%")
+    assert _rows(control["phases"].content)["Residual"] == (
+        "10.000 ms",
+        "9.1%",
+    )
 
 
 def test_partial_rank_coverage_includes_step_time() -> None:
@@ -289,7 +298,7 @@ def test_step_time_dashboard_hero_dark_input_wait_is_not_measured_zero() -> (
     control_panel = build_model_combined_section()
     update_model_combined_section(control_panel, measured_zero_input_wait)
     assert _rows(control_panel["phases"].content)["Input wait"] == (
-        "0.0 ms",
+        "0.000 ms",
         "0%",
     )
     assert control_panel["win"].text == "Last 5 steps · CPU clock"
@@ -303,7 +312,7 @@ def test_step_time_dashboard_hero_dead_run_shows_expired() -> None:
     panel = build_model_combined_section()
     update_model_combined_section(panel, good)
     assert panel["win"].text == "Last 5 steps · CPU clock"
-    assert _rows(panel["phases"].content)["Backward"] == ("30.0 ms", "27.3%")
+    assert _rows(panel["phases"].content)["Backward"] == ("30.000 ms", "27.3%")
 
     # A never-had-data payload (cold start) must NOT clear the panel --
     # there is nothing to clear yet.
@@ -339,7 +348,7 @@ def test_step_time_clears_on_error_and_recovers_the_same_window() -> None:
     assert panel["win"].text == "1 step · CPU clock"
     assert panel["history"].visible
     assert panel["chart"].options["series"][0]["data"] == [110]
-    assert _rows(panel["phases"].content)["Backward"] == ("30.0 ms", "27.3%")
+    assert _rows(panel["phases"].content)["Backward"] == ("30.000 ms", "27.3%")
 
 
 def test_step_time_dashboard_hero_recovered_phase_restores_its_row() -> None:
@@ -353,7 +362,7 @@ def test_step_time_dashboard_hero_recovered_phase_restores_its_row() -> None:
     # Forward starts reporting again.
     update_model_combined_section(panel, _payload(_metrics()))
 
-    assert _rows(panel["phases"].content)["Forward"] == ("20.0 ms", "18.2%")
+    assert _rows(panel["phases"].content)["Forward"] == ("20.000 ms", "18.2%")
     assert panel["win"].text == "Last 5 steps · CPU clock"
 
 
@@ -392,7 +401,7 @@ def test_step_time_dashboard_hero_clears_when_step_time_missing() -> None:
     # previous values standing as if they were current.
     panel = build_model_combined_section()
     update_model_combined_section(panel, _payload(_metrics()))
-    assert _rows(panel["phases"].content)["Backward"] == ("30.0 ms", "27.3%")
+    assert _rows(panel["phases"].content)["Backward"] == ("30.000 ms", "27.3%")
 
     no_envelope = _payload(
         _metrics(
@@ -423,10 +432,17 @@ def test_multi_rank_card_defaults_to_reference_rank() -> None:
     update_model_combined_section(panel, payload)
 
     rows = _rows(panel["phases"].content)
-    assert "Median" not in rows
-    assert "Worst" not in rows
+    assert list(rows) == [
+        "Input wait",
+        "Host to device",
+        "Forward",
+        "Backward",
+        "Optimizer",
+        "Residual",
+    ]
     assert (
-        "Rank 1 average<strong>110 <small>ms/step" in panel["phases"].content
+        "Rank 1 average<strong>110.000 <small>ms/step"
+        in panel["phases"].content
     )
     assert panel["win"].text == "Last 5 steps · GPU clock"
     assert panel["rank"].visible and panel["rank"].value == 1
@@ -435,15 +451,21 @@ def test_multi_rank_card_defaults_to_reference_rank() -> None:
 def test_single_rank_breakdown_omits_the_rank_label() -> None:
     panel = build_model_combined_section()
     payload = _payload(
-        _metrics(overrides={"h2d": 0.012, "residual_proxy": 29.988})
+        _metrics(
+            overrides={
+                "h2d": 0.012,
+                "optimizer_step": 0.0004,
+                "residual_proxy": 49.9876,
+            }
+        )
     )
     update_model_combined_section(panel, payload)
 
-    assert _rows(panel["phases"].content)["Backward"] == ("30.0 ms", "27.3%")
-    assert _rows(panel["phases"].content)["Host to device"] == (
-        "0.012 ms",
-        "&lt;0.1%",
-    )
+    phases = _rows(panel["phases"].content)
+    assert phases["Backward"] == ("30.000 ms", "27.3%")
+    assert phases["Host to device"] == ("0.012 ms", "&lt;0.1%")
+    assert phases["Optimizer"] == ("&lt;0.001 ms", "&lt;0.1%")
+    assert phases["Residual"] == ("49.988 ms", "45.4%")
     assert not panel["rank"].visible
     assert "Rank" not in panel["phases"].content
 
@@ -487,19 +509,20 @@ def test_rank_selection_only_changes_phases_and_persists() -> None:
     # Rank 1 is the diagnostic reference and has a 100 ms mean Step Time.
     assert panel["rank"].visible and panel["rank"].value == 1
     assert _rows(panel["phases"].content) == {
-        "Input wait": ("0.0 ms", "0%"),
-        "Forward": ("10.0 ms", "10.0%"),
-        "Backward": ("20.0 ms", "20.0%"),
-        "Optimizer": ("10.0 ms", "10.0%"),
-        "Host to device": ("0.0 ms", "0%"),
-        "Residual": ("60.0 ms", "60.0%"),
+        "Input wait": ("0.000 ms", "0%"),
+        "Forward": ("10.000 ms", "10.0%"),
+        "Backward": ("20.000 ms", "20.0%"),
+        "Optimizer": ("10.000 ms", "10.0%"),
+        "Host to device": ("0.000 ms", "0%"),
+        "Residual": ("60.000 ms", "60.0%"),
     }
 
     panel["rank"].value = 0
-    assert _rows(panel["phases"].content)["Forward"] == ("80.0 ms", "40.0%")
+    assert _rows(panel["phases"].content)["Forward"] == ("80.000 ms", "40.0%")
     update_model_combined_section(panel, payload)
     assert (
-        "Rank 0 average<strong>200 <small>ms/step" in panel["phases"].content
+        "Rank 0 average<strong>200.000 <small>ms/step"
+        in panel["phases"].content
     )
 
     # A lone reporting rank need not be rank zero.
@@ -561,7 +584,7 @@ def test_disjoint_rank_populations_use_only_reference_rank_phases() -> None:
     update_model_combined_section(panel, payload)
 
     phases = _rows(panel["phases"].content)
-    assert phases["Forward"] == ("40.0 ms", "36.4%")
+    assert phases["Forward"] == ("40.000 ms", "36.4%")
     assert phases["Backward"] == ("—", "—")
 
 
@@ -579,13 +602,13 @@ def test_history_without_reference_rank_updates_and_expires() -> None:
         assert options["xAxis"]["data"] == [str(s) for s in steps]
     assert options["series"][0]["data"] == [0, None, 100]
     assert panel["history"].visible
-    assert panel["value"].content == "50 <small>ms/step</small>"
+    assert panel["value"].content == "50.000 <small>ms/step</small>"
     assert panel["legend"].text == "Average across ranks"
     assert "Phase breakdown unavailable" in panel["phases"].content
     assert _rows(panel["phases"].content) == {}
     panel["rank"].value = 7
     assert "Rank 7 average" in panel["phases"].content
-    assert panel["value"].content == "50 <small>ms/step</small>"
+    assert panel["value"].content == "50.000 <small>ms/step</small>"
     assert options["series"][0]["data"] == [0, None, 100]
 
     update_model_combined_section(panel, replace(live, freshness="expired"))
@@ -610,7 +633,29 @@ def test_history_breaks_at_skipped_step_ids() -> None:
     assert options["xAxis"]["data"] == ["1", "2", "", "5"]
     assert line["data"] == [100, 110, None, 120]
     assert line["connectNulls"] is False
-    assert panel["value"].content == "110 <small>ms/step</small>"
+    assert panel["value"].content == "110.000 <small>ms/step</small>"
+
+
+def test_history_uses_one_unit_for_the_entire_window() -> None:
+    panel = build_model_combined_section()
+    options = panel["chart"].options
+    for values, expected, unit in (
+        ([999, 1001], "1.000", "s"),
+        ([998, 1001], "999.500", "ms"),
+    ):
+        series = StepTimeSeries(median=[], worst=[], mean=values)
+        metric = replace(_metric("step_time", sum(values) / 2), series=series)
+        window = window_from_rank_averages(
+            {0: _timing()}, metrics=[metric], steps_used=2
+        )
+        live = live_result_from_window(replace(window, steps=[1, 2]))
+        update_model_combined_section(panel, live)
+        assert (
+            panel["value"].content == f"{expected} <small>{unit}/step</small>"
+        )
+        assert f" {unit}'" in options["yAxis"]["axisLabel"][":formatter"]
+        assert f" {unit}'" in options["tooltip"][":valueFormatter"]
+        assert options["series"][0]["data"] == values
 
 
 def test_steady_history_limits_jitter_and_marks_only_isolated_steps() -> None:
@@ -753,7 +798,7 @@ def test_sqlite_window_has_one_share_across_live_and_summary_consumers(
 
     panel = build_model_combined_section()
     update_model_combined_section(panel, result)
-    assert _rows(panel["phases"].content)["Residual"] == ("10.0 ms", "5.0%")
+    assert _rows(panel["phases"].content)["Residual"] == ("10.000 ms", "5.0%")
     options = panel["chart"].options
     assert options["xAxis"]["data"] == [str(step) for step in window.steps]
     assert options["series"][0]["data"] == [200.0] * len(window.steps)

@@ -9,14 +9,16 @@ from nicegui import ui
 from traceml_ai.step_time.model import StepTimeValues, StepTimeWindow
 from traceml_ai.step_time.pipeline import LiveStepTimeResult
 
-from .charting import drift_axis_bounds, step_time_options, unit_axis_formatter
+from .charting import drift_axis_bounds, step_time_options
 
+_TIME_DECIMALS = 3
+_MIN_TIME = 1 / 10**_TIME_DECIMALS
 _PHASES = (
-    ("backward", "Backward"),
-    ("forward", "Forward"),
     ("input_wait", "Input wait"),
-    ("optimizer_step", "Optimizer"),
     ("h2d", "Host to device"),
+    ("forward", "Forward"),
+    ("backward", "Backward"),
+    ("optimizer_step", "Optimizer"),
     ("residual_proxy", "Residual"),
 )
 
@@ -65,10 +67,24 @@ def build_model_combined_section() -> Dict[str, Any]:
     return panel
 
 
-def _per_step(ms: float) -> str:
-    if ms >= 1000:
-        return f"{ms / 1000:.3f} <small>s/step</small>"
-    return f"{ms:.5g} <small>ms/step</small>"
+def _time_scale(ms: float) -> tuple[int, str]:
+    return (1000, "s") if ms >= 1000 else (1, "ms")
+
+
+def _duration(ms: Optional[float], *, per_step: bool = False) -> str:
+    """Keep phase rows in milliseconds so they are easy to compare."""
+    if ms is None:
+        return "—"
+    scale, unit = _time_scale(ms) if per_step else (1, "ms")
+    value = ms / scale
+    number = (
+        f"&lt;{_MIN_TIME}"
+        if 0 < value < _MIN_TIME
+        else f"{value:,.{_TIME_DECIMALS}f}"
+    )
+    if per_step:
+        return f"{number} <small>{unit}/step</small>"
+    return f"{number} {unit}"
 
 
 def _show_history(
@@ -90,15 +106,19 @@ def _show_history(
     points: list[Any] = []
     if visible:
         average = sum(valid) / len(valid)
-        panel["value"].content = _per_step(average)
+        panel["value"].content = _duration(average, per_step=True)
         # Keep normal step-to-step jitter from filling the plot.
         low, high, tick = drift_axis_bounds(valid, min_span=average * 0.10)
         axis = chart.options["yAxis"]
         axis.update(min=low, max=high, interval=tick)
-        axis["axisLabel"][":formatter"] = (
-            "v=>(v/1000)+' s'"
-            if average >= 1000
-            else unit_axis_formatter(" ms")
+        # Use the same unit for every point, even when crossing one second.
+        scale, unit = _time_scale(average)
+        axis["axisLabel"][":formatter"] = f"v=>(v/{scale})+' {unit}'"
+        chart.options["tooltip"][":valueFormatter"] = (
+            "v=>{if(v==null)return '-';"
+            f"const t=v/{scale};"
+            f"return (t>0&&t<{_MIN_TIME}?'<{_MIN_TIME}':"
+            f"t.toFixed({_TIME_DECIMALS}))+' {unit}'}}"
         )
         panel["legend"].text = (
             "Average across ranks" if distributed else "Average"
@@ -138,16 +158,6 @@ def _show_history(
     panel["_last_sig"] = sig
 
 
-def _phase_ms(ms: Optional[float]) -> str:
-    if ms is None:
-        return "—"
-    if 0 < ms < 0.001:
-        return "&lt;0.001 ms"
-    if 0 < ms < 1:
-        return f"{ms:.3f} ms"
-    return f"{ms:,.1f} ms"
-
-
 def _phase_table(values: StepTimeValues) -> str:
     """Each share uses this rank's own Step Time, even with missing phases."""
     total = values.step_time_ms
@@ -167,7 +177,7 @@ def _phase_table(values: StepTimeValues) -> str:
                 style = f" style='--share:{min(pct, 100):.3f}%'"
         rows.append(
             f"<tr class='tml-{key}'{style}><th scope='row'>{label}</th>"
-            f"<td>{_phase_ms(ms)}</td><td>{share}</td></tr>"
+            f"<td>{_duration(ms)}</td><td>{share}</td></tr>"
         )
     return (
         "<table><thead><tr><th>Phase</th><th>Avg / step</th>"
@@ -191,7 +201,7 @@ def _show_phases(panel: Dict[str, Any], window: StepTimeWindow) -> None:
         html = _phase_table(values)
         total = values.step_time_ms
         if size > 1:
-            average = _per_step(total) if total is not None else "—"
+            average = _duration(total, per_step=True)
             html += (
                 f"<div class='tml-rank-average'>Rank {rank} average"
                 f"<strong>{average}</strong></div>"

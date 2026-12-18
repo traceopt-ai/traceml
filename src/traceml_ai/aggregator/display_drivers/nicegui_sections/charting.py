@@ -506,10 +506,6 @@ def step_time_options() -> Dict[str, Any]:
     tooltip = _tooltip(" ms")
     tooltip["confine"] = True
     tooltip["axisPointer"]["label"][":formatter"] = "p=>'Step '+p.value"
-    tooltip[":valueFormatter"] = (
-        "v=>v==null?'-':Number(v).toLocaleString('en-US',"
-        "{maximumSignificantDigits:6})+' ms'"
-    )
     return {
         "animation": False,
         "grid": {
