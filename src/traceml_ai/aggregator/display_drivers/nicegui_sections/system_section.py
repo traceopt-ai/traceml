@@ -812,6 +812,11 @@ def _update_system_tiles(
         notes.append("waiting for data")
     elif roll.gpus_unreported:
         notes.append("GPU sample unreported")
+    elif roll.gpus:
+        total = len(roll.gpus)
+        reporting = sum(g.reported for g in roll.gpus)
+        if reporting < total:
+            notes.append(f"Latest sample: {reporting}/{total} GPUs reporting")
     panel["note"].text = " · ".join(notes)
 
     single = len(roll.gpus) == 1

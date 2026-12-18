@@ -601,6 +601,20 @@ def test_section_builds_and_updates_without_a_browser() -> None:
     assert panel["tiles"]["util"].content == "n/a"
     assert "6.7" in panel["tiles"]["mem"].content
 
+    # An idle GPU still reports. Recovery clears the note on the next tick.
+    sample = as_payload(later)
+    idle = tuple(
+        GpuRow(gpu_idx=i, reported=True, util_now=0.0) for i in range(4)
+    )
+    partial = (idle[0],) + tuple(GpuRow(gpu_idx=i) for i in range(1, 4))
+    for gpus, note in (
+        (partial, "Latest sample: 1/4 GPUs reporting"),
+        (idle, ""),
+    ):
+        rollups = replace(sample.rollups, gpus=gpus)
+        update_system_section(panel, replace(sample, rollups=rollups))
+        assert panel["note"].text == note
+
     # A failed latest tick leaves earlier readings in the 60-second window.
     zeroed = dict(later)
     zeroed["rollups"] = dict(
