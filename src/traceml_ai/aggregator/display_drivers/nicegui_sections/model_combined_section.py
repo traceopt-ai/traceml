@@ -1,104 +1,127 @@
-"""Aligned Step Time history and phase breakdown for the dashboard.
-
-The tree reads the diagnostic reference rank's averages from the analysis
-window. Each phase share uses that rank's Step Time as its denominator.
-"""
+"""Aligned Step Time history and selected-rank phases from one live window."""
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, Optional, Sequence
 
 from nicegui import ui
 
 from traceml_ai.step_time.model import StepTimeValues, StepTimeWindow
 from traceml_ai.step_time.pipeline import LiveStepTimeResult
 
-from .charting import step_time_options
+from .charting import drift_axis_bounds, step_time_options
 
-# (tree prefix, label, canonical metric key). Compute is the sum of its three
-# children, so it appears once with them nested below it.
-_TREE: Tuple[Tuple[str, str, str], ...] = (
-    ("├─ ", "Input wait", "input_wait"),
-    ("├─ ", "Compute", "compute"),
-    ("│  ├─ ", "Forward", "forward"),
-    ("│  ├─ ", "Backward", "backward"),
-    ("│  └─ ", "Optimizer", "optimizer_step"),
-    ("├─ ", "H2D", "h2d"),
-    ("└─ ", "Residual", "residual_proxy"),
-)
-# Signals checked for partial coverage, named as the tree names them.
-_COVERAGE: Tuple[Tuple[str, str], ...] = (
+_TIME_DECIMALS = 3
+_MIN_TIME = 1 / 10**_TIME_DECIMALS
+_PHASES = (
     ("input_wait", "Input wait"),
+    ("h2d", "Host to device"),
     ("forward", "Forward"),
     ("backward", "Backward"),
     ("optimizer_step", "Optimizer"),
     ("residual_proxy", "Residual"),
-    ("step_time", "Step Time"),
-)
-
-_ROW = (
-    "<tr><td class='tml-tree-name'>{name}</td>"
-    "<td class='tml-num'>{value}</td><td class='tml-num'>{extra}</td></tr>"
 )
 
 
 def build_model_combined_section() -> Dict[str, Any]:
     with ui.element("div").classes("glass reveal tml-timing"):
         with ui.element("div").classes("tml-timing-head"):
-            ui.label("Average step time").classes("ctitle")
+            ui.label("Step time").classes("ctitle")
             win = ui.label("waiting for steps").classes("cmeta")
-        with ui.element("div") as history:
-            value = ui.html("", sanitize=False).classes("tml-step-mean")
-            chart = ui.echart(step_time_options()).classes("tml-step-plot")
-            with ui.element("div").classes("tml-step-key"):
-                legend = ui.label()
-                ui.label("Training step")
-        history.visible = False
-        tree = ui.html("", sanitize=False).classes("w-full overflow-x-auto")
+        with ui.element("div").classes("tml-timing-body") as body:
+            with ui.element("div").classes("tml-history") as history:
+                value = ui.html("", sanitize=False).classes("tml-step-mean")
+                legend = ui.label().classes("cmeta")
+                chart = ui.echart(step_time_options()).classes("tml-step-plot")
+                ui.label("Training step").classes("cmeta text-center")
+            with ui.element("div").classes("tml-breakdown"):
+                with ui.element("div").classes("tml-phase-head"):
+                    ui.label("Phase breakdown").classes("tml-phase-title")
+                    rank = ui.select({}).classes("tml-rank")
+                    rank.props(
+                        'outlined dense options-dense aria-label="Select rank"'
+                    )
+                phases = ui.html("", sanitize=False).classes("tml-phases")
+        body.visible = history.visible = rank.visible = False
 
     panel: Dict[str, Any] = {
         "win": win,
-        "tree": tree,
+        "body": body,
         "history": history,
         "value": value,
         "chart": chart,
         "legend": legend,
+        "rank": rank,
+        "phases": phases,
+        "window": None,
+        "selected": None,
     }
-    panel["on_error"] = lambda: _show(panel, "Step Time unavailable", "")
+
+    def select_rank() -> None:
+        if panel["window"] is not None:
+            panel["selected"] = rank.value
+            _show_phases(panel, panel["window"])
+
+    rank.on_value_change(select_rank)
+    panel["on_error"] = lambda: _clear(panel, "Step Time unavailable")
     return panel
 
 
-def _show(
+def _time_scale(ms: float) -> tuple[int, str]:
+    return (1000, "s") if ms >= 1000 else (1, "ms")
+
+
+def _duration(ms: Optional[float], *, per_step: bool = False) -> str:
+    """Keep phase rows in milliseconds so they are easy to compare."""
+    if ms is None:
+        return "—"
+    scale, unit = _time_scale(ms) if per_step else (1, "ms")
+    value = ms / scale
+    number = (
+        f"&lt;{_MIN_TIME}"
+        if 0 < value < _MIN_TIME
+        else f"{value:,.{_TIME_DECIMALS}f}"
+    )
+    if per_step:
+        return f"{number} <small>{unit}/step</small>"
+    return f"{number} {unit}"
+
+
+def _show_history(
     panel: Dict[str, Any],
-    win: str,
-    tree: str,
-    *,
     steps: Sequence[int] = (),
     means: Sequence[Optional[float]] = (),
     distributed: bool = False,
 ) -> None:
-    # A moving window can have the same phase averages but a different trace.
-    sig = (win, tree, tuple(steps), tuple(means), distributed)
+    # Rank selection affects only the breakdown, never the history.
+    sig = (tuple(steps), tuple(means), distributed)
     if panel.get("_last_sig") == sig:
         return
-    panel["win"].text = win
-    panel["tree"].content = tree
     valid = [v for v in means if v is not None]
     visible = bool(valid) and len(steps) == len(means)
     panel["history"].visible = visible
     chart = panel["chart"]
     line = chart.options["series"][0]
     labels: list[str] = []
-    points: list[Optional[float]] = []
+    points: list[Any] = []
     if visible:
         average = sum(valid) / len(valid)
-        if average >= 1000:
-            number, unit = f"{average / 1000:.3f}", "s"
-        else:
-            number, unit = f"{average:.5g}", "ms"
-        panel["value"].content = f"{number} <small>{unit}</small>"
+        panel["value"].content = _duration(average, per_step=True)
+        # Keep normal step-to-step jitter from filling the plot.
+        low, high, tick = drift_axis_bounds(valid, min_span=average * 0.10)
+        axis = chart.options["yAxis"]
+        axis.update(min=low, max=high, interval=tick)
+        # Use the same unit for every point, even when crossing one second.
+        scale, unit = _time_scale(average)
+        axis["axisLabel"][":formatter"] = f"v=>(v/{scale})+' {unit}'"
+        chart.options["tooltip"][":valueFormatter"] = (
+            "v=>{if(v==null)return '-';"
+            f"const t=v/{scale};"
+            f"return (t>0&&t<{_MIN_TIME}?'<{_MIN_TIME}':"
+            f"t.toFixed({_TIME_DECIMALS}))+' {unit}'}}"
+        )
         panel["legend"].text = (
-            "Average across ranks" if distributed else "Step time"
+            "Average across ranks" if distributed else "Average"
         )
         line["name"] = (
             "Average Step Time across ranks" if distributed else "Step Time"
@@ -114,67 +137,96 @@ def _show(
         panel["value"].content = panel["legend"].text = ""
     chart.options["xAxis"]["data"] = labels
     # Limit tick density on wide cards. ECharts hides overlaps on small ones.
-    chart.options["xAxis"]["axisLabel"]["interval"] = len(labels) // 12
-    line["data"] = points
-    line["showSymbol"] = len(valid) < 12 or None in points
+    stride = max(1, round((len(labels) - 1) / 5))
+    chart.options["xAxis"]["axisLabel"]["interval"] = stride - 1
+    short = len(valid) < 12
+    show_symbols = short
+    if not short and None in points:
+        # A point with no adjacent line segment needs its own marker.
+        for i, value in enumerate(points):
+            if (
+                value is not None
+                and (i == 0 or points[i - 1] is None)
+                and (i == len(points) - 1 or points[i + 1] is None)
+            ):
+                points[i] = {"value": value, "symbolSize": 6}
+                show_symbols = True
+    line.update(
+        data=points, showSymbol=show_symbols, symbolSize=6 if short else 0
+    )
     chart.update()
     panel["_last_sig"] = sig
 
 
-def _ms(value: Optional[float]) -> str:
-    return "n/a" if value is None else f"{value:.1f} ms"
-
-
-def _tree_html(title: str, values: StepTimeValues) -> str:
-    """One rank's phases with shares of that rank's own Step Time.
-
-    Unavailable values stay ``n/a`` and are never rescaled into the others.
-    Without a positive Step Time there is no denominator, so no shares.
-    """
-    step_ms = values.step_time_ms
-
-    def share(value: Optional[float]) -> str:
-        if step_ms is None or step_ms <= 0.0:
-            return ""
-        if value is None:
-            return "—"
-        return f"{value / step_ms * 100.0:.0f}%"
-
-    rows: List[str] = [
-        _ROW.format(name="Step Time", value=_ms(step_ms), extra=share(step_ms))
-    ]
-    for prefix, label, key in _TREE:
-        value = values.value(key)
-        if key == "h2d" and value is None:
-            # H2D is occurrence-driven: no copies in the window is a
-            # measured zero, as everywhere else Step Time is read.
-            value = 0.0
+def _phase_table(values: StepTimeValues) -> str:
+    """Each share uses this rank's own Step Time, even with missing phases."""
+    total = values.step_time_ms
+    rows = []
+    for key, label in _PHASES:
+        ms = values.value(key)
+        if key == "h2d" and ms is None:
+            # No copy events in the window means zero transfer time.
+            ms = 0.0
+        share = "—"
+        style = ""
+        if ms is not None and total is not None and total > 0:
+            pct = 100 * ms / total
+            share = "0%"
+            if pct > 0:
+                share = "&lt;0.1%" if pct < 0.1 else f"{pct:.1f}%"
+                style = f" style='--share:{min(pct, 100):.3f}%'"
         rows.append(
-            _ROW.format(
-                name=f"{prefix}{label}", value=_ms(value), extra=share(value)
-            )
+            f"<tr class='tml-{key}'{style}><th scope='row'>{label}</th>"
+            f"<td>{_duration(ms)}</td><td>{share}</td></tr>"
         )
     return (
-        f"<div class='tml-tree-title'>{title}</div>"
-        f"<table class='tml-tree'>{''.join(rows)}</table>"
+        "<table><thead><tr><th>Phase</th><th>Avg / step</th>"
+        "<th>Share</th></tr></thead>"
+        f"<tbody>{''.join(rows)}</tbody></table>"
     )
 
 
-def _note(text: str) -> str:
-    return f"<div class='tml-tree-note'>{text}</div>"
+def _show_phases(panel: Dict[str, Any], window: StepTimeWindow) -> None:
+    rank = panel["rank"].value
+    facts = window.rank(rank) if rank is not None else None
+    count = window.coverage.steps_used
+    steps = f"Last {count} steps" if count != 1 else "1 step"
+    win = f"{steps} · {window.clock.upper()} clock"
+    size = len(window.rank_universe)
+    partial = []
+    if facts is None:
+        html = "Phase breakdown unavailable for the reference rank."
+    else:
+        values = facts.average
+        html = _phase_table(values)
+        total = values.step_time_ms
+        if size > 1:
+            average = _duration(total, per_step=True)
+            html += (
+                f"<div class='tml-rank-average'>Rank {rank} average"
+                f"<strong>{average}</strong></div>"
+            )
+        if total is None or total <= 0:
+            html += "<div class='cmeta'>No phase shares without a positive Step Time.</div>"
+        for key, label in _PHASES:
+            if key != "h2d" and len(window.ranks_for(key)) < size:
+                partial.append(label)
+    if len(window.ranks_for("step_time")) < size:
+        partial.append("Step Time")
+    if partial:
+        win += " · partial: " + ", ".join(partial)
+    panel["win"].text = win
+    panel["phases"].content = html
 
 
-def _partial_names(
-    window: StepTimeWindow, values: StepTimeValues
-) -> List[str]:
-    """Signals missing on the reference rank or on only some ranks."""
-    universe_size = len(window.rank_universe)
-    return [
-        label
-        for key, label in _COVERAGE
-        if (key != "step_time" and values.value(key) is None)
-        or 0 < len(window.ranks_for(key)) < universe_size
-    ]
+def _clear(panel: Dict[str, Any], message: str) -> None:
+    panel["window"] = panel["selected"] = None
+    panel["win"].text = message
+    panel["body"].visible = panel["rank"].visible = False
+    panel["phases"].content = ""
+    if panel["rank"].options:
+        panel["rank"].set_options({}, value=None)
+    _show_history(panel)
 
 
 def update_model_combined_section(
@@ -185,42 +237,37 @@ def update_model_combined_section(
     analysis = payload.analysis
     window = analysis.window
     if payload.freshness == "expired" or not window.metrics:
-        # A stale complete view left on screen is read as current.
-        _show(panel, "window expired", "")
+        _clear(panel, "window expired")
         return
-    clock = f"{window.clock.upper()} clock"
     metric = next((m for m in window.metrics if m.metric == "step_time"), None)
     if metric is None:
-        _show(panel, f"{clock} · Step Time unavailable", "")
+        _clear(panel, f"{window.clock.upper()} clock · Step Time unavailable")
         return
 
-    count = window.coverage.steps_used
-    win = (
-        f"Last {count} steps · {clock}" if count != 1 else f"1 step · {clock}"
-    )
     distributed = len(window.rank_universe) > 1
-    reference_rank = analysis.diagnosis.reference_rank
-    facts = window.rank(reference_rank) if reference_rank is not None else None
-    if facts is None:
-        tree = _note("Phase breakdown unavailable for the reference rank.")
-        if len(window.ranks_for("step_time")) < len(window.rank_universe):
-            win += " · partial: Step Time"
-    else:
-        values = facts.average
-        title = "Phase breakdown"
-        if distributed:
-            title += f" · Reference rank {reference_rank}"
-        tree = _tree_html(title, values)
-        if values.step_time_ms is None or values.step_time_ms <= 0.0:
-            tree += _note("No phase shares without a positive Step Time.")
-        partial = _partial_names(window, values)
-        if partial:
-            win += f" · partial: {', '.join(partial)}"
-    _show(
+    selector = panel["rank"]
+    ranks = sorted(f.global_rank for f in window.rank_facts)
+    # Follow the diagnostic reference until this viewer picks a rank.
+    if panel["selected"] not in ranks:
+        panel["selected"] = None
+    rank = panel["selected"]
+    if not distributed and len(ranks) == 1:
+        rank = ranks[0]
+    elif rank is None and analysis.diagnosis.reference_rank in ranks:
+        rank = analysis.diagnosis.reference_rank
+    # Programmatic changes also fire NiceGUI's value handler.
+    panel["window"] = None
+    if list(selector.options) != ranks:
+        selector.set_options({r: f"Rank {r}" for r in ranks}, value=rank)
+    elif selector.value != rank:
+        selector.value = rank
+    selector.visible = distributed and bool(ranks)
+    panel["window"] = window
+    panel["body"].visible = True
+    _show_phases(panel, window)
+    _show_history(
         panel,
-        win,
-        tree,
-        steps=window.steps,
-        means=metric.series.mean if metric.series is not None else (),
-        distributed=distributed,
+        window.steps,
+        metric.series.mean if metric.series is not None else (),
+        distributed,
     )

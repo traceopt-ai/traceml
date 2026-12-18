@@ -488,7 +488,8 @@ def step_time_options() -> Dict[str, Any]:
         smooth=False,
         connectNulls=False,
         symbol="circle",
-        symbolSize=6,
+        # Keep isolated points visible even when their axis label is skipped.
+        showAllSymbol=True,
         areaStyle={
             "color": _area("rgba(53,105,237,.18)", "rgba(53,105,237,.02)")
         },
@@ -500,16 +501,11 @@ def step_time_options() -> Dict[str, Any]:
         "hideOverlap": True,
     }
     axis = _value_axis(" ms", zero=False)
-    axis.update(scale=True, splitNumber=4)
     axis["axisLabel"].update(labels, margin=11)
     axis["splitLine"]["lineStyle"] = {"type": "dashed", "color": "#dce4ef"}
     tooltip = _tooltip(" ms")
     tooltip["confine"] = True
     tooltip["axisPointer"]["label"][":formatter"] = "p=>'Step '+p.value"
-    tooltip[":valueFormatter"] = (
-        "v=>v==null?'-':Number(v).toLocaleString('en-US',"
-        "{maximumSignificantDigits:6})+' ms'"
-    )
     return {
         "animation": False,
         "grid": {

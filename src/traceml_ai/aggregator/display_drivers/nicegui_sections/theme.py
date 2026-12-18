@@ -174,6 +174,62 @@ _DIAGNOSTICS_CSS = """
 """
 
 
+_TIMING_CSS = """
+.tml-timing{width:100%; min-width:0; color:#172338; font-variant-numeric:tabular-nums; --pad:24px;}
+.tml-timing-head,.tml-phase-head,.tml-rank-average{display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:5px 12px;}
+.tml-timing-head{padding:16px var(--pad);}
+.tml-timing-head .ctitle{font-size:19px; font-weight:650; letter-spacing:-.03em;}
+.tml-timing .cmeta{color:#556680;}
+.tml-timing-head .cmeta{font-size:var(--text-base);}
+.tml-timing-body{display:grid; grid-template-columns:minmax(0,1.67fr) minmax(340px,1fr); border-top:1px solid #dfe5ec;}
+.tml-history,.tml-breakdown{min-width:0; padding:16px var(--pad) var(--pad);}
+.tml-history{display:flex; flex-direction:column;}
+.tml-step-mean{font-size:38px; font-weight:620; letter-spacing:-.04em; line-height:1.1; margin-bottom:6px; overflow-wrap:anywhere;}
+.tml-step-mean small{font-size:.52em; color:#556680; font-weight:480; letter-spacing:normal;}
+.tml-step-plot{width:100%; height:240px; flex:1 0 240px; margin:16px 0 8px; overflow:hidden;}
+.tml-breakdown{grid-column:-2/-1; border-left:1px solid #dfe5ec;}
+.tml-history.hidden + .tml-breakdown{grid-column:1/-1; border-left:none;}
+.tml-phase-title{font-size:var(--text-lg); font-weight:620; letter-spacing:-.02em;}
+.tml-rank{min-width:88px; max-width:100%; font-size:var(--text-sm);}
+.tml-rank .q-field__control,.tml-rank .q-field__marginal{height:32px; min-height:32px; border-radius:8px;}
+.tml-rank .q-field__control:before{border-color:#d6dee8;}
+.tml-rank .q-field__native{min-height:32px; padding:0;}
+.tml-phases{margin-top:12px; color:#34435a; overflow-wrap:anywhere;}
+.tml-phases table{width:100%; border-collapse:separate; border-spacing:0;}
+.tml-phases th,.tml-phases td{text-align:right; font-weight:460; padding:0;}
+.tml-phases th:first-child{text-align:left;}
+.tml-phases thead,.tml-phases td:last-child{color:#556680;}
+.tml-phases thead{font-size:var(--text-sm);}
+.tml-phases tbody th{font-weight:500;}
+.tml-phases td:nth-child(2){font-weight:550; color:#172338; padding-inline:6px;}
+.tml-phases td:last-child{width:60px;}
+.tml-phases tbody tr{background:linear-gradient(to right,var(--phase) var(--share,0%),#edf1f6 var(--share,0%)) left bottom 7px / 100% 5px no-repeat;}
+.tml-phases tbody :is(th,td){height:48px; padding-bottom:12px;}
+.tml-backward{--phase:#3569ed;} .tml-forward{--phase:#0d9e91;} .tml-input_wait{--phase:#ed862b;}
+.tml-optimizer_step{--phase:#8854da;} .tml-h2d{--phase:#39a1d9;} .tml-residual_proxy{--phase:#92a2bc;}
+.tml-rank-average{border-top:1px solid #dfe5ec; margin-top:5px; padding-top:12px;}
+.tml-rank-average strong{font-weight:600; color:#172338;}
+.tml-rank-average small{font-size:inherit;}
+@media(max-width:960px){
+  .tml-timing{--pad:16px;}
+  .tml-phases td:last-child{width:48px;}
+  .tml-timing-head .ctitle{font-size:var(--text-lg);}
+  .tml-timing-head .cmeta{font-size:var(--text-sm);}
+  .tml-step-mean{font-size:32px;}
+}
+@media(max-width:780px){
+  .tml-timing-body{grid-template-columns:minmax(0,1fr);}
+  .tml-breakdown{border-left:none;}
+  .tml-history:not(.hidden) + .tml-breakdown{border-top:1px solid #dfe5ec;}
+  .tml-step-plot{height:196px; flex-basis:196px;}
+}
+@media(max-width:445px){
+  .tml-phases{font-size:var(--text-sm);}
+  .tml-timing-head .cmeta{font-size:var(--text-xs);}
+}
+"""
+
+
 def head_html() -> str:
     """Full <style> block: offline @font-face + brand chrome + components."""
     return f"""
@@ -207,26 +263,7 @@ body{{
 .d1{{animation-delay:.07s;}} .d2{{animation-delay:.13s;}} .d3{{animation-delay:.19s;}} .d4{{animation-delay:.25s;}}
 .ctitle{{font-family:var(--sans); font-weight:600; font-size:var(--text-lg); color:var(--ink);}}
 .cmeta{{font-family:var(--sans); font-size:var(--text-sm); color:var(--muted);}}
-/* Step Time history and reference-rank phase tree */
-.tml-timing{{padding:22px 24px; min-width:0; width:100%;}}
-.tml-timing-head,.tml-step-key{{display:flex; align-items:center; justify-content:space-between; gap:5px 12px; flex-wrap:wrap;}}
-.tml-step-mean{{font-size:38px; font-weight:620; letter-spacing:-.04em; font-variant-numeric:tabular-nums; line-height:1.2; margin:7px 0 12px;}}
-.tml-step-mean small{{font-size:.58em; color:{MUTED}; font-weight:530; letter-spacing:normal;}}
-.tml-step-plot{{width:100%; height:222px; overflow:hidden;}}
-.tml-step-key{{color:{MUTED}; font-size:var(--text-xs); padding:6px 0 15px; border-bottom:1px solid {CARD_BORDER};}}
-.tml-step-key>:first-child::before{{content:''; display:inline-block; background:{C_STEP_TIME}; width:16px; height:3px; border-radius:4px; margin:0 7px 3px 0;}}
-@media(max-width:540px){{
-  .tml-timing{{padding:15px 14px;}}
-  .tml-timing .cmeta,.tml-timing .tml-tree{{font-size:var(--text-xs);}}
-  .tml-step-mean{{font-size:32px;}}
-  .tml-step-plot{{height:184px;}}
-}}
-.tml-tree{{width:100%; border-collapse:collapse; font-family:var(--mono); font-size:var(--text-base); color:var(--ink); font-variant-numeric:tabular-nums;}}
-.tml-tree th{{font-size:var(--text-xs); font-weight:500; letter-spacing:.06em; text-transform:uppercase; color:var(--muted); padding:2px 0 4px; white-space:nowrap;}}
-.tml-tree td{{padding:3px 0; white-space:pre;}}
-.tml-tree .tml-num{{text-align:right; padding-left:10px; width:7.5em;}}
-.tml-tree-title{{font-family:var(--sans); font-size:var(--text-sm); color:var(--muted); margin:16px 0 6px;}}
-.tml-tree-note{{font-family:var(--sans); font-size:var(--text-sm); color:var(--muted); margin-top:8px;}}
+{_TIMING_CSS}
 /* KPI tiles */
 /* Tile row: a grid, not a wrapping flex row. Four equal columns that
    become two equal columns when the card is narrow, so a tile can never

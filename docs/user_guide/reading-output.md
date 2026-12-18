@@ -205,6 +205,16 @@ cards, and a diagnostics rail. Start with the diagnosis, then inspect the
 corresponding chart or table. Multi-node runs default to summary mode; use
 telemetry mode to export measurements without local analysis.
 
+The **Step time** card shows the average time per step over the latest
+aligned steps, using the CPU or GPU clock shown in the header. Each point
+on the graph averages that step across ranks with complete Step Time
+measurements throughout the window. Skipped step IDs break the line.
+
+For distributed runs, select a rank under **Phase breakdown** to see its
+average step time and how much of it each phase takes. The graph and
+overall average stay the same when you switch ranks. A dash (`—`) means
+a measurement or percentage is unavailable.
+
 `traceml watch` provides system and process visibility without training-step
 measurements or a performance verdict. To diagnose step timing, use `run`
 with a supported trainer or explicit loop setup.
