@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "traceml-ai"
 dynamic = ["version"]
 
-description = "TraceML: Lightweight runtime bottleneck diagnostics for PyTorch training."
+description = "Monitor PyTorch training to identify and fix bottlenecks in single-process and distributed runs."
 authors = [{ name = "OptAI UG (haftungsbeschränkt)", email = "support@traceopt.ai" }]
 maintainers = [{ name = "OptAI UG (haftungsbeschränkt)", email = "support@traceopt.ai" }]
 readme = "README.md"
@@ -24,6 +24,11 @@ keywords = [
     "observability",
     "machine-learning",
     "deep-learning",
+    "distributed-training",
+    "ddp",
+    "fsdp",
+    "multi-gpu",
+    "multi-node",
 ]
 classifiers = [
     "Development Status :: 4 - Beta",

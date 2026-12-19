@@ -36,8 +36,8 @@ and saves reports for comparison or CI.
 
 - **Trainer integrations:** automatic setup for supported trainers;
   explicit step instrumentation for custom PyTorch loops.
-- **Distributed diagnosis:** compare rank timings and identify stragglers
-  across GPUs and nodes.
+- **Distributed diagnosis:** compare training step times across ranks
+  and identify stragglers across GPUs and nodes.
 - **Live telemetry export:** export per-step, per-rank timing and resource
   records from the aggregator to JSONL or a custom backend.
 
@@ -215,12 +215,12 @@ traceml run train.py \
   --logs-dir=/shared/traceml/logs
 ```
 
-Node 0 starts the TraceML aggregator; other nodes join the same run.
-All nodes require a shared logs directory. Multi-node DDP defaults to summary
-mode and also accepts telemetry mode; multi-node GPU support is experimental.
+TraceML supports multi-node DDP in summary and telemetry modes.
+Node 0 runs the aggregator and collects measurements from all ranks.
+All nodes must use a shared logs directory.
 
-When training finishes, TraceML aligns common steps across all ranks and
-nodes and points to the rank most likely holding up the run:
+In summary mode, TraceML aligns training steps across ranks and
+identifies the rank most likely slowing down training:
 
 ```text
 +----------------------------------------------------------------------------------------------------------------------------------------------------------+
