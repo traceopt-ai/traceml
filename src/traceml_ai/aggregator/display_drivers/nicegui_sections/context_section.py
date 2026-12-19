@@ -284,6 +284,7 @@ class StaleProxy:
 
 
 # Fixed paths only. Run data is always rendered by text labels.
+_OVERVIEW_ICON = "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z"
 _ICONS = {
     "nodes": (
         "M4 3h16q1 0 1 1v5q0 1-1 1H4q-1 0-1-1V4q0-1 1-1z"
@@ -358,7 +359,6 @@ def build_context_section(
     identity: Dict[str, str],
     register_staleness,
     *,
-    show_layers: bool = False,
     sampler_interval_s: Optional[float] = None,
 ) -> Dict[str, Any]:
     """Build the top bar, run heading and metadata widgets."""
@@ -376,11 +376,20 @@ def build_context_section(
                 with ui.element("div").classes("tml-brand"):
                     ui.label("Trace")
                     ui.label("ML")
+                with (
+                    ui.tabs()
+                    .classes("tml-nav")
+                    .props(
+                        'inline-label no-caps align="left" breakpoint="0" '
+                        'aria-label="Run views"'
+                    ) as tabs
+                ):
+                    ui.tab("Overview", icon=_OVERVIEW_ICON)
+                    ui.tab("Resources", icon=_ICONS["nodes"])
+                cards["tabs"] = tabs
                 with ui.element("div").classes("tml-actions"):
-                    if profile != "run":
-                        ui.label(profile.capitalize())
-                    if show_layers:
-                        ui.link("Layers", "/layers").classes("tml-action")
+                    if profile == "watch":
+                        ui.label("Watch")
                     with ui.element("button").classes("tml-action") as button:
                         ui.label("Run details")
                     cards["button"] = button

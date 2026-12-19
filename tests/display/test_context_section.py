@@ -105,7 +105,6 @@ def test_watch_profile_shows_no_step_sections() -> None:
     assert not set(watch) & set(STEP_SECTIONS)
     assert {"system", "process"} <= set(watch)
     assert sections_for_profile("run") == RUN_SECTIONS
-    assert sections_for_profile("deep") == RUN_SECTIONS
     assert sections_for_profile("") == RUN_SECTIONS
 
 
