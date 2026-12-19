@@ -213,7 +213,7 @@ def _tab_name(element):
     )
 
 
-@pytest.mark.parametrize("profile", ("run", "deep", "watch"))
+@pytest.mark.parametrize("profile", ("run", "watch"))
 def test_shared_header_and_resource_tabs(
     monkeypatch: pytest.MonkeyPatch, profile: str
 ) -> None:

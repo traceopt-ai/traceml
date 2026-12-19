@@ -78,10 +78,8 @@ def _build_resources(cls, system_slot):
 def define_pages(cls):
     """Build both views once per client and keep the run header shared."""
     theme.register_static_fonts(app)
-    profile = str(getattr(cls._settings, "profile", "run") or "run")
-    deep_enabled = profile == "deep"
-    shown = sections_for_profile(profile)
     identity = resolve_run_identity(cls._settings)
+    shown = sections_for_profile(identity["profile"])
 
     @ui.page("/")
     def main_page():
@@ -89,7 +87,6 @@ def define_pages(cls):
         strip = build_context_section(
             identity,
             cls.register_staleness_label,
-            show_layers=deep_enabled,
             sampler_interval_s=getattr(
                 cls._settings, "sampler_interval_sec", None
             ),

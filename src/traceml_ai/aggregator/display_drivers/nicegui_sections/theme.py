@@ -76,12 +76,12 @@ _HEADER_CSS = """
 .tml-resource-pair{gap:16px;}
 .tml-resource-pair>div{flex:1 1 300px; min-width:0;}
 .tml-action{min-height:38px; padding:0 14px; gap:12px; color:#172338; border:1px solid #d6dee8;
-  border-radius:8px; background:white; box-shadow:0 1px 2px #14284609; font-weight:500; text-decoration:none;}
+  border-radius:8px; background:white; box-shadow:0 1px 2px #14284609; font-weight:500;}
 .tml-action:hover{border-color:#b9c7dd; box-shadow:0 2px 6px #1428460e;}
 .tml-action[aria-expanded]::after{content:''; width:7px; height:7px; margin:0 4px 3px 0;
   border:solid #4d6079; border-width:0 1.5px 1.5px 0; transform:rotate(45deg);}
 .tml-action[aria-expanded=true]::after{transform:rotate(225deg); margin-block:3px 0;}
-.tml-header :is(button,a):focus-visible{outline:2px solid #315ee7; outline-offset:3px;}
+.tml-header button:focus-visible{outline:2px solid #315ee7; outline-offset:3px;}
 .tml-heading{padding-top:24px; flex-wrap:wrap; gap:8px 14px;}
 .tml-name{font-size:28px; font-weight:660; letter-spacing:-1px; line-height:1.24; min-width:0;
   display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden;}

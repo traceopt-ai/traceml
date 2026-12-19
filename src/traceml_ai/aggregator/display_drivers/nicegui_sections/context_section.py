@@ -359,7 +359,6 @@ def build_context_section(
     identity: Dict[str, str],
     register_staleness,
     *,
-    show_layers: bool = False,
     sampler_interval_s: Optional[float] = None,
 ) -> Dict[str, Any]:
     """Build the top bar, run heading and metadata widgets."""
@@ -389,10 +388,8 @@ def build_context_section(
                     ui.tab("Resources", icon=_ICONS["nodes"])
                 cards["tabs"] = tabs
                 with ui.element("div").classes("tml-actions"):
-                    if profile != "run":
-                        ui.label(profile.capitalize())
-                    if show_layers:
-                        ui.link("Layers", "/layers").classes("tml-action")
+                    if profile == "watch":
+                        ui.label("Watch")
                     with ui.element("button").classes("tml-action") as button:
                         ui.label("Run details")
                     cards["button"] = button
