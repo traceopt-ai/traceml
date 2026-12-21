@@ -24,6 +24,7 @@ from traceml_ai.renderers.system.dashboard_compute import (
 from traceml_ai.renderers.system.dashboard_models import (
     CpuRunSeries,
     GpuRow,
+    OverviewMetric,
     PowerStat,
     SystemDashboardPayload,
 )
@@ -169,12 +170,24 @@ def test_overview_averages_devices_then_samples(tmp_path: Path) -> None:
         lambda seq: _one_busy_of_four() if seq == 0 else _all_busy()[:1],
         ticks=2,
     )
-    overview = _payload(db).overview
+    out = _payload(db)
+    overview = out.overview
     assert overview is not None
     assert overview.gpu_util.values == (25.0, 100.0)
     assert overview.gpu_util.value == 62.5
     assert overview.timestamps == (1000.0, 1002.0)
     assert overview.gpu_memory.values == (6.67 * GB, 6.31 * GB)
+    assert overview.gpu_power == OverviewMetric(53.875, (41.75, 66.0))
+    assert overview.gpu_temperature == OverviewMetric(54.0, (54.0, 53.0))
+
+    assert [gpu.gpu_idx for gpu in out.gpu_devices] == [0, 1, 2, 3]
+    gpu = out.gpu_devices[0]
+    assert gpu.memory == OverviewMetric(
+        6.67 * GB, (6.67 * GB, 6.31 * GB), 16.1 * GB
+    )
+    assert gpu.power == OverviewMetric(67.0, (68.0, 66.0))
+    assert gpu.temperature == OverviewMetric(54.0, (54.0, 53.0))
+    assert out.gpu_devices[1].utilization == OverviewMetric(0.0, (0.0, None))
 
 
 def test_overview_uses_source_time_at_fast_sampling_rates(
@@ -202,6 +215,7 @@ def test_overview_uses_source_time_at_fast_sampling_rates(
     # Both endpoints count. The first sample is 60.1 seconds old.
     assert overview.gpu_util.values == (0.0,) * 601
     assert overview.gpu_util.value == 0.0
+    assert out.gpu_devices[0].utilization == overview.gpu_util
     assert overview.cpu.value == 10.0
     assert overview.ram.values[0] == GB
     assert overview.ram.values[-1] == 601 * GB
@@ -241,6 +255,7 @@ def test_no_gpu_payload_carries_empty_gpu_lists(tmp_path: Path) -> None:
     _write(db, lambda seq: (), gpu_available=False)
     out = _payload(db)
     assert out.gpu_available is False
+    assert out.gpu_devices == ()
     assert out.rollups.gpus == ()
     assert out.rollups.gpu_power == PowerStat()
     assert out.series.gpu_power == ()
@@ -258,6 +273,8 @@ def test_unreported_power_stays_none(tmp_path: Path) -> None:
     assert out.rollups.gpu_power == PowerStat()
     assert out.rollups.gpus[0].power is None
     assert out.series.gpu_power[0]["values"] == [None] * TICKS
+    assert out.overview.gpu_power == OverviewMetric(None, (None,) * TICKS)
+    assert out.gpu_devices[0].power == out.overview.gpu_power
     # Utilisation is unaffected by a missing power column.
     assert out.overview.gpu_util.value == 25.0
 
@@ -270,6 +287,7 @@ def test_empty_database_payload_keeps_the_schema(tmp_path: Path) -> None:
     out = computer.compute()
     assert out.window_len == 0
     assert out.overview is None
+    assert out.gpu_devices == ()
     # Polling before the first sample should keep waiting without a stale warning.
     assert computer.compute().rollups.status is None
     assert out.series.gpu_power == ()
@@ -383,6 +401,7 @@ def test_legacy_zero_placeholder_tick_is_unreported(tmp_path: Path) -> None:
     assert roll.gpu_power.now is None
     assert roll.gpu_power.floor == 66.0
     assert out.overview.gpu_memory.values[-1] is None
+    assert out.gpu_devices[0].temperature.values[-1] is None
     assert out.overview.gpu_memory.value == 6.31 * GB
     assert out.overview.gpu_memory.total == 16.1 * GB
     for g in roll.gpus:
@@ -1111,6 +1130,8 @@ def test_a_genuine_zero_reading_is_reported_as_zero(tmp_path: Path) -> None:
     assert roll.cpu.p50 == 0.0
     assert out.overview.gpu_util.value == 0.0
     assert out.overview.gpu_memory.value == 0.0
+    assert out.overview.gpu_power.value == 0.0
+    assert out.overview.gpu_temperature.value == 0.0
     assert roll.gpus[0].temp == 0.0
     # The capacity pairs with a measured level, so it is present.
     assert out.overview.gpu_memory.total == 16.1 * GB

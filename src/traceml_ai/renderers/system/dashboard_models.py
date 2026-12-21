@@ -275,6 +275,17 @@ class OverviewMetric:
 
 
 @dataclass(frozen=True)
+class GpuDeviceMetrics:
+    """One GPU's readings aligned with SystemOverview.timestamps."""
+
+    gpu_idx: int
+    utilization: OverviewMetric
+    memory: OverviewMetric
+    power: OverviewMetric
+    temperature: OverviewMetric
+
+
+@dataclass(frozen=True)
 class SystemOverview:
     """One point per host sample on a shared time axis in seconds."""
 
@@ -284,6 +295,8 @@ class SystemOverview:
     gpu_memory: OverviewMetric
     cpu: OverviewMetric
     ram: OverviewMetric
+    gpu_power: Optional[OverviewMetric] = None
+    gpu_temperature: Optional[OverviewMetric] = None
 
 
 @dataclass(frozen=True)
@@ -295,10 +308,12 @@ class SystemDashboardPayload:
     rollups: SystemRollups = field(default_factory=SystemRollups)
     series: SystemSeries = field(default_factory=SystemSeries)
     overview: Optional[SystemOverview] = None
+    gpu_devices: Tuple[GpuDeviceMetrics, ...] = ()
 
 
 __all__ = [
     "CpuRunSeries",
+    "GpuDeviceMetrics",
     "GpuRow",
     "PowerStat",
     "RunContext",

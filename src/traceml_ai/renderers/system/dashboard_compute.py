@@ -31,6 +31,7 @@ from traceml_ai.renderers.shared.run_series import (
 from .common import gpu_reported as _gpu_reported
 from .common import reading as _opt_float
 from .dashboard_models import (
+    GpuDeviceMetrics,
     OverviewMetric,
     SystemDashboardPayload,
     SystemOverview,
@@ -56,6 +57,10 @@ def _mean(values: Iterable[Optional[float]]) -> Optional[float]:
     return sum(measured) / len(measured) if measured else None
 
 
+def _maximum(values: Iterable[Optional[float]]) -> Optional[float]:
+    return max((v for v in values if v is not None), default=None)
+
+
 def _peak(
     readings: Iterable[Tuple[Optional[float], Optional[float]]],
 ) -> Tuple[Optional[float], Optional[float]]:
@@ -67,20 +72,63 @@ def _peak(
     )
 
 
-def _system_overview(
+def _device_metrics(
+    gpu_idx: int, rows: List[Optional[sqlite3.Row]]
+) -> GpuDeviceMetrics:
+    def readings(column: str) -> Tuple[Optional[float], ...]:
+        return tuple(
+            _opt_float(row[column]) if row is not None else None
+            for row in rows
+        )
+
+    util = readings("util")
+    memory = readings("mem_used_bytes")
+    power = readings("power_usage_w")
+    temperature = readings("temperature_c")
+    peak, capacity = _peak(
+        (used, _positive(row["mem_total_bytes"]))
+        for used, row in zip(memory, rows)
+        if row is not None
+    )
+    return GpuDeviceMetrics(
+        gpu_idx=gpu_idx,
+        utilization=OverviewMetric(_mean(util), util),
+        memory=OverviewMetric(peak, memory, capacity),
+        power=OverviewMetric(_mean(power), power),
+        temperature=OverviewMetric(_maximum(temperature), temperature),
+    )
+
+
+def _system_window(
     samples: List[sqlite3.Row],
     gpu_rows: Dict[Tuple[Optional[int], int], List[sqlite3.Row]],
-) -> Optional[SystemOverview]:
-    """Reduce devices first so each host sample contributes one point."""
+) -> Tuple[Optional[SystemOverview], Tuple[GpuDeviceMetrics, ...]]:
+    """Build the overview and per-device histories on the same host clock."""
     if not samples:
-        return None
+        return None, ()
 
+    devices: Dict[int, List[Optional[sqlite3.Row]]] = {}
     util = []
     memory = []
-    for sample in samples:
+    power = []
+    temperature = []
+    for i, sample in enumerate(samples):
         rows = gpu_rows.get((sample["global_rank"], sample["seq"]), [])
-        live = [row for row in rows if _gpu_reported(row)]
+        live = []
+        for row in rows:
+            idx = int(row["gpu_idx"])
+            if idx not in devices:
+                devices[idx] = [None] * len(samples)
+            if _gpu_reported(row):
+                devices[idx][i] = row
+                live.append(row)
+
+        # Each host sample gets equal weight, even if fewer GPUs reported.
         util.append(_mean(_opt_float(row["util"]) for row in live))
+        power.append(_mean(_opt_float(row["power_usage_w"]) for row in live))
+        temperature.append(
+            _maximum(_opt_float(row["temperature_c"]) for row in live)
+        )
         memory.append(
             _peak(
                 (
@@ -98,15 +146,22 @@ def _system_overview(
     ]
     gpu_peak, gpu_total = _peak(memory)
     ram_peak, ram_total = _peak(ram)
-    return SystemOverview(
+    overview = SystemOverview(
         window_s=RECENT_WINDOW_S,
         timestamps=tuple(row["timestamp_unix_ns"] / 1e9 for row in samples),
         gpu_util=OverviewMetric(_mean(util), tuple(util)),
         gpu_memory=OverviewMetric(
             gpu_peak, tuple(v for v, _ in memory), gpu_total
         ),
+        gpu_power=OverviewMetric(_mean(power), tuple(power)),
+        gpu_temperature=OverviewMetric(
+            _maximum(temperature), tuple(temperature)
+        ),
         cpu=OverviewMetric(_mean(cpu), cpu),
         ram=OverviewMetric(ram_peak, tuple(v for v, _ in ram), ram_total),
+    )
+    return overview, tuple(
+        _device_metrics(idx, rows) for idx, rows in sorted(devices.items())
     )
 
 
@@ -516,10 +571,14 @@ class SystemDashboardComputer:
                 "power_run_mode": power_mode if gpu_available else "recent",
             }
         )
+        overview, gpu_devices = _system_window(
+            overview_samples, gpu_rows_by_key
+        )
         return SystemDashboardPayload(
             window_len=len(samples),
             gpu_available=gpu_available,
-            overview=_system_overview(overview_samples, gpu_rows_by_key),
+            overview=overview,
+            gpu_devices=gpu_devices,
             rollups=SystemRollups.from_dict(rollups),
             series=series,
         )
