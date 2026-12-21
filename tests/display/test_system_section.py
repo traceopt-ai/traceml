@@ -964,7 +964,9 @@ def test_gpu_selection_updates_the_same_chart(key, title, unit, values):
     assert panel["gpu_limit"].text == (
         "70 W limit per GPU" if key == "power" else ""
     )
-    assert chart.options["xAxis"]["min"] == -60
+    axis = chart.options["xAxis"]
+    assert axis["min"] == -60
+    assert "getHours" in axis["axisLabel"][":formatter"]
     assert unit in chart.options["tooltip"][":valueFormatter"]
     lines = chart.options["series"]
     assert [line["name"] for line in lines] == ["GPU 0", "GPU 1"]

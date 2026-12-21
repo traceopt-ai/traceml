@@ -258,43 +258,6 @@ def _relative_seconds(x_time: List[str]) -> List[Optional[float]]:
     return [t - last if t is not None else None for t in stamps]
 
 
-def _apply_span_axis(
-    options: Dict[str, Any], span: float, newest_epoch: Optional[float] = None
-) -> None:
-    """Pin a chart to its span and label it in wall-clock time.
-
-    The x values are seconds before the newest sample, which keeps the
-    series arithmetic simple, but a reader debugging a slowdown needs the
-    clock: it is what their logs and every other dashboard are keyed on,
-    and it is what the Process block beside this one already shows. The
-    formatters convert on the fly from the newest sample's epoch, and the
-    hover label carries both readings ("19:10 · 45 min ago") so the axis
-    and the tooltip never speak two different vocabularies.
-    """
-    span = max(float(span), 1.0)
-    axis = options["xAxis"]
-    axis["min"] = -span
-    axis["max"] = 0
-    axis["interval"] = span / 3.0
-    if newest_epoch is None:
-        axis["axisLabel"]["show"] = False
-        return
-    axis["axisLabel"]["show"] = True
-    clock = (
-        "const d=new Date((%f+%%s)*1000);const q=n=>('0'+n).slice(-2);"
-        "const c=q(d.getHours())+':'+q(d.getMinutes())%s;"
-        % (float(newest_epoch), "+':'+q(d.getSeconds())" if span < 600 else "")
-    )
-    axis["axisLabel"][":formatter"] = "v=>{%s return c;}" % (clock % "v")
-    pointer = options.get("tooltip", {}).get("axisPointer", {}).get("label")
-    if pointer is not None:
-        pointer[":formatter"] = (
-            "p=>{%s const s=Math.round(-p.value);"
-            "return c+(s<1?' · now':(s<120?' · '+s+' s ago':"
-            "' · '+Math.floor(s/60)+' min ago'));}" % (clock % "p.value")
-        )
-
-
 # --- build / update --------------------------------------------------------
 def _tile_title(title: str, icon: str, color: str) -> None:
     ui.html(
@@ -549,7 +512,9 @@ def _update_cpu_chart(
         chart.options["series"][0]["data"] = [
             [t - newest, value] for t, value in zip(run_t, run_avg)
         ]
-        _apply_span_axis(chart.options, run_span, newest)
+        charting.apply_span_axis(
+            chart.options, run_span, newest, wall_clock=True
+        )
         # Peaks are not drawn, but they keep a smoothed spike inside the axis.
         ymax = cpu_axis_max(run_max or run_avg)
     elif changed:
@@ -558,9 +523,15 @@ def _update_cpu_chart(
             for second, value in zip(secs, cpu)
             if second is not None
         ]
-        _apply_span_axis(chart.options, span, newest_epoch)
+        charting.apply_span_axis(
+            chart.options, span, newest_epoch, wall_clock=True
+        )
         ymax = cpu_axis_max(cpu)
     if changed:
+        for axis in ("xAxis", "yAxis"):
+            chart.options[axis]["axisLabel"].update(
+                charting.RESOURCE_AXIS_LABEL
+            )
         chart.options["yAxis"]["max"] = ymax
         chart.options["yAxis"]["interval"] = ymax / 2.0
         chart.update()

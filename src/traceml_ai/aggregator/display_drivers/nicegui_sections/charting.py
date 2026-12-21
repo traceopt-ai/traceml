@@ -225,41 +225,44 @@ def apply_span_axis(
     options: Dict[str, Any],
     span: float,
     newest_epoch: Optional[float] = None,
+    *,
+    wall_clock: bool = False,
 ) -> None:
-    """Pin a chart to its span and label it relative to the newest sample.
+    """Label offsets from the newest sample in relative or local clock time.
 
-    The x values are seconds before the newest sample, and the ticks say
-    so ("-58s, -30s, Now"): the card names its window once, in its header,
-    and two stacked charts labelled in wall-clock time read as two
-    different periods. A reader debugging a slowdown still needs the
-    clock, because it is what their logs are keyed on, so the hover label
-    carries both readings ("19:10:05 · -45s").
-
-    The labels sit where :func:`relative_ticks` puts them. The interval is
-    the whole span, so an ECharts too old to honour ``customValues``
-    labels the two ends and nothing that could collide.
+    Relative charts also show the clock on hover. Wall-clock charts use
+    the same timestamp format for both ticks and hover.
     """
     span = max(float(span), 1.0)
     axis = options["xAxis"]
     axis["min"] = -span
     axis["max"] = 0
+    # Show just the endpoints when customValues is unsupported.
     axis["interval"] = span
     label = axis["axisLabel"]
     label.update(show=True, color=_TXT, fontFamily="Geist Mono", fontSize=10)
     label["customValues"] = relative_ticks(span)
     label[":formatter"] = _RELATIVE
     if newest_epoch is None:
+        label["show"] = not wall_clock
         return
     clock = (
-        "const d=new Date((%f+p.value)*1000);const q=n=>('0'+n).slice(-2);"
-        "const c=q(d.getHours())+':'+q(d.getMinutes())%s;"
+        "v=>{const d=new Date((%f+v)*1000);const q=n=>('0'+n).slice(-2);"
+        "return q(d.getHours())+':'+q(d.getMinutes())%s;}"
         % (float(newest_epoch), "+':'+q(d.getSeconds())" if span < 600 else "")
     )
+    if wall_clock:
+        label[":formatter"] = clock
+        label["hideOverlap"] = True
+        # Leave room for half a centered HH:MM:SS label.
+        options["grid"]["right"] = 30
+
     pointer = options.get("tooltip", {}).get("axisPointer", {}).get("label")
     if pointer is not None:
-        pointer[":formatter"] = (
-            "p=>{" + clock + "return c+' · '+" + _RELATIVE + "(p.value);}"
-        )
+        hover = f"p=>({clock})(p.value)"
+        if not wall_clock:
+            hover += f"+' · '+{_RELATIVE}(p.value)"
+        pointer[":formatter"] = hover
 
 
 def sparkline_svg(
@@ -322,6 +325,11 @@ def shared_span(*traces: Sequence[Any]) -> Optional[Tuple[float, float]]:
 _GRID = "rgba(17,24,39,0.05)"
 _AXIS = "rgba(17,24,39,0.14)"
 _TXT = "#9aa3af"
+RESOURCE_AXIS_LABEL = {
+    "color": "#60728f",
+    "fontFamily": "Geist Mono",
+    "fontSize": 11,
+}
 
 
 def _area(c1: str, c2: str) -> Dict[str, Any]:
@@ -465,7 +473,7 @@ def span_line_options(col: str, unit: str) -> Dict[str, Any]:
             "bottom": 4,
             "containLabel": True,
         },
-        "tooltip": _tooltip(unit),
+        "tooltip": {**_tooltip(unit), "confine": True},
         "xAxis": _span_axis(),
         "yAxis": _value_axis(unit, zero=True),
         "series": [
@@ -558,6 +566,7 @@ def multi_line_options(unit: str) -> Dict[str, Any]:
 
 
 __all__ = [
+    "RESOURCE_AXIS_LABEL",
     "multi_line_options",
     "span_line_options",
     "step_time_options",

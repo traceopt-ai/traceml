@@ -76,8 +76,10 @@ def gpu_chart_options(
     options = charting.multi_line_options(unit)
     options["series"] = lines
     options["animation"] = False
-    charting.apply_span_axis(options, overview.window_s, newest)
-    options["xAxis"]["axisLabel"].update(color="#60728f", fontSize=11)
+    charting.apply_span_axis(
+        options, overview.window_s, newest, wall_clock=True
+    )
+    options["xAxis"]["axisLabel"].update(charting.RESOURCE_AXIS_LABEL)
     if key == "util":
         low, high, tick = charting.drift_axis_bounds(measured, min_span=10)
         if high > 100:
@@ -92,13 +94,8 @@ def gpu_chart_options(
         )
     axis = options["yAxis"]
     axis.update(min=low, max=high, interval=tick)
-    axis["axisLabel"].update(
-        {
-            ":formatter": charting.value_axis_formatter(tick, unit),
-            "color": "#60728f",
-            "fontSize": 11,
-        }
-    )
+    axis["axisLabel"].update(charting.RESOURCE_AXIS_LABEL)
+    axis["axisLabel"][":formatter"] = charting.value_axis_formatter(tick, unit)
     tooltip = options["tooltip"]
     tooltip["confine"] = True
     tooltip[":valueFormatter"] = (
