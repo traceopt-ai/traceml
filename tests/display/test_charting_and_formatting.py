@@ -64,21 +64,6 @@ def test_an_age_is_written_in_the_unit_that_fits_it(seconds, expected):
     assert formatting.format_age(seconds) == expected
 
 
-@pytest.mark.parametrize(
-    "seconds,expected",
-    [
-        (0.0, ""),
-        (None, ""),
-        (45.0, "last 45 s"),
-        # 105 s used to read "last 2 min", overstating the window by 14%.
-        (105.0, "last 105 s"),
-        (600.0, "last 10 min"),
-    ],
-)
-def test_a_span_is_one_phrase_or_nothing(seconds, expected):
-    assert formatting.format_span(seconds) == expected
-
-
 def test_a_real_but_small_percentage_is_not_rounded_to_zero():
     assert formatting.format_percent(0.4) == "<1"
     assert formatting.format_percent(22.0) == "22"

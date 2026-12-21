@@ -230,7 +230,8 @@ def test_shared_header_and_resource_tabs(
     assert _tab_name(system["resource_tabs"]) == "Resources"
     assert _tab_name(system["gpu_chart"]) == "GPUs"
     assert _tab_name(system["device_summary"]) == "GPUs"
-    assert _tab_name(system["cpu"]) == "Host system"
+    assert _tab_name(system["cpu_chart"]) == "Host system"
+    assert _tab_name(system["ram_chart"]) == "Host system"
     assert _tab_name(process["title"]) == "Trainer process"
 
     if profile == "watch":

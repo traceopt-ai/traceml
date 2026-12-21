@@ -22,7 +22,6 @@ from traceml_ai.renderers.system.dashboard_compute import (
     SystemDashboardComputer,
 )
 from traceml_ai.renderers.system.dashboard_models import (
-    CpuRunSeries,
     GpuRow,
     OverviewMetric,
     SystemDashboardPayload,
@@ -122,8 +121,7 @@ def test_one_busy_gpu_keeps_its_own_readings_and_limit(tmp_path: Path) -> None:
     assert out.gpu_devices[3].utilization.value == 0.0
     assert out.gpu_devices[0].power.values == (68.0,) * TICKS
     assert out.gpu_devices[1].power.values == (33.0,) * TICKS
-    assert len(out.series.x_time) == TICKS
-    assert out.series.cpu_run.t == ()
+    assert len(out.overview.timestamps) == TICKS
 
 
 def test_overview_averages_devices_then_samples(tmp_path: Path) -> None:
@@ -223,8 +221,8 @@ def test_no_gpu_payload_carries_empty_gpu_lists(tmp_path: Path) -> None:
     assert out.gpu_devices == ()
     assert out.rollups.gpus == ()
     assert not out.rollups.gpus_unreported
-    assert list(out.series.cpu) == [8.0] * TICKS
     assert out.overview is not None
+    assert out.overview.cpu.values == (8.0,) * TICKS
     assert out.overview.cpu.value == 8.0
     assert out.overview.gpu_util.value is None
     assert out.overview.gpu_memory.value is None
@@ -253,17 +251,15 @@ def test_empty_database_payload_keeps_the_schema(tmp_path: Path) -> None:
     assert out.gpu_devices == ()
     # Polling before the first sample should keep waiting without a stale warning.
     assert computer.compute().rollups.status is None
-    assert out.series.cpu_run == CpuRunSeries()
-    assert out.series.cpu_run_mode == "recent"
 
 
-def test_failed_first_read_keeps_the_series_schema(tmp_path: Path) -> None:
+def test_failed_first_read_has_no_overview(tmp_path: Path) -> None:
     db = tmp_path / "missing" / "run.db"
     out = _payload(db)
 
     assert out.window_len == 0
     assert out.rollups.status == "No fresh system data"
-    assert out.series.cpu_run == CpuRunSeries()
+    assert out.overview is None
     assert out.gpu_devices == ()
 
 
@@ -303,14 +299,13 @@ def test_two_node_window_shows_the_leader_node_only(tmp_path: Path) -> None:
         "nodes_in_window": 2,
     }
     # Node 0's own window, not a zig-zag between the two hosts.
-    assert set(out.series.cpu) == {10.0}
     assert out.overview is not None
+    assert set(out.overview.cpu.values) == {10.0}
     assert out.overview.cpu.value == 10.0
-    assert roll.cpu.p50 == 10.0
     assert out.overview.gpu_util.value == 100.0
     assert [g.gpu_idx for g in roll.gpus] == [0]
     assert out.gpu_devices[0].power.values == (66.0,) * TICKS
-    assert len(out.series.x_time) == TICKS
+    assert len(out.overview.timestamps) == TICKS
 
 
 def test_null_util_and_temp_stay_none_not_zero(tmp_path: Path) -> None:
@@ -366,26 +361,6 @@ def test_legacy_zero_placeholder_tick_is_unreported(tmp_path: Path) -> None:
     assert out.gpu_devices[0].utilization.value == 100.0
 
 
-def test_empty_retained_cpu_read_falls_back_to_recent(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    db = tmp_path / "cpu-retained-unavailable.db"
-    _write(db, lambda seq: (), gpu_available=False, ticks=130)
-    computer = SystemDashboardComputer(str(db))
-    monkeypatch.setattr(
-        computer._db,
-        "fetch_cpu_run",
-        lambda *_args, **_kwargs: [],
-    )
-
-    out = computer.compute(window_n=100)
-
-    assert out.series.cpu_run_mode == "recent"
-    assert out.series.cpu_run == CpuRunSeries()
-    assert len(out.series.cpu) == 100
-
-
 def test_rows_without_a_hostname_are_not_a_node(tmp_path: Path) -> None:
     """A database upgraded from a pre-0.3.0 writer has NULL hostnames on
     its oldest rows; they are not a second machine and are not dropped."""
@@ -417,17 +392,13 @@ def test_rows_without_a_hostname_are_not_a_node(tmp_path: Path) -> None:
     }
 
 
-def test_retained_cpu_and_recent_gpu_history_share_a_payload(
+def test_host_and_gpu_samples_share_the_last_minute_of_a_long_run(
     tmp_path: Path,
 ) -> None:
-    """The CPU view can span the run while GPU charts keep their last minute."""
     db = tmp_path / "run.db"
     ticks = 600  # 20 minutes at a 2 s cadence
     with sqlite_database(db, init_summary_schema) as conn:
         for seq in range(ticks):
-            cpu = 10.0 + 30.0 * (seq / ticks)  # drifts 10 -> 40%
-            if seq % 50 == 0:
-                cpu = 95.0  # with a periodic spike
             insert_system_sample(
                 conn,
                 row_id=seq + 1,
@@ -436,7 +407,7 @@ def test_retained_cpu_and_recent_gpu_history_share_a_payload(
                 gpu_available=True,
                 gpu_count=1,
                 seq=seq,
-                cpu_percent=cpu,
+                cpu_percent=10.0 if seq < ticks - 31 else 40.0,
                 ram_used_bytes=9.0 * GB,
                 ram_total_bytes=200.0 * GB,
                 gpu_samples=[
@@ -451,114 +422,13 @@ def test_retained_cpu_and_recent_gpu_history_share_a_payload(
             )
     out = _payload(db)
 
-    run = out.series.cpu_run
-    assert 2 < len(run.t) <= 181  # decimated, not one point per sample
-    assert len(run.avg) == len(run.t) == len(run.max)
-    assert run.span_s == pytest.approx(2.0 * (ticks - 1))
-    # The drift survives. Measured against the run's floor, not slice 0:
-    # the spike at tick 0 lands inside the first slice and lifts its mean.
-    assert run.avg[-1] > min(run.avg) + 20
-    assert max(run.max) >= 95.0  # and so do the spikes
-    # The rolling mean never reaches the spike: it is smoothed away
-    # there and preserved in "max", which is the point of carrying both.
-    assert max(run.avg) < 95.0
-
     # At a two-second cadence, both endpoints give 31 samples.
+    assert out.overview.cpu.values == (40.0,) * 31
+    assert out.overview.ram.values == (9.0 * GB,) * 31
     assert out.gpu_devices[0].power.values == (60.0, 100.0) * 15 + (60.0,)
     assert out.gpu_devices[0].power == out.overview.gpu_power
 
 
-def test_cpu_whole_run_series_honors_point_cap(tmp_path: Path) -> None:
-    """A run inside the old floor-division gap never exceeds 120 points."""
-    db = tmp_path / "cpu-cap.db"
-    ticks = 200
-    with sqlite_database(db, init_summary_schema) as conn:
-        for seq in range(ticks):
-            insert_system_sample(
-                conn,
-                row_id=seq + 1,
-                rank=0,
-                ts=1000.0 + 2.0 * seq,
-                gpu_available=False,
-                gpu_count=0,
-                seq=seq,
-                cpu_percent=float(seq % 100),
-                ram_used_bytes=9.0 * GB,
-                ram_total_bytes=200.0 * GB,
-                gpu_samples=(),
-            )
-
-    run = _payload(db).series.cpu_run
-    assert 2 < len(run.t) <= 120
-    assert len(run.t) == len(run.avg) == len(run.max)
-
-
-def test_cpu_whole_run_keeps_all_eligible_points_under_cap(
-    tmp_path: Path,
-) -> None:
-    """Do not over-decimate valid samples after the initial rolling window."""
-    db = tmp_path / "cpu-near-cap.db"
-    ticks = 130
-    with sqlite_database(db, init_summary_schema) as conn:
-        for seq in range(ticks):
-            insert_system_sample(
-                conn,
-                row_id=seq + 1,
-                rank=0,
-                ts=1000.0 + 2.0 * seq,
-                gpu_available=False,
-                gpu_count=0,
-                seq=seq,
-                cpu_percent=float(seq % 100),
-                ram_used_bytes=9.0 * GB,
-                ram_total_bytes=200.0 * GB,
-                gpu_samples=(),
-            )
-
-    run = _payload(db).series.cpu_run
-    # A 30-second rolling window at a 2-second cadence excludes the first
-    # 14 samples. The remaining 116 fit under the cap and should all survive.
-    assert len(run.t) == 116
-    assert len(run.t) == len(run.avg) == len(run.max)
-
-
-def test_whole_run_series_follow_the_node_scope(tmp_path: Path) -> None:
-    """A two-host window shows one node, and its whole-run view must too."""
-    db = tmp_path / "n.db"
-    with sqlite_database(db, init_summary_schema) as conn:
-        row_id = 0
-        # Longer than the recent 100-sample window, so whole-run mode is
-        # active and its node scoping is exercised rather than bypassed.
-        for seq in range(160):
-            for node, (host, cpu) in enumerate(
-                (("node-a", 10.0), ("node-b", 90.0))
-            ):
-                row_id += 1
-                insert_system_sample(
-                    conn,
-                    row_id=row_id,
-                    rank=node,
-                    ts=1000.0 + 2.0 * seq + 0.3 * node,
-                    gpu_available=True,
-                    gpu_count=1,
-                    global_rank=node,
-                    node_rank=node,
-                    hostname=host,
-                    seq=seq,
-                    cpu_percent=cpu,
-                    ram_used_bytes=2.0 * GB,
-                    ram_total_bytes=16.0 * GB,
-                    gpu_samples=[
-                        _gpu(0, 100.0, 66.0, temp=45.0, mem_used=6.3 * GB)
-                    ],
-                )
-    out = _payload(db)
-    assert out.rollups.ctx.system_node["hostname"] == "node-a"
-    # node-a alone: never blended with node-b's 90%
-    assert max(out.series.cpu_run.max) == pytest.approx(10.0)
-
-
-# --- an unreported GPU is not a measurement of zero -----------------------
 def test_an_unreported_gpu_does_not_drag_the_average_down(tmp_path: Path):
     """Only devices reporting utilization contribute to the average."""
     db = tmp_path / "null-util.db"
@@ -754,14 +624,7 @@ def test_a_blind_tick_does_not_drag_the_window_statistics(tmp_path: Path):
 
 
 def test_missing_host_readings_are_not_counted_as_zero(tmp_path: Path):
-    """Missing CPU and RAM readings stay absent from host rollups.
-
-    `cpu_percent` is nullable, and the window was built with
-    `float(x or 0.0)`, so a missing reading entered the percentile as a
-    measured 0%. A host sitting at a steady 80% with half its rows
-    lacking the reading showed 40% on the tile: the exact arithmetic of
-    counting absences as zeros. RAM follows the same rule.
-    """
+    """Keep gaps in the charts and exclude them from the mean and peak."""
     import sqlite3
 
     from tests.sqlite_fixtures import init_summary_schema, insert_system_sample
@@ -796,10 +659,9 @@ def test_missing_host_readings_are_not_counted_as_zero(tmp_path: Path):
     conn.close()
 
     out = SystemDashboardComputer(str(db)).compute(window_n=100)
-    assert out.rollups.cpu.p50 == 80.0
-    assert out.rollups.cpu.p95 == 80.0
     # And the chart shows the gaps rather than drawing them at zero.
-    assert list(out.series.cpu).count(None) == 10
+    assert out.overview.cpu.values.count(None) == 10
+    assert out.overview.ram.values.count(None) == 10
     assert out.overview.cpu.value == 80.0
     assert out.overview.ram.value == 8.0 * GB
     assert out.overview.ram.total == 16.0 * GB
@@ -885,12 +747,6 @@ def test_a_window_with_no_host_readings_abstains(tmp_path: Path) -> None:
     _all_null_host(db, gpu_available=False)
 
     out = _payload(db)
-    roll = out.rollups
-
-    assert roll.cpu is not None
-    assert roll.cpu.now is None
-    assert roll.cpu.p50 is None
-    assert roll.cpu.p95 is None
     assert out.overview.cpu.value is None
     assert out.overview.ram.value is None
 
@@ -908,10 +764,7 @@ def test_a_partly_measured_window_still_reports(tmp_path: Path) -> None:
         conn.commit()
 
     out = _payload(db)
-    roll = out.rollups
-
-    assert roll.cpu.now == 80.0
-    assert roll.cpu.p50 == 80.0
+    assert out.overview.cpu.value == 80.0
     assert out.overview.ram.value == 9.0 * GB
     assert out.overview.ram.total == 200.0 * GB
 
@@ -935,10 +788,7 @@ def test_a_genuine_zero_reading_is_reported_as_zero(tmp_path: Path) -> None:
         conn.commit()
 
     out = _payload(db)
-    roll = out.rollups
-
-    assert roll.cpu.now == 0.0
-    assert roll.cpu.p50 == 0.0
+    assert out.overview.cpu.value == 0.0
     assert out.overview.gpu_util.value == 0.0
     assert out.overview.gpu_memory.value == 0.0
     assert out.overview.gpu_power.value == 0.0
@@ -968,9 +818,8 @@ def test_a_held_over_payload_carries_why_it_is_held(tmp_path: Path) -> None:
 
     computer = SystemDashboardComputer(str(db))
     good = computer.compute(window_n=100)
-    assert good.rollups.cpu is not None
+    assert good.overview is not None
     assert good.rollups.status is None
-    live_value = good.rollups.cpu.p50
 
     with sqlite_database(db, init_summary_schema) as conn:
         conn.execute("DROP TABLE system_samples")
@@ -979,8 +828,7 @@ def test_a_held_over_payload_carries_why_it_is_held(tmp_path: Path) -> None:
     held = computer.compute(window_n=100)
 
     # The numbers are the cached ones, not zeros and not absent.
-    assert held.rollups.cpu is not None
-    assert held.rollups.cpu.p50 == live_value
+    assert held.overview == good.overview
     # And they arrive saying why they are still here.
     assert held.rollups.status is not None
     assert "STALE" in held.rollups.status

@@ -11,22 +11,13 @@ from __future__ import annotations
 import sqlite3
 import time
 from dataclasses import replace
-from datetime import datetime, timezone
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
-
-import numpy as np
 
 from traceml_ai.renderers.shared.freshness import (
     CachedPayloadTTL,
     FreshnessPolicy,
 )
-from traceml_ai.renderers.shared.run_series import (
-    DEFAULT_RUN_SERIES_POLICY,
-    RECENT_WINDOW_S,
-    RunSeriesPolicy,
-    SeriesMode,
-    plan_run_series,
-)
+from traceml_ai.renderers.shared.run_series import RECENT_WINDOW_S
 
 from .common import gpu_reported as _gpu_reported
 from .common import reading as _opt_float
@@ -36,9 +27,8 @@ from .dashboard_models import (
     SystemDashboardPayload,
     SystemOverview,
     SystemRollups,
-    SystemSeries,
 )
-from .repository import RunStats, SystemRepository
+from .repository import SystemRepository
 
 
 def _positive(value: Any) -> Optional[float]:
@@ -102,7 +92,8 @@ def _system_window(
 
     At each sample, average utilization and power across reporting GPUs
     and take the highest memory usage and temperature. Apply the same
-    reductions over time so each sample has equal weight.
+    reductions over time so each sample has equal weight. Host CPU is
+    the sample mean. RAM is the peak paired with that sample's capacity.
     """
     if not samples:
         return None, ()
@@ -165,37 +156,12 @@ def _system_window(
     )
 
 
-def _nan_pct(values: Any, q: float) -> Optional[float]:
-    """A percentile over the ticks that were measured.
-
-    A window in which nothing was measured has no percentile, so this
-    abstains rather than naming a number. The card already renders an
-    absent field as "n/a"; a 0.0 here would render as a real measurement
-    of an idle machine.
-    """
-    if values.size == 0 or bool(np.all(np.isnan(values))):
-        return None
-    return float(np.nanpercentile(values, q))
-
-
-def _last_measured(values: Any) -> Optional[float]:
-    """The newest measured value, skipping absent ticks.
-
-    None when no tick in the window was measured: there is no newest
-    value to report, and 0.0 is a level a machine can genuinely be at.
-    """
-    for value in reversed(values.tolist()):
-        if value == value:  # not NaN
-            return float(value)
-    return None
-
-
 # A clock can jitter backwards by a hair without having stepped; only a
 # real step is treated as "we cannot tell".
 _CLOCK_STEP_TOLERANCE_S = 1.0
 
 
-def _observed_cadence(ts_hist: Any) -> Optional[float]:
+def _observed_cadence(stamps: List[float]) -> Optional[float]:
     """The rhythm the host actually reports at, robust to one stall.
 
     The MEDIAN gap, not the mean over the window's whole span. A single
@@ -205,7 +171,6 @@ def _observed_cadence(ts_hist: Any) -> Optional[float]:
     near 75 s and a threshold near four minutes, so a host that dies on
     resume would read as live for that long.
     """
-    stamps = ts_hist.tolist()
     if len(stamps) < 2:
         return None
     gaps = sorted(float(b - a) for a, b in zip(stamps, stamps[1:]) if b > a)
@@ -217,16 +182,6 @@ def _observed_cadence(ts_hist: Any) -> Optional[float]:
     return (gaps[mid - 1] + gaps[mid]) / 2.0
 
 
-def _gap_list(values: Any) -> List[Optional[float]]:
-    """A series where an absent tick is a gap rather than a zero."""
-    return [None if v != v else float(v) for v in values.tolist()]
-
-
-def _empty_cpu_run() -> Dict[str, Any]:
-    """The whole-run CPU shape with nothing in it."""
-    return {"t": [], "avg": [], "max": [], "span_s": 0.0, "window_s": 0.0}
-
-
 class SystemDashboardComputer:
     """Compute dashboard rollups and short time-series."""
 
@@ -235,7 +190,6 @@ class SystemDashboardComputer:
         db_path: str,
         node_rank: Optional[int] = None,
         stale_ttl_s: Optional[float] = 30.0,
-        run_series_policy: RunSeriesPolicy = DEFAULT_RUN_SERIES_POLICY,
         sampler_interval_s: Optional[float] = None,
         now_fn: Callable[[], float] = time.time,
     ) -> None:
@@ -250,7 +204,6 @@ class SystemDashboardComputer:
         # not be read; it never says the host is healthy. The shared type
         # keeps those two ideas from sharing one number, as they did here.
         self._cache_ttl = CachedPayloadTTL(ttl_s=stale_ttl_s)
-        self._run_policy = run_series_policy
 
     def compute(self, window_n: int = 100) -> SystemDashboardPayload:
         """
@@ -276,14 +229,9 @@ class SystemDashboardComputer:
         return out
 
     def _compute_impl(self, conn, window_n: int) -> SystemDashboardPayload:
-        """
-        Compute the dashboard payload from recent SQLite rows.
+        """Use recent rows for host selection, reporting status and cadence.
 
-        Notes
-        -----
-        - `timestamp_unix_ns` is converted to seconds for chart coordinates.
-        - `x_time` is emitted as ISO-8601 UTC strings so the UI can plot a
-          real time axis instead of sample indices or relative negative values.
+        Charts and their headline values share a separate time-based window.
         """
         samples = self._db.fetch_recent_system_samples(conn, limit=window_n)
         if not samples:
@@ -304,16 +252,6 @@ class SystemDashboardComputer:
         last = samples[-1]
         gpu_available = bool(last["gpu_available"] or False)
 
-        ts_hist = np.array(
-            [r["timestamp_unix_ns"] / 1_000_000_000 for r in samples],
-            dtype=np.float64,
-        )
-        # Missing CPU readings are gaps and must not affect percentiles.
-        cpu_hist = np.array(
-            [_opt_float(r["cpu_percent"]) for r in samples],
-            dtype=np.float64,
-        )
-        # Overview and GPU charts share a duration. CPU history keeps its sample count.
         # Older samples can identify a node by rank alone.
         node = system_node if system_node["hostname"] is not None else last
         overview_samples = self._db.fetch_overview_samples(
@@ -330,37 +268,13 @@ class SystemDashboardComputer:
         gpu_rows = self._db.fetch_gpu_rows_for_samples(conn, list(sample_keys))
         gpu_rows_by_key = self._db.group_gpu_rows_by_global_rank_seq(gpu_rows)
 
-        host = (
-            system_node["hostname"]
-            if system_node["nodes_in_window"] > 1
-            else None
-        )
-        window_span = max(float(ts_hist[-1] - ts_hist[0]), 0.0)
-        cpu_stats = self._db.cpu_run_stats(conn, hostname=host)
-        cpu_mode = self._mode_for(cpu_stats, window_span)
-        cpu_run = (
-            self._cpu_run_series(conn, cpu_stats, host)
-            if cpu_mode == "retained"
-            else _empty_cpu_run()
-        )
-        # A retained read may be unavailable (for example on an older SQLite
-        # engine). The payload states the view it can actually draw, while the
-        # policy above still decides whether the retained read is attempted.
-        if cpu_mode == "retained" and not cpu_run.get("t"):
-            cpu_mode = "recent"
-
         rollups = {
-            "cpu": {
-                "now": _last_measured(cpu_hist),
-                "p50": _nan_pct(cpu_hist, 50),
-                "p95": _nan_pct(cpu_hist, 95),
-            },
             "gpus": (
                 self._gpu_rows(samples, gpu_rows_by_key)
                 if gpu_available
                 else []
             ),
-            "node_liveness": self._node_liveness(samples, ts_hist),
+            "node_liveness": self._node_liveness(samples),
             "ctx": {
                 "world_size": int(last["world_size"] or 0),
                 "gpu_count": int(last["gpu_count"] or 0),
@@ -369,16 +283,6 @@ class SystemDashboardComputer:
             },
         }
 
-        x_time = [self._format_time_iso(ts) for ts in ts_hist.tolist()]
-
-        series = SystemSeries.from_dict(
-            {
-                "x_time": x_time,
-                "cpu": _gap_list(cpu_hist),
-                "cpu_run": cpu_run,
-                "cpu_run_mode": cpu_mode,
-            }
-        )
         overview, gpu_devices = _system_window(
             overview_samples, gpu_rows_by_key
         )
@@ -388,10 +292,9 @@ class SystemDashboardComputer:
             overview=overview,
             gpu_devices=gpu_devices,
             rollups=SystemRollups.from_dict(rollups),
-            series=series,
         )
 
-    def _node_liveness(self, samples: Any, ts_hist: Any) -> Dict[str, Any]:
+    def _node_liveness(self, samples: List[sqlite3.Row]) -> Dict[str, Any]:
         """Whether the host this payload describes is still reporting.
 
         Age is measured against ``observed_timestamp_unix_ns``, when the
@@ -431,52 +334,12 @@ class SystemDashboardComputer:
             return {"state": "unknown", "age_s": None}
 
         policy = FreshnessPolicy.from_observed_cadence(
-            _observed_cadence(ts_hist),
+            _observed_cadence([r["timestamp_unix_ns"] / 1e9 for r in samples]),
             configured_s=self._configured_interval_s,
         )
         return {
             "state": policy.state_of(max(0.0, age)),
             "age_s": max(0.0, age),
-        }
-
-    def _mode_for(
-        self, stats: Optional[RunStats], window_span_s: float
-    ) -> SeriesMode:
-        """Whether a chart describes the window or the whole run.
-
-        The 1.2x factor that keeps a chart near the boundary from flipping
-        every tick used to be `_RUN_VIEW_FACTOR` here, a local copy of the
-        shared policy's `retained_factor`. Same number, one owner now.
-        """
-        if stats is None:
-            return "recent"
-        return self._run_policy.mode_for(stats.span_s, window_span_s)
-
-    def _cpu_run_series(
-        self,
-        conn: Any,
-        stats: Optional[RunStats],
-        host: Optional[str],
-    ) -> Dict[str, Any]:
-        """Whole-run host CPU, planned by the shared policy."""
-        if stats is None:
-            return _empty_cpu_run()
-        plan = plan_run_series(
-            span_s=stats.span_s,
-            sample_count=stats.sample_count,
-            policy=self._run_policy,
-        )
-        if plan is None:
-            return _empty_cpu_run()
-        rows = self._db.fetch_cpu_run(conn, plan, hostname=host)
-        if not rows:
-            return _empty_cpu_run()
-        return {
-            "t": [r[0] for r in rows],
-            "avg": [r[1] for r in rows],
-            "max": [r[2] for r in rows],
-            "span_s": stats.span_s,
-            "window_s": plan.window_s,
         }
 
     @staticmethod
@@ -548,21 +411,6 @@ class SystemDashboardComputer:
                 }
             )
         return out
-
-    def _format_time_iso(self, ts_s: float) -> str:
-        """
-        Convert one UNIX timestamp in seconds to an ISO-8601 UTC string.
-
-        Returns an empty string on invalid input so callers can safely degrade.
-        """
-        try:
-            if ts_s <= 0.0:
-                return ""
-            return datetime.fromtimestamp(
-                float(ts_s), tz=timezone.utc
-            ).isoformat()
-        except Exception:
-            return ""
 
     def _return_stale(self, msg: str) -> SystemDashboardPayload:
         """The last good payload while it is still within TTL.

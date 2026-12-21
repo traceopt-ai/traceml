@@ -139,6 +139,8 @@ _SECTION_TITLES = [
     "System",
     "Step memory",
     "GPU utilization",
+    "CPU usage",
+    "RAM usage",
     "Trainer process",
 ]
 

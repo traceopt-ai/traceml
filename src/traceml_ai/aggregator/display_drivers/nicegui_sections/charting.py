@@ -363,8 +363,8 @@ def _span_axis() -> Dict[str, Any]:
     }
 
 
-def _value_axis(unit: str, *, zero: bool) -> Dict[str, Any]:
-    ax: Dict[str, Any] = {
+def _value_axis(unit: str) -> Dict[str, Any]:
+    return {
         "type": "value",
         "splitNumber": 2,
         "axisLabel": {
@@ -377,9 +377,6 @@ def _value_axis(unit: str, *, zero: bool) -> Dict[str, Any]:
         "axisTick": {"show": False},
         "splitLine": {"lineStyle": {"color": _GRID}},
     }
-    if zero:
-        ax["min"] = 0
-    return ax
 
 
 _SPAN_POINTER_LABEL = (
@@ -458,37 +455,6 @@ def mark_lines(entries: List[Any]) -> Dict[str, Any]:
     }
 
 
-def span_line_options(col: str, unit: str) -> Dict[str, Any]:
-    """Small zero-anchored single series over a window-span x axis."""
-    return {
-        "backgroundColor": "transparent",
-        "animationDuration": 300,
-        "color": [col],
-        "grid": {
-            "left": 4,
-            # room for the last clock label, which is centred on the axis
-            # maximum and would otherwise be cut in half by the card edge
-            "right": 26,
-            "top": 8,
-            "bottom": 4,
-            "containLabel": True,
-        },
-        "tooltip": {**_tooltip(unit), "confine": True},
-        "xAxis": _span_axis(),
-        "yAxis": _value_axis(unit, zero=True),
-        "series": [
-            {
-                **line_series("", col, []),
-                "areaStyle": {
-                    "color": _area(
-                        "rgba(37,99,235,0.14)", "rgba(37,99,235,0.03)"
-                    )
-                },
-            }
-        ],
-    }
-
-
 def step_time_options() -> Dict[str, Any]:
     """One unsmoothed line indexed by training step, including gaps."""
     line = line_series("", C_STEP_TIME, [], width=2.4)
@@ -508,7 +474,7 @@ def step_time_options() -> Dict[str, Any]:
         "fontSize": 12,
         "hideOverlap": True,
     }
-    axis = _value_axis(" ms", zero=False)
+    axis = _value_axis(" ms")
     axis["axisLabel"].update(labels, margin=11)
     axis["splitLine"]["lineStyle"] = {"type": "dashed", "color": "#dce4ef"}
     tooltip = _tooltip(" ms")
@@ -545,7 +511,7 @@ def step_time_options() -> Dict[str, Any]:
 
 
 def multi_line_options(unit: str) -> Dict[str, Any]:
-    """Several plain traces over a window-span x axis (one per GPU)."""
+    """One or more traces on a shared time axis."""
     return {
         "backgroundColor": "transparent",
         "animationDuration": 300,
@@ -560,7 +526,7 @@ def multi_line_options(unit: str) -> Dict[str, Any]:
         },
         "tooltip": _tooltip(unit),
         "xAxis": _span_axis(),
-        "yAxis": _value_axis(unit, zero=False),
+        "yAxis": _value_axis(unit),
         "series": [],
     }
 
@@ -568,7 +534,6 @@ def multi_line_options(unit: str) -> Dict[str, Any]:
 __all__ = [
     "RESOURCE_AXIS_LABEL",
     "multi_line_options",
-    "span_line_options",
     "step_time_options",
     "mark_lines",
     "line_series",

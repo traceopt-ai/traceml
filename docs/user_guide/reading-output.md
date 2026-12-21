@@ -240,8 +240,10 @@ With multiple GPUs, **Device summary** shows average utilization, peak
 memory, average power and peak temperature for each GPU over the same
 60 seconds. Selecting a card changes only the chart.
 
-Select **Host system** for CPU history or **Trainer process** for CPU
-and memory usage by training process. On CPU-only hosts, **Resources**
+**Host system** shows average CPU usage and peak RAM usage over the same
+60 seconds as **Overview** and **GPUs**. Each chart plots individual samples
+at their local clock times. **Trainer process** shows CPU and memory usage
+by training process. On CPU-only hosts, **Resources**
 opens on **Host system** and hides **GPUs**.
 
 `traceml watch` provides system and process visibility without training-step

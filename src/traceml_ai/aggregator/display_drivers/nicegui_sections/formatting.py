@@ -20,7 +20,6 @@ choose decimals, units and phrasing.
 
 from __future__ import annotations
 
-import math
 from typing import Any, Optional, Tuple
 
 NA = "n/a"
@@ -68,40 +67,6 @@ def format_gb_pair(used_bytes: Any, total_bytes: Any) -> Tuple[str, str]:
     return (shown, f"/ {total_s} GiB")
 
 
-def format_span(seconds: Optional[float]) -> str:
-    """The window a chart covers, as one phrase: ``'last 3 min'``.
-
-    Seconds until a full two minutes. Switching at ninety and rounding to
-    whole minutes announced a 105 second window as "last 2 min", which
-    overstates what the chart shows by 14% in the label a reader uses to
-    place it in time.
-    """
-    if not seconds or seconds <= 0:
-        return ""
-    if seconds < 120:
-        return f"last {seconds:.0f} s"
-    return f"last {seconds / 60.0:.0f} min"
-
-
-def format_window(window_s: Optional[float]) -> str:
-    """The window a chart aggregates over: ``'30 s'``, ``'2 min'``, ``'1 h 24 min'``.
-
-    Non-finite is guarded explicitly because the hours split converts to
-    an integer, which raises on nan and inf where a format string
-    quietly produced "nan min". A formatter on a card must degrade, not
-    take the section down with it.
-    """
-    if not window_s or window_s <= 0 or not math.isfinite(window_s):
-        return ""
-    if window_s < 60:
-        return f"{window_s:.0f} s"
-    minutes = round(window_s / 60.0)
-    if minutes < 60:
-        return f"{minutes:.0f} min"
-    hours, rest = divmod(minutes, 60)
-    return f"{hours:.0f} h" if rest == 0 else f"{hours:.0f} h {rest:.0f} min"
-
-
 def format_age(seconds: Any) -> str:
     """How long ago a rank last reported, in the strip's vocabulary."""
     if seconds is None:
@@ -139,9 +104,7 @@ __all__ = [
     "format_age",
     "format_gb_pair",
     "format_percent",
-    "format_span",
     "format_elapsed",
-    "format_window",
     "gb",
     "num",
 ]
