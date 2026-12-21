@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import math
+from contextlib import nullcontext
 from datetime import datetime
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
@@ -562,7 +563,11 @@ def _build_overview(panel: Dict[str, Any]) -> None:
 
 def build_system_section(
     overview_slot: Optional[ui.element] = None,
+    *,
+    gpu_slot: Optional[ui.element] = None,
+    host_slot: Optional[ui.element] = None,
 ) -> Dict[str, Any]:
+    """Build the overview and both detail views for one System subscription."""
     panel: Dict[str, Any] = {
         "tiles": {},
         "tile_els": {},
@@ -578,13 +583,15 @@ def build_system_section(
     ):
         _build_overview(panel)
 
-    card = ui.element("div").classes("glass reveal")
-    card.style(
-        "padding:18px 20px; width:100%; height:100%; "
-        "display:flex; flex-direction:column; overflow:hidden;"
-    )
-    with card:
-        ui.label("System details").classes("tml-detail-title mb-2")
+    with host_slot if host_slot is not None else nullcontext():
+        _build_cpu_details(panel)
+    with gpu_slot if gpu_slot is not None else nullcontext():
+        _build_gpu_details(panel)
+    return panel
+
+
+def _build_cpu_details(panel: Dict[str, Any]) -> None:
+    with ui.element("section").classes("glass reveal tml-system-details"):
         cpu, panel["cpu_hint"] = _collapsible(
             "CPU utilization",
             margin_top="2px",
@@ -627,6 +634,9 @@ def build_system_section(
             ).style("height:92px; width:100%;")
         _resize_on_open(cpu, panel["cpu_chart"])
 
+
+def _build_gpu_details(panel: Dict[str, Any]) -> None:
+    with ui.element("section").classes("glass reveal tml-system-details"):
         power, panel["power_hint"] = _collapsible(
             "GPU power",
             margin_top="2px",
@@ -678,7 +688,6 @@ def build_system_section(
             "font-family:var(--sans); font-size:var(--text-sm); color:var(--muted); margin-top:6px; "
             "padding:4px 2px; display:none;"
         )
-    return panel
 
 
 def _set_gpu_layout(panel: Dict[str, Any], layout: str) -> None:
@@ -690,6 +699,12 @@ def _set_gpu_layout(panel: Dict[str, Any], layout: str) -> None:
     gpu = layout == "gpu"
     waiting = layout == "waiting"
     kept = layout != "cpu_only"
+    if "gpu_tab" in panel:
+        tabs = panel["resource_tabs"]
+        if not kept and tabs.value == "GPUs":
+            tabs.set_value("Host system")
+        panel["gpu_tab"].set_visibility(kept)
+
     panel["grid"].classes(
         replace="tml-system-grid" if kept else "tml-system-grid tml-two"
     )

@@ -227,8 +227,11 @@ def test_shared_header_and_resource_tabs(
     system, _ = subscribed[SYSTEM_LAYOUT]
     process, _ = subscribed[PROCESS_LAYOUT]
     assert _tab_name(system["grid"]) == "Overview"
-    assert _tab_name(system["cpu"]) == "Resources"
-    assert _tab_name(process["title"]) == "Resources"
+    assert _tab_name(system["resource_tabs"]) == "Resources"
+    assert _tab_name(system["power"]) == "GPUs"
+    assert _tab_name(system["rows"]) == "GPUs"
+    assert _tab_name(system["cpu"]) == "Host system"
+    assert _tab_name(process["title"]) == "Trainer process"
 
     if profile == "watch":
         assert set(subscribed) == {
@@ -244,6 +247,30 @@ def test_shared_header_and_resource_tabs(
         assert _tab_name(diagnostics["disclosure"]) == "Overview"
         assert _tab_name(timing["chart"]) == "Overview"
         assert _tab_name(memory["container"]) == "Overview"
+
+
+def test_cpu_only_hides_gpu_tab_without_interrupting_trainer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from traceml_ai.renderers.system.dashboard_models import (
+        SystemDashboardPayload,
+    )
+
+    system, update = _render_main_page(monkeypatch, "run")[SYSTEM_LAYOUT]
+    tabs = system["resource_tabs"]
+    gpu_tab = system["gpu_tab"]
+    update(system, SystemDashboardPayload())
+    assert gpu_tab.visible and tabs.value == "GPUs"
+
+    cpu_only = SystemDashboardPayload(window_len=1)
+    update(system, cpu_only)
+    assert not gpu_tab.visible and tabs.value == "Host system"
+
+    tabs.set_value("Trainer process")
+    update(system, SystemDashboardPayload(window_len=1, gpu_available=True))
+    assert gpu_tab.visible and tabs.value == "Trainer process"
+    update(system, cpu_only)
+    assert not gpu_tab.visible and tabs.value == "Trainer process"
 
 
 def test_watch_updates_rank_coverage_without_steps(
