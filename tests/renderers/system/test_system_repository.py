@@ -4,30 +4,7 @@
 # you may not use this file except in compliance with the License.
 # SPDX-License-Identifier: Apache-2.0
 
-"""What SystemRepository does today, pinned before part 5b moves it.
-
-There were no SystemRepository tests at all before this file, while the
-Process repository has had them since #410. Part 5b replaces this module's
-hand-rolled window planning with `renderers/shared/run_series.py`, so the
-current behaviour is described here first and the move is then provably a
-move except where issue #419 declared a change.
-
-Where a rule is odd or is about to change, the test says so rather than
-asserting the nicer rule the code does not yet implement. Three are
-deliberately pinned as they are, because 5b changes them and the update
-should be a stated decision rather than a silent one:
-
-* the rolling frame counts ROWS, not seconds, so it spans more wall clock
-  than it claims across a gap,
-* the retained-vs-recent gate is a bare `span > min_span_s`, with the 1.2x
-  hysteresis held by the caller in a constant that duplicates the shared
-  policy's.
-
-The third, a failed read returning an empty result instead of raising, was
-pinned here as a defect and has since been fixed: every read propagates now
-and the module carries no exception handler, so the compute layer's one
-error boundary sees the failure.
-"""
+"""System sample reads and retained CPU history."""
 
 from __future__ import annotations
 
@@ -35,7 +12,6 @@ import sqlite3
 
 import pytest
 
-from tests.renderers.system.conftest import gpu
 from traceml_ai.renderers.shared.run_series import (
     DEFAULT_RUN_SERIES_POLICY,
     plan_run_series,
@@ -60,27 +36,6 @@ def _cpu_run(repo, conn, hostname=None):
     if plan is None:
         return stats, []
     return stats, repo.fetch_cpu_run(conn, plan, hostname=hostname)
-
-
-def _power_run(repo, conn, hostname=None):
-    """Plan and read one whole-run power series, as the computer does."""
-    stats = repo.gpu_power_run_stats(conn, hostname=hostname)
-    if stats is None:
-        return None, []
-    width = DEFAULT_RUN_SERIES_POLICY.bucket_width_for(stats.span_s)
-    rows = repo.fetch_gpu_power_run(
-        conn,
-        width_s=width,
-        first_timestamp_unix_ns=stats.first_timestamp_unix_ns,
-        hostname=hostname,
-    )
-    per_gpu = {}
-    for idx, ts, avg, low, _high in rows:
-        entry = per_gpu.setdefault(idx, {"t": [], "avg": [], "min": []})
-        entry["t"].append(ts)
-        entry["avg"].append(avg)
-        entry["min"].append(low)
-    return stats, [per_gpu[i] for i in sorted(per_gpu)]
 
 
 # --- the window ladder ---------------------------------------------------
@@ -262,88 +217,6 @@ def test_the_recent_window_returns_at_most_what_was_asked_for(system_db):
     assert len(rows) == 10
 
 
-# --- the GPU power history, which buckets rather than rolls --------------
-def test_power_history_buckets_per_gpu(system_db):
-    path = system_db(
-        ticks=600, cadence_s=2.0, gpus=lambda seq: [gpu(0), gpu(1)]
-    )
-    repo = _repo(path)
-    with repo.connect() as conn:
-        stats, out = _power_run(repo, conn)
-    assert stats is not None
-    assert len(out) == 2
-    for entry in out:
-        assert len(entry["t"]) == len(entry["avg"]) == len(entry["min"])
-    assert stats.span_s == pytest.approx(2.0 * 599)
-
-
-def test_power_history_is_capped_on_a_long_run(system_db):
-    """A long run widens its buckets instead of growing its point count.
-
-    This used to be pinned at 288 buckets per GPU for 24 hours, because
-    the width saturated at the 300 s window ceiling and the count was
-    just `span / 300`. It rose linearly forever: 576 at 48 hours, 2016 at
-    seven days, and each entry carries four parallel arrays.
-    """
-    path = system_db(
-        ticks=720, cadence_s=120.0, gpus=lambda seq: [gpu(0)]
-    )  # a 24 hour run
-    repo = _repo(path)
-    with repo.connect() as conn:
-        stats, out = _power_run(repo, conn)
-
-    budget = DEFAULT_RUN_SERIES_POLICY.max_points
-    assert len(out[0]["t"]) <= budget
-    assert len(out[0]["t"]) == 120
-    # The width did the work, and it is wider than the window ceiling.
-    assert stats is not None
-    width = DEFAULT_RUN_SERIES_POLICY.bucket_width_for(stats.span_s)
-    assert width > DEFAULT_RUN_SERIES_POLICY.roll_max_s
-
-
-def test_a_short_run_keeps_its_window_sized_buckets(system_db):
-    """The cap is a ceiling, not a reshaping. Below it nothing moves.
-
-    A two hour run's buckets are still the rolling window, so the chart
-    keeps the resolution it had and the "rolling N min" label a reader
-    sees does not change.
-    """
-    path = system_db(ticks=60, cadence_s=120.0, gpus=lambda seq: [gpu(0)])
-    repo = _repo(path)
-    with repo.connect() as conn:
-        stats, out = _power_run(repo, conn)
-
-    assert stats is not None
-    assert DEFAULT_RUN_SERIES_POLICY.bucket_width_for(
-        stats.span_s
-    ) == DEFAULT_RUN_SERIES_POLICY.window_for(stats.span_s)
-    assert len(out[0]["t"]) < DEFAULT_RUN_SERIES_POLICY.max_points
-
-
-def test_a_legacy_zero_placeholder_is_not_a_power_reading(system_db):
-    """An all-zero placeholder is unreported, not a 0 W observation."""
-
-    def rows(seq):
-        if seq >= 500:
-            return [gpu(0, power=0.0, limit=0.0, mem_total=0.0, temp=0.0)]
-        return [gpu(0, power=66.0)]
-
-    path = system_db(ticks=600, cadence_s=2.0, gpus=rows)
-    repo = _repo(path)
-    with repo.connect() as conn:
-        _stats, out = _power_run(repo, conn)
-    assert out
-    assert min(out[0]["min"]) == pytest.approx(66.0)
-
-
-def test_a_cpu_only_run_has_no_power_history(system_db):
-    path = system_db(ticks=600, cadence_s=2.0)
-    repo = _repo(path)
-    with repo.connect() as conn:
-        assert repo.gpu_power_run_stats(conn) is None
-
-
-# --- error handling, which 5b deliberately does NOT change ---------------
 class _FailingConnection:
     def execute(self, *_args, **_kwargs):
         raise sqlite3.OperationalError("query failed")
@@ -451,48 +324,6 @@ def test_a_null_timestamp_row_is_not_a_sample(system_db):
     assert all(ts is not None for ts, _a, _m in rows)
 
 
-def test_a_null_timestamp_row_is_not_a_power_sample(system_db):
-    """The same rule on the GPU path, which has the same nullable column."""
-    path = system_db(
-        ticks=200,
-        cadence_s=2.0,
-        gpus=lambda seq: [gpu(0)],
-        null_ts_before=30,
-    )
-    repo = _repo(path)
-    with repo.connect() as conn:
-        stats = repo.gpu_power_run_stats(conn)
-        assert stats is not None
-        assert stats.sample_count == 170
-        _stats, out = _power_run(repo, conn)
-    assert out
-    assert all(ts is not None for ts in out[0]["t"])
-
-
-def test_power_buckets_keep_the_integer_run_origin(system_db):
-    path = system_db(
-        ticks=2,
-        cadence_s=30.0,
-        gpus=lambda seq: [gpu(0)],
-    )
-    origin_unix_ns = 1_790_444_529_763_028_279
-    repo = _repo(path)
-    with repo.connect() as conn:
-        conn.execute(
-            "UPDATE system_gpu_samples SET timestamp_unix_ns = ? + seq * ?",
-            (origin_unix_ns, 30_000_000_000),
-        )
-        stats = repo.gpu_power_run_stats(conn)
-        assert stats is not None
-        rows = repo.fetch_gpu_power_run(
-            conn,
-            width_s=30.0,
-            first_timestamp_unix_ns=stats.first_timestamp_unix_ns,
-        )
-
-    assert len(rows) == 2
-
-
 def test_one_unclocked_row_does_not_erase_the_whole_run_chart(system_db):
     """The costly half of #418, and the half the issue did not describe.
 
@@ -524,83 +355,6 @@ def test_one_unclocked_row_does_not_erase_the_whole_run_chart(system_db):
     assert all(x for x in out.series.x_time)
 
 
-def test_a_dip_survives_the_cap_on_a_long_run(system_db):
-    """Why the buckets widen instead of the series being strided.
-
-    The chart is labelled "average and lowest". Widening keeps both words
-    true, because the buckets TILE the run: every instant belongs to
-    exactly one plotted slice, so a momentary dip is the minimum of the
-    slice containing it and cannot fall between two plotted points. A
-    strided series samples every Nth bucket and would leave holes.
-
-    One tick out of 720 drops to 11 W.
-    """
-    cadence = 120.0
-
-    def rows(seq):
-        return [gpu(0, power=11.0 if seq == 431 else 66.0)]
-
-    path = system_db(ticks=720, cadence_s=cadence, gpus=rows)
-    repo = _repo(path)
-    with repo.connect() as conn:
-        stats, out = _power_run(repo, conn)
-
-    assert stats is not None
-    assert min(out[0]["min"]) == 11.0
-    assert sum(1 for v in out[0]["min"] if v == 11.0) == 1
-    # Averaged INTO its slice rather than becoming it, the stated cost.
-    assert 11.0 < min(out[0]["avg"]) < 66.0
-
-    # The three assertions above hold under the OLD narrow buckets too,
-    # so alone they do not test this change at all. Coverage is what
-    # does: consecutive buckets start within one width (plus the sample
-    # cadence, since a bucket begins at its first sample rather than on
-    # the boundary), which is only true while the slices are contiguous.
-    width = DEFAULT_RUN_SERIES_POLICY.bucket_width_for(stats.span_s)
-    stamps = out[0]["t"]
-    gaps = [b - a for a, b in zip(stamps, stamps[1:])]
-    assert gaps, "a capped run still has more than one bucket"
-    assert max(gaps) <= width + cadence
-    # And the slices reach both ends of the run.
-    assert stamps[0] == pytest.approx(stats.first_ts)
-    assert stats.last_ts - stamps[-1] <= width + cadence
-
-
-def test_a_sample_older_than_the_run_start_cannot_break_the_cap(system_db):
-    """The bound is proved above the SQL, so the SQL has to hold it.
-
-    `first_ts` comes from a separate query than the fetch, so on a live
-    dashboard a delayed sample can arrive between the two carrying a
-    timestamp older than the one already read. `CAST` truncates toward
-    zero rather than flooring, so such a row would land in a NEGATIVE
-    bucket and push the count past the budget the caller asserts.
-
-    Clamped at zero, it folds into the first bucket instead.
-    """
-    path = system_db(ticks=720, cadence_s=120.0, gpus=lambda seq: [gpu(0)])
-    repo = _repo(path)
-    with repo.connect() as conn:
-        stats = repo.gpu_power_run_stats(conn)
-        assert stats is not None
-        width = DEFAULT_RUN_SERIES_POLICY.bucket_width_for(stats.span_s)
-        # A sample from well before the start the planner saw.
-        rows = repo.fetch_gpu_power_run(
-            conn,
-            width_s=width,
-            first_timestamp_unix_ns=(
-                stats.first_timestamp_unix_ns
-                + round(2.0 * width * 1_000_000_000)
-            ),
-        )
-
-    budget = DEFAULT_RUN_SERIES_POLICY.max_points
-    assert len(rows) <= budget
-    # Every bucket index is non-negative, so the series still reads left
-    # to right in time.
-    stamps = [r[1] for r in rows]
-    assert stamps == sorted(stamps)
-
-
 def test_run_stats_sql_errors_propagate(system_db):
     """A database error is not an empty result.
 
@@ -614,20 +368,6 @@ def test_run_stats_sql_errors_propagate(system_db):
 
     with pytest.raises(sqlite3.Error):
         repo.cpu_run_stats(_FailingConnection())
-    with pytest.raises(sqlite3.Error):
-        repo.gpu_power_run_stats(_FailingConnection())
-
-
-def test_power_history_sql_errors_propagate(system_db):
-    """The same for the read itself, not only for planning it."""
-    repo = _repo(system_db(ticks=5))
-
-    with pytest.raises(sqlite3.Error):
-        repo.fetch_gpu_power_run(
-            _FailingConnection(),
-            width_s=30.0,
-            first_timestamp_unix_ns=0,
-        )
 
 
 def test_an_old_sqlite_is_a_capability_decision_not_a_caught_error(

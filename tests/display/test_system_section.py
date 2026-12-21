@@ -106,28 +106,8 @@ def _ctx(raw: dict):
 
 def _gpus():
     return [
-        {
-            "gpu_idx": 0,
-            "util_now": 100.0,
-            "util_p50": 100.0,
-            "mem_used": 6.67 * GIB,
-            "mem_total": 16.1 * GIB,
-            "temp": 54.0,
-            "power": 68.0,
-            "power_limit": 70.0,
-            "reported": True,
-        },
-        {
-            "gpu_idx": 1,
-            "util_now": 0.0,
-            "util_p50": 0.0,
-            "mem_used": 0.47 * GIB,
-            "mem_total": 16.1 * GIB,
-            "temp": 41.0,
-            "power": 33.0,
-            "power_limit": 70.0,
-            "reported": True,
-        },
+        {"gpu_idx": idx, "power_limit": 70.0, "reported": True}
+        for idx in range(2)
     ]
 
 
@@ -284,9 +264,7 @@ def test_section_builds_and_updates_without_a_browser() -> None:
 
     # An idle GPU still reports. Recovery clears the note on the next tick.
     sample = as_payload(later)
-    idle = tuple(
-        GpuRow(gpu_idx=i, reported=True, util_now=0.0) for i in range(4)
-    )
+    idle = tuple(GpuRow(gpu_idx=i, reported=True) for i in range(4))
     partial = (idle[0],) + tuple(GpuRow(gpu_idx=i) for i in range(1, 4))
     for gpus, note in (
         (partial, "Latest sample: 1/4 GPUs reporting"),
@@ -386,17 +364,9 @@ def test_tiles_abstain_when_the_payload_carries_no_measurement() -> None:
         "gpu_available": True,
         "rollups": {
             "cpu": {"now": None, "p50": None, "p95": None},
-            "gpu_delta": {"now": None, "p95": None},
-            "gpu_power": {
-                "now": None,
-                "p50": None,
-                "limit": None,
-                "floor": None,
-            },
             "gpus": [
                 {
                     "gpu_idx": i,
-                    "mem_total": 16.1 * GIB,
                     "power_limit": 70.0,
                     "reported": True,
                 }
@@ -410,13 +380,14 @@ def test_tiles_abstain_when_the_payload_carries_no_measurement() -> None:
     update_system_section(panel, as_payload(payload))
 
     assert all(tile.content == "n/a" for tile in panel["tiles"].values())
+    assert panel["note"].text == ""
     # Not "0%", which is what a measured idle host reads, and no "median"
     # label left standing beside a value that is not there.
     assert panel["cpu_value"].text == ""
     assert panel["cpu_value_name"].text == ""
 
 
-def test_a_widened_bucket_reads_as_hours_not_a_big_minute_count() -> None:
+def test_long_windows_are_formatted_in_hours() -> None:
     assert format_window(120.0) == "2 min"
     assert format_window(719.0) == "12 min"
     assert format_window(1440.0) == "24 min"
@@ -663,7 +634,6 @@ def _cpu_only_payload(window_len: int = 20) -> dict:
         "gpu_available": False,
         "rollups": {
             "cpu": {"now": 38.0, "p50": 42.0, "p95": 60.0},
-            "gpu_power": {"now": None, "p50": None, "limit": None},
             "gpus": [],
             "ctx": {"gpu_count": 0},
         },
@@ -673,7 +643,6 @@ def _cpu_only_payload(window_len: int = 20) -> dict:
                 "2026-08-21T10:00:58+00:00",
             ],
             "cpu": [46.0, 38.0],
-            "gpu_power": [],
         },
     }
 
@@ -805,23 +774,7 @@ def test_a_cpu_only_card_gets_its_gpu_slots_back_when_one_reports() -> None:
     with ui.element("div"):
         panel = build_system_section()
     update_system_section(panel, as_payload(_cpu_only_payload()))
-    gpu = _cpu_only_payload()
-    gpu["overview"] = replace(
-        gpu["overview"],
-        gpu_util=OverviewMetric(99, (98, 100)),
-        gpu_memory=OverviewMetric(6.3 * GIB, (6.3 * GIB, 5 * GIB), 16.1 * GIB),
-    )
-    gpu["gpu_available"] = True
-    gpu["gpu_devices"] = _gpu_payload(_gpus())["gpu_devices"]
-    gpu["rollups"] = dict(
-        gpu["rollups"],
-        gpu_power={"now": 66.0, "p50": 66.0, "limit": 70.0},
-        gpus=_gpus(),
-    )
-    gpu["series"] = dict(
-        gpu["series"], gpu_power=[{"gpu_idx": 0, "values": [66.0, 68.0]}]
-    )
-    update_system_section(panel, as_payload(gpu))
+    update_system_section(panel, as_payload(_gpu_payload(_gpus())))
 
     assert panel["gpu_layout"] == "gpu"
     for key in ("util", "mem"):

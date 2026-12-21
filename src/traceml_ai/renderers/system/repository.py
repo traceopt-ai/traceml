@@ -30,18 +30,6 @@ from traceml_ai.renderers.shared.run_series import (
 # real state, not a defensive check: every time-series read requires it.
 _HAS_CLOCK_SQL = "timestamp_unix_ns IS NOT NULL"
 
-# Current sampling failures contain NULL metrics; older traces may use an
-# all-zero placeholder. Neither is a real 0 W observation. Apply one
-# predicate to every power query so chart spans and values agree about
-# which rows contain measurements.
-_GPU_REPORTED_SQL = """
-    power_usage_w IS NOT NULL
-    AND (
-        COALESCE(mem_total_bytes, 0) > 0
-        OR COALESCE(power_limit_w, 0) > 0
-    )
-"""
-
 
 @dataclass(frozen=True)
 class RunStats:
@@ -55,7 +43,6 @@ class RunStats:
     first_ts: float
     last_ts: float
     sample_count: int
-    first_timestamp_unix_ns: int
 
     @property
     def span_s(self) -> float:
@@ -219,7 +206,6 @@ class SystemRepository:
             first_ts=row[0] / 1_000_000_000,
             last_ts=row[1] / 1_000_000_000,
             sample_count=int(row[2] or 0),
-            first_timestamp_unix_ns=int(row[0]),
         )
 
     def fetch_cpu_run(
@@ -268,84 +254,6 @@ class SystemRepository:
             (*bound, int(plan.stride), int(plan.preceding_rows)),
         ).fetchall()
         return [(float(r[0]), float(r[1]), float(r[2])) for r in rows]
-
-    def gpu_power_run_stats(
-        self, conn: sqlite3.Connection, hostname: Optional[str] = None
-    ) -> Optional[RunStats]:
-        """The shape of the whole-run power history, over reported rows."""
-        where_sql, bound = self._run_scope(hostname)
-        row = conn.execute(
-            "SELECT MIN(timestamp_unix_ns), MAX(timestamp_unix_ns), COUNT(*) FROM "
-            f"system_gpu_samples {where_sql} "
-            f"{'AND' if where_sql else 'WHERE'} {_GPU_REPORTED_SQL} "
-            f"AND {_HAS_CLOCK_SQL}",
-            tuple(bound),
-        ).fetchone()
-        if not row or row[0] is None or row[1] is None:
-            return None
-        return RunStats(
-            first_ts=row[0] / 1_000_000_000,
-            last_ts=row[1] / 1_000_000_000,
-            sample_count=int(row[2] or 0),
-            first_timestamp_unix_ns=int(row[0]),
-        )
-
-    def fetch_gpu_power_run(
-        self,
-        conn: sqlite3.Connection,
-        *,
-        width_s: float,
-        first_timestamp_unix_ns: int,
-        hostname: Optional[str] = None,
-    ) -> List[Tuple[int, float, float, float, float]]:
-        """Whole-run per-GPU power in fixed-duration buckets.
-
-        This path BUCKETS rather than rolls, so it takes a bucket width
-        rather than a ``RunSeriesPlan``: there is no stride, cadence or
-        point budget for the shared planner to supply. The width comes
-        from ``RunSeriesPolicy.bucket_width_for``, which is the rolling
-        window until the run outgrows the point budget and then widens
-        past it, so it is NOT always the duration the rolling charts use.
-
-        The offset is clamped at zero. ``CAST`` truncates toward zero
-        rather than flooring, so a row older than the run origin would
-        otherwise land in a negative bucket and push the count past the
-        budget. The origin is read by a separate query, so on a live
-        dashboard a delayed sample can arrive between the two.
-        """
-        where_sql, bound = self._run_scope(hostname)
-        return [
-            (
-                int(r[0]),
-                r[1] / 1_000_000_000,
-                float(r[2]),
-                float(r[3]),
-                float(r[4]),
-            )
-            for r in conn.execute(
-                f"""
-                    SELECT
-                        gpu_idx,
-                        MIN(timestamp_unix_ns),
-                        AVG(power_usage_w),
-                        MIN(power_usage_w),
-                        MAX(power_usage_w)
-                    FROM system_gpu_samples
-                    {where_sql}
-                    {'AND' if where_sql else 'WHERE'} {_GPU_REPORTED_SQL}
-                      AND {_HAS_CLOCK_SQL}
-                    GROUP BY gpu_idx,
-                             CAST(MAX(timestamp_unix_ns - ?, 0) / ?
-                                  AS INTEGER)
-                    ORDER BY gpu_idx ASC, 2 ASC
-                    """,
-                (
-                    *bound,
-                    int(first_timestamp_unix_ns),
-                    width_s * 1_000_000_000,
-                ),
-            ).fetchall()
-        ]
 
     def fetch_gpu_rows_for_sample(
         self,
