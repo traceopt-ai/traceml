@@ -231,8 +231,12 @@ jobs on the host.
 The GPU memory card shows the capacity of the device that recorded the
 peak. CPU-only hosts show CPU usage and RAM usage.
 
-Under **Resources**, select **GPUs** for power history and per-device
-readings, **Host system** for CPU history, or **Trainer process** for CPU
+Under **Resources → GPUs**, select a card to plot one line per GPU over
+the last 60 seconds. Utilization and power show the average across reporting
+GPUs at each sample, averaged over time. Memory and temperature show the
+highest reading on any GPU in that window. Gaps indicate missing readings.
+
+Select **Host system** for CPU history or **Trainer process** for CPU
 and memory usage by training process. On CPU-only hosts, **Resources**
 opens on **Host system** and hides **GPUs**.
 

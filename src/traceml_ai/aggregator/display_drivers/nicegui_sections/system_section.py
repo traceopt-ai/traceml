@@ -4,19 +4,20 @@
 # you may not use this file except in compliance with the License.
 # SPDX-License-Identifier: Apache-2.0
 
-"""System overview and collapsible host CPU, GPU power and device details."""
+"""System overview, host CPU history and GPU resources."""
 
 from __future__ import annotations
 
-import math
 from contextlib import nullcontext
 from datetime import datetime
+from functools import partial
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from nicegui import ui
 
 from traceml_ai.renderers.system.dashboard_models import (
     GpuRow,
+    OverviewMetric,
     RunContext,
     SystemDashboardPayload,
     SystemRollups,
@@ -25,6 +26,7 @@ from traceml_ai.renderers.system.dashboard_models import (
 
 from . import charting, theme
 from .formatting import format_elapsed, format_gb_pair, format_window, gb
+from .gpu_chart import gpu_chart_options, gpu_color
 
 _GPU_ICON = (
     "M2 5h20v13H2z M7 18v2h9v-2 M12.5 11.5a3 3 0 1 1-6 0 3 3 0 1 1 6 0 M17 9v5"
@@ -34,20 +36,27 @@ _MEMORY_ICON = (
 )
 _CPU_ICON = "M5 5h14v14H5z M9 9h6v6H9z M9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3m14-6h3m-3 6h3"
 
+_GPU_TILES = {
+    "util": ("GPU utilization", _GPU_ICON, "#0d9e91"),
+    "mem": ("GPU memory", _MEMORY_ICON, "#ed862b"),
+    "power": ("GPU power", "M14 2 4 14h7l-1 8 10-12h-7z", "#8854da"),
+    "temp": (
+        "Temperature",
+        "M9 14V5a3 3 0 0 1 6 0v9a5 5 0 1 1-6 0M12 11v6",
+        "#d75469",
+    ),
+}
+
 _SYSTEM_TILES = (
     (
         "util",
-        "GPU utilization",
-        _GPU_ICON,
-        "#0d9e91",
+        *_GPU_TILES["util"],
         "Average utilization",
         "Average across GPUs",
     ),
     (
         "mem",
-        "GPU memory",
-        _MEMORY_ICON,
-        "#ed862b",
+        *_GPU_TILES["mem"],
         "Peak memory used",
         "Highest usage across GPUs",
     ),
@@ -69,19 +78,6 @@ _SYSTEM_TILES = (
     ),
 )
 
-_GPU_COLORS = (
-    "#f97316",
-    "#3b82f6",
-    "#10b981",
-    "#a855f7",
-    "#0d9488",
-    "#0ea5e9",
-    "#eab308",
-    "#ec4899",
-)
-_LIMIT_RED = "#dc2626"
-# The floor reference is deliberately not red: red belongs to the limit.
-_FLOOR_GREY = "#94a3b8"
 _MONO = "font-family:var(--mono);"
 # The CPU heading's and value's tooltips wrap at this width. Each opens
 # from its own edge of the card (heading left, value right), flush with its
@@ -92,10 +88,6 @@ _TIP_FROM_RIGHT = f'{_TIP_WRAP} anchor="bottom right" self="top right"'
 
 
 # --- pure display rules ----------------------------------------------------
-def gpu_color(index: int) -> str:
-    return _GPU_COLORS[int(index) % len(_GPU_COLORS)]
-
-
 def format_span(seconds: Optional[float]) -> str:
     """The window a chart covers, as one phrase in its label: 'last 3 min'."""
     if not seconds or seconds <= 0:
@@ -136,7 +128,7 @@ def disclosure_text(
 
 
 def section_hint(is_open: bool) -> str:
-    """Header tail of the CPU and power sections, worded like the GPU rows."""
+    """Header hint for the collapsible host chart."""
     return "click to close" if is_open else "click to open"
 
 
@@ -185,32 +177,6 @@ def gpu_layout(
     if has_data or previous == "cpu_only":
         return "cpu_only"
     return "waiting"
-
-
-def power_axis_bounds(
-    values: List[Optional[float]], limit: Optional[float]
-) -> Tuple[float, float, float]:
-    """(min, max, tick) in round watts that keep data and limit in frame.
-
-    At most four intervals of a round size (10 / 20 / 25 / 50 W), the
-    bounds multiples of it, so labels read 40 / 60 / 80 / 100 / 120 and
-    never 20 / 50 / 110.
-    """
-    vals = [float(v) for v in values if v is not None]
-    if limit is not None:
-        vals.append(float(limit))
-    if not vals:
-        return (0.0, 100.0, 50.0)
-    low = max(0.0, min(vals) - 5.0)
-    high = max(vals) + 5.0
-    for tick in (10.0, 20.0, 25.0, 50.0, 100.0, 250.0, 500.0):
-        lo = math.floor(low / tick) * tick
-        hi = math.ceil(high / tick) * tick
-        if hi <= lo:
-            hi = lo + tick
-        if (hi - lo) / tick <= 4:
-            return (lo, hi, tick)
-    return (lo, hi, tick)
 
 
 def cpu_axis_max(values: List[Any]) -> float:
@@ -297,18 +263,6 @@ def _num(value: Any, fmt: str = "{:.0f}") -> str:
     return fmt.format(float(value)) if value is not None else NA
 
 
-def power_value_text(now: Optional[float], limit: Optional[float]) -> str:
-    """The current power reading, with its limit when one is reported.
-
-    Empty when there is no reading, so the heading never shows a made-up 0.
-    """
-    if now is None:
-        return ""
-    if limit:
-        return f"{now:.0f} / {limit:.0f} W"
-    return f"{now:.0f} W"
-
-
 def rows_html(
     gpus: Sequence[GpuRow],
     power_series: List[Dict[str, Any]],
@@ -366,22 +320,6 @@ def rows_html(
 
 
 # --- relative time axis ----------------------------------------------------
-def shared_run_axis(
-    run_t: List[float], prun: List[Dict[str, Any]]
-) -> Optional[Tuple[float, float]]:
-    """One (anchor, span) covering both whole-run series.
-
-    Returns the newest clock across the two and the reach back to the
-    oldest, so both charts can be pinned to the same interval.
-    """
-    starts = [run_t[0]] + [e["t"][0] for e in prun if e.get("t")]
-    ends = [run_t[-1]] + [e["t"][-1] for e in prun if e.get("t")]
-    if not starts or not ends:
-        return None
-    newest = max(ends)
-    return (newest, max(newest - min(starts), 1.0))
-
-
 def _newest_epoch(x_time: List[str]) -> Optional[float]:
     """Epoch seconds of the newest parseable stamp, for the clock axis."""
     for value in reversed(x_time):
@@ -454,7 +392,7 @@ def _collapsible(
 ) -> Tuple[Any, Any]:
     """One section of the card: a header that opens and closes its content.
 
-    The CPU, power and GPU sections share this header so they read alike:
+    The CPU and GPU details sections share this header:
     the title, then a muted hint from ``hint_text(is_open)``, rewritten as
     soon as the section opens or closes. ``flush`` drops the content's
     side padding so a chart keeps the full card width it had before it
@@ -501,6 +439,15 @@ def _resize_on_open(exp: Any, chart: Any) -> None:
     exp.on("after-show", lambda: chart.run_chart_method("resize"))
 
 
+def _tile_title(title: str, icon: str, color: str) -> None:
+    ui.html(
+        f'<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" '
+        f'fill="none" stroke="{color}" stroke-width="1.7"><path d="{icon}"/></svg>',
+        sanitize=False,
+    )
+    ui.label(title)
+
+
 def _build_overview(panel: Dict[str, Any]) -> None:
     """Create the four cards once. Only readings and status change on each tick."""
     with ui.element("div").classes("tml-system-head"):
@@ -521,12 +468,7 @@ def _build_overview(panel: Dict[str, Any]) -> None:
             panel["tile_els"][key] = tile
             with tile:
                 with ui.element("div").classes("tml-resource-title"):
-                    ui.html(
-                        f'<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" '
-                        f'fill="none" stroke="{color}" stroke-width="1.7"><path d="{icon}"/></svg>',
-                        sanitize=False,
-                    )
-                    ui.label(title)
+                    _tile_title(title, icon, color)
                     info = (
                         ui.element("button")
                         .classes("tml-info")
@@ -574,7 +516,7 @@ def build_system_section(
         "points": {},
         "gpu_layout": "gpu",
         "_over": False,
-        "_sig": None,
+        "_cpu_sig": None,
     }
     with (
         overview_slot
@@ -636,44 +578,53 @@ def _build_cpu_details(panel: Dict[str, Any]) -> None:
 
 
 def _build_gpu_details(panel: Dict[str, Any]) -> None:
-    with ui.element("section").classes("glass reveal tml-system-details"):
-        power, panel["power_hint"] = _collapsible(
-            "GPU power",
-            margin_top="2px",
-            hint_text=section_hint,
-            flush=True,
-        )
-        panel["power"] = power
-        with power:
-            panel["power_head"] = (
-                ui.row()
-                .classes("w-full items-baseline")
-                .style("gap:8px; margin:8px 0 2px;")
+    panel["gpu_metric"] = "util"
+    panel["gpu_cards"] = {}
+    panel["gpu_readings"] = {}
+    with ui.element("section").classes("tml-gpu-view") as container:
+        panel["gpu_container"] = container
+        with ui.element("div").classes("tml-system-head"):
+            panel["gpu_note"] = ui.label("").classes("cmeta")
+            with ui.element("div").classes("cmeta tml-system-window"):
+                ui.icon("schedule", size="15px")
+                panel["gpu_window"] = ui.label("")
+        with ui.element("div").classes("tml-system-grid"):
+            for key, (title, icon, color) in _GPU_TILES.items():
+                pressed = "true" if key == panel["gpu_metric"] else "false"
+                card = (
+                    ui.element("button")
+                    .classes("glass tml-resource tml-gpu-card")
+                    .props(f'type=button aria-pressed="{pressed}"')
+                    .style(f"--trace:{color}")
+                )
+                card.on("click", partial(_select_gpu_metric, panel, key))
+                panel["gpu_cards"][key] = card
+                with card:
+                    with ui.element("div").classes("tml-resource-title"):
+                        _tile_title(title, icon, color)
+                    panel["gpu_readings"][key] = ui.html(
+                        NA, sanitize=False
+                    ).classes("tml-reading")
+
+        with ui.element("section").classes("glass tml-system-details"):
+            with ui.element("div").classes("tml-system-head"):
+                panel["gpu_title"] = ui.label(_GPU_TILES["util"][0]).classes(
+                    "ctitle"
+                )
+                panel["gpu_limit"] = ui.label("").classes("cmeta")
+            panel["gpu_chart"] = ui.echart(
+                charting.multi_line_options("%")
+            ).classes("tml-gpu-chart")
+            panel["gpu_chart"].set_visibility(False)
+            panel["gpu_empty"] = ui.label("Waiting for data").classes(
+                "cmeta tml-gpu-chart tml-gpu-empty"
             )
-            with panel["power_head"]:
-                panel["power_label"] = ui.label("gpu power · per GPU").classes(
-                    "estlabel"
-                )
-                with panel["power_label"]:
-                    panel["power_label_tip"] = ui.tooltip("").props(
-                        _TIP_FROM_LEFT
-                    )
-                ui.element("div").style("flex:1;")
-                panel["power_value"] = ui.label("").style(
-                    f"{_MONO} font-size:var(--text-sm); font-weight:600; "
-                    "color:var(--ink);"
-                )
-            panel["power_chart"] = ui.echart(
-                charting.multi_line_options(" W")
-            ).style("height:150px; width:100%;")
-            # Shown only in the waiting layout, at the chart's height, so a GPU
-            # host's chart replaces it without moving anything below.
-            panel["power_placeholder"] = ui.label("waiting for data").style(
-                "font-family:var(--sans); font-size:var(--text-sm); color:var(--muted); height:150px; "
-                "width:100%; display:none; align-items:center; "
-                "justify-content:center;"
+            # A wrapping legend keeps each device visible on narrow screens.
+            panel["gpu_legend"] = ui.html("", sanitize=False).classes(
+                "tml-gpu-legend"
             )
 
+    with ui.element("section").classes("glass tml-system-details"):
         exp, panel["rows_hint"] = _collapsible(
             "GPU details",
             margin_top="2px",
@@ -710,12 +661,7 @@ def _set_gpu_layout(panel: Dict[str, Any], layout: str) -> None:
     )
     for key in ("util", "mem"):
         panel["tile_els"][key].style(f"display:{'block' if kept else 'none'};")
-    panel["power"].style(f"display:{'block' if kept else 'none'};")
-    panel["power_head"].style(f"display:{'flex' if kept else 'none'};")
-    panel["power_chart"].style(f"display:{'block' if gpu else 'none'};")
-    panel["power_placeholder"].style(
-        f"display:{'flex' if waiting else 'none'};"
-    )
+    panel["gpu_container"].style(f"display:{'block' if kept else 'none'};")
     panel["rows"].style(f"display:{'block' if gpu else 'none'};")
     panel["rows_placeholder"].style(
         f"display:{'block' if waiting else 'none'};"
@@ -732,7 +678,6 @@ def _update_cpu_chart(
     span: float,
     newest_epoch: Optional[float],
     whole_run: bool,
-    aligned: Optional[Tuple[float, float]],
 ) -> None:
     """Update the CPU trace, axis, value and label for the selected view."""
     cpu = list(series.cpu)
@@ -744,11 +689,11 @@ def _update_cpu_chart(
     chart = panel["cpu_chart"]
 
     if changed and whole_run:
-        newest, axis_span = aligned or (run_t[-1], run_span)
+        newest = run_t[-1]
         chart.options["series"][0]["data"] = [
             [t - newest, value] for t, value in zip(run_t, run_avg)
         ]
-        _apply_span_axis(chart.options, axis_span, newest)
+        _apply_span_axis(chart.options, run_span, newest)
         # Peaks are not drawn, but they keep a smoothed spike inside the axis.
         ymax = cpu_axis_max(run_max or run_avg)
     elif changed:
@@ -808,6 +753,37 @@ def _update_cpu_chart(
         panel["cpu_label_tip"].text = CPU_DEFINITION
 
 
+def _metric_content(
+    key: str,
+    metric: Optional[OverviewMetric],
+    timestamps: Sequence[float],
+    *,
+    caption: str = "",
+) -> str:
+    """Format the same reading and sparkline for Overview and Resources."""
+    if metric is None or metric.value is None:
+        return NA
+    if key in ("mem", "ram"):
+        number, unit = format_gb_pair(metric.value, metric.total)
+        unit = unit.replace(".0 GiB", " GiB")
+        min_span = 0.02 * (metric.total or metric.value)
+    elif key in ("power", "temp"):
+        number = f"{metric.value:.0f}"
+        unit = "W" if key == "power" else "°C"
+        min_span = 5.0
+    else:
+        number, unit = f"{metric.value:.1f}", "%"
+        min_span = 5.0
+
+    # Both tabs can be mounted at once. SVG gradient IDs must be unique.
+    svg_id = f"gpu-{key}" if caption else key
+    trend = overview_sparkline(
+        timestamps, metric.values, svg_id, min_span=min_span
+    )
+    label = f'<div class="cmeta">{caption}</div>' if caption else ""
+    return f'<div class="kval">{theme.kval(number, unit)}{label}</div>{trend}'
+
+
 def _update_system_tiles(
     panel: Dict[str, Any], data: SystemDashboardPayload, layout: str
 ) -> None:
@@ -833,6 +809,9 @@ def _update_system_tiles(
         if reporting < total:
             notes.append(f"Latest sample: {reporting}/{total} GPUs reporting")
     panel["note"].text = " · ".join(notes)
+    panel["gpu_note"].text = (
+        panel["note"].text if data.window_len else roll.status or ""
+    )
 
     single = len(roll.gpus) == 1
     panel["points"]["util"].text = (
@@ -841,218 +820,91 @@ def _update_system_tiles(
     panel["points"]["mem"].text = (
         "GPU memory used" if single else "Highest usage across GPUs"
     )
-    if overview is not None and overview == panel.get("_overview"):
+    devices = len(data.gpu_devices)
+    if overview is not None and (overview, devices) == panel.get("_overview"):
         return
-    panel["_overview"] = overview
+    panel["_overview"] = (overview, devices)
     panel["window"].text = (
         f"Last {overview.window_s:g} seconds" if overview else ""
     )
+    panel["gpu_window"].text = panel["window"].text
+    timestamps = overview.timestamps if overview else ()
     metrics = {}
     if overview:
         metrics = {
             "util": overview.gpu_util,
             "mem": overview.gpu_memory,
+            "power": overview.gpu_power,
+            "temp": overview.gpu_temperature,
             "cpu": overview.cpu,
             "ram": overview.ram,
         }
     for key, tile in panel["tiles"].items():
-        metric = metrics.get(key)
         if layout == "cpu_only" and key in ("util", "mem"):
             tile.content = ""
-            continue
-        if overview is None or metric is None or metric.value is None:
-            tile.content = NA
-            continue
-        # Keep small changes in proportion without smoothing away peaks.
-        if key in ("mem", "ram"):
-            number, unit = format_gb_pair(metric.value, metric.total)
-            unit = unit.replace(".0 GiB", " GiB")
-            min_span = 0.02 * (metric.total or metric.value)
         else:
-            number, unit = f"{metric.value:.1f}", "%"
-            min_span = 5.0  # percentage points
-        trend = overview_sparkline(
-            overview.timestamps, metric.values, key, min_span=min_span
-        )
-        tile.content = (
-            f'<div class="kval">{theme.kval(number, unit)}</div>{trend}'
+            tile.content = _metric_content(key, metrics.get(key), timestamps)
+
+    average = "Average per GPU" if devices > 1 else "Average"
+    for key, tile in panel["gpu_readings"].items():
+        caption = average if key in ("util", "power") else "Peak"
+        tile.content = _metric_content(
+            key, metrics.get(key), timestamps, caption=caption
         )
 
 
-def _update_power_chart(
-    panel: Dict[str, Any],
-    roll: SystemRollups,
-    series: SystemSeries,
-    *,
-    layout: str,
-    changed: bool,
-    secs: List[Optional[float]],
-    span: float,
-    newest_epoch: Optional[float],
-    whole_run: bool,
-    aligned: Optional[Tuple[float, float]],
-) -> None:
-    """Update the per-GPU power chart or its waiting placeholder."""
-    if layout != "gpu":
-        # Only a waiting card shows this slot; a CPU-only card hides it.
-        panel["power_label"].text = "gpu power"
-        panel["power_label_tip"].text = ""
-        panel["power_value"].text = ""
-        panel["power_placeholder"].text = (
-            "waiting for data" if layout == "waiting" else ""
-        )
+def _select_gpu_metric(panel: Dict[str, Any], key: str) -> None:
+    """Switch the current client's chart immediately using its latest payload."""
+    if key == panel["gpu_metric"]:
         return
+    panel["gpu_metric"] = key
+    for name, card in panel["gpu_cards"].items():
+        card.props(f'aria-pressed="{str(name == key).lower()}"')
+    _update_gpu_chart(panel)
 
-    gpu_power = roll.gpu_power
-    limit = gpu_power.limit if gpu_power else None
-    if len(roll.gpus) == 1:
-        now = gpu_power.now if gpu_power else None
-        panel["power_value"].text = power_value_text(now, limit)
-    else:
-        panel["power_value"].text = ""
-    pseries = list(series.gpu_power)
-    flat = [value for item in pseries for value in (item.get("values") or [])]
-    chart = panel["power_chart"]
-    if not any(value is not None for value in flat):
-        chart.style("display:none;")
-        panel["power_label"].text = "gpu power · not reported"
-        panel["power_label_tip"].text = ""
+
+def _update_gpu_chart(panel: Dict[str, Any]) -> None:
+    key = panel["gpu_metric"]
+    title, _, accent = _GPU_TILES[key]
+    panel["gpu_title"].text = title
+    data = panel.get("gpu_data")
+    if data is None:
         return
-    if not changed:
+    overview = data.overview if panel["gpu_layout"] == "gpu" else None
+    devices = data.gpu_devices
+    limit_text = ""
+    if key == "power" and devices:
+        # A host-wide maximum is not necessarily every board's limit.
+        limits = {g.gpu_idx: g.power_limit for g in data.rollups.gpus}
+        common = {limits.get(g.gpu_idx) for g in devices}
+        if len(common) == 1 and None not in common:
+            limit = common.pop()
+            suffix = " per GPU" if len(devices) > 1 else ""
+            limit_text = f"{limit:g} W limit{suffix}"
+    panel["gpu_limit"].text = limit_text
+
+    # Devices can change while their combined average stays the same.
+    signature = (key, overview, devices)
+    if signature == panel.get("_gpu_sig"):
         return
-
-    run = list(series.gpu_power_run)
-    run_span = float(run[0].get("span_s") or 0.0) if run else 0.0
-    if whole_run:
-        # Draw each bucket's mean and minimum. The maximum stays in the payload.
-        newest = (
-            aligned or (max(item["t"][-1] for item in run if item.get("t")),)
-        )[0]
-        lines = []
-        for item in run:
-            index = int(item.get("gpu_idx", 0))
-            xs = [timestamp - newest for timestamp in item["t"]]
-            floor_line = charting.line_series(
-                f"gpu{index} floor",
-                gpu_color(index),
-                [[x, value] for x, value in zip(xs, item.get("min") or [])],
-                width=0.9,
-            )
-            floor_line["lineStyle"]["opacity"] = 0.35
-            floor_line["tooltip"] = {"show": False}
-            lines.append(floor_line)
-            lines.append(
-                charting.line_series(
-                    f"gpu{index}",
-                    gpu_color(index),
-                    [[x, value] for x, value in zip(xs, item["avg"])],
-                )
-            )
-    else:
-        lines = [
-            charting.line_series(
-                f"gpu{int(item.get('gpu_idx', 0))}",
-                gpu_color(int(item.get("gpu_idx", 0))),
-                [
-                    [second, value]
-                    for second, value in zip(secs, item.get("values") or [])
-                    if second is not None
-                ],
-            )
-            for item in pseries
-        ]
-
-    if lines:
-        refs = []
-        if limit is not None:
-            refs.append(
-                (
-                    float(limit),
-                    f"{float(limit):.0f} W limit",
-                    _LIMIT_RED,
-                    "insideEndTop",
-                )
-            )
-        floor_w = gpu_power.floor if gpu_power else None
-        if floor_w is not None and (
-            limit is None or float(floor_w) < float(limit) * 0.9
-        ):
-            # Opposite label corners prevent the two reference lines from
-            # colliding or being clipped at the card edge.
-            refs.append(
-                (
-                    float(floor_w),
-                    f"{float(floor_w):.0f} W lowest seen",
-                    _FLOOR_GREY,
-                    "insideStartBottom",
-                )
-            )
-        # ECharts merges options, so an explicit empty markLine clears old
-        # reference lines when a later payload no longer reports them.
-        lines[0]["markLine"] = (
-            charting.mark_lines(refs) if refs else {"data": []}
-        )
-
-    chart.options["series"] = lines
-    bounds_source = (
-        [
-            value
-            for item in run
-            for value in item["avg"] + (item.get("min") or [])
-        ]
-        if whole_run
-        else flat
+    chart = panel["gpu_chart"]
+    empty = panel["gpu_empty"]
+    options = (
+        gpu_chart_options(key, overview, devices, accent) if overview else None
     )
-    low, high, tick = power_axis_bounds(bounds_source, limit)
-    chart.options["yAxis"]["min"] = low
-    chart.options["yAxis"]["max"] = high
-    chart.options["yAxis"]["interval"] = tick
-    if whole_run:
-        anchor, axis_span = aligned or (
-            max(item["t"][-1] for item in run if item.get("t")),
-            run_span,
-        )
-        _apply_span_axis(chart.options, axis_span, anchor)
+    chart.set_visibility(options is not None)
+    empty.set_visibility(options is None)
+    if options is None:
+        empty.text = "Not reported" if overview else "Waiting for data"
+        chart.options["series"] = []
     else:
-        _apply_span_axis(chart.options, span, newest_epoch)
-    chart.style("display:block;")
+        chart.options.update(options)
+    panel["gpu_legend"].content = "".join(
+        f'<span style="--trace:{line["lineStyle"]["color"]}">{line["name"]}</span>'
+        for line in chart.options["series"]
+    )
     chart.update()
-
-    single = len(roll.gpus) == 1
-    if single:
-        # The value beside the chart already carries the limit.
-        head = "gpu power"
-    elif limit is not None:
-        head = f"gpu power · per GPU vs {float(limit):.0f} W limit"
-    else:
-        head = "gpu power · per GPU"
-    if whole_run:
-        window = format_window(float(run[0].get("window_s") or 0.0))
-        panel["power_label"].text = f"{head} · recent history" + (
-            f" · average and lowest every {window}" if window else ""
-        )
-        panel["power_label_tip"].text = (
-            f"Available history, {format_span(run_span)[5:]}. "
-            + (
-                f"The solid line shows the GPU's average power every "
-                f"{window}; the faint line shows the lowest reading "
-                "during the same interval."
-                if single
-                else f"Solid lines show each GPU's average power every "
-                f"{window}; faint lines show the lowest reading during "
-                "the same interval."
-            )
-        )
-    else:
-        span_words = format_span(span)
-        panel["power_label"].text = (
-            f"{head} · {span_words}" if span_words else head
-        )
-        panel["power_label_tip"].text = (
-            "Recent power readings for "
-            + ("the GPU" if single else "each GPU")
-            + ", compared with its power limit."
-        )
+    panel["_gpu_sig"] = signature
 
 
 def _update_gpu_rows(
@@ -1105,30 +957,14 @@ def update_system_section(panel: Dict[str, Any], data: Any) -> None:
     span = -min(present) if present else 0.0
 
     # The UI timer is faster than sampling; avoid resending unchanged charts.
-    pseries = list(series.gpu_power)
     signature = (
-        x_time[-1] if x_time else None,
-        data.window_len,
-        len(pseries),
-        roll.gpu_power.limit if roll.gpu_power else None,
-        gpu_on,
+        series.x_time,
+        series.cpu,
+        series.cpu_run_mode,
+        series.cpu_run,
     )
-    changed = signature != panel.get("_sig")
-    panel["_sig"] = signature
-
-    cpu_run_t = list(series.cpu_run.t)
-    power_run = list(series.gpu_power_run)
-    # Read, not decided. The card asked ">2 points" of one series and
-    # "non-empty" of the other, so its two charts could disagree about
-    # which view they were showing.
-    cpu_whole = series.cpu_run_mode == "retained"
-    power_whole = series.power_run_mode == "retained"
-    # Whole-run charts share one clock so vertical comparisons align.
-    aligned = (
-        shared_run_axis(cpu_run_t, power_run)
-        if cpu_whole and power_whole
-        else None
-    )
+    changed = signature != panel["_cpu_sig"]
+    panel["_cpu_sig"] = signature
 
     _update_cpu_chart(
         panel,
@@ -1138,22 +974,11 @@ def update_system_section(panel: Dict[str, Any], data: Any) -> None:
         secs=secs,
         span=span,
         newest_epoch=newest_epoch,
-        whole_run=cpu_whole,
-        aligned=aligned,
+        whole_run=series.cpu_run_mode == "retained",
     )
     _update_system_tiles(panel, data, layout)
-    _update_power_chart(
-        panel,
-        roll,
-        series,
-        layout=layout,
-        changed=changed,
-        secs=secs,
-        span=span,
-        newest_epoch=newest_epoch,
-        whole_run=power_whole,
-        aligned=aligned,
-    )
+    panel["gpu_data"] = data
+    _update_gpu_chart(panel)
     _update_gpu_rows(
         panel,
         roll,

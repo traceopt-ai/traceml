@@ -103,7 +103,12 @@ def _system_window(
     samples: List[sqlite3.Row],
     gpu_rows: Dict[Tuple[Optional[int], int], List[sqlite3.Row]],
 ) -> Tuple[Optional[SystemOverview], Tuple[GpuDeviceMetrics, ...]]:
-    """Build the overview and per-device histories on the same host clock."""
+    """Share the last 60 seconds of host samples across Overview and Resources.
+
+    At each sample, average utilization and power across reporting GPUs
+    and take the highest memory usage and temperature. Apply the same
+    reductions over time so each sample has equal weight.
+    """
     if not samples:
         return None, ()
 
