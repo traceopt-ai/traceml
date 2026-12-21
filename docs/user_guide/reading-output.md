@@ -236,6 +236,10 @@ the last 60 seconds. Utilization and power show the average across reporting
 GPUs at each sample, averaged over time. Memory and temperature show the
 highest reading on any GPU in that window. Gaps indicate missing readings.
 
+With multiple GPUs, **Device summary** shows average utilization, peak
+memory, average power and peak temperature for each GPU over the same
+60 seconds. Selecting a card changes only the chart.
+
 Select **Host system** for CPU history or **Trainer process** for CPU
 and memory usage by training process. On CPU-only hosts, **Resources**
 opens on **Host system** and hides **GPUs**.

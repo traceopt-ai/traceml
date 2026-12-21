@@ -11,12 +11,12 @@ from __future__ import annotations
 from contextlib import nullcontext
 from datetime import datetime
 from functools import partial
-from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Sequence
 
 from nicegui import ui
 
 from traceml_ai.renderers.system.dashboard_models import (
-    GpuRow,
+    GpuDeviceMetrics,
     OverviewMetric,
     RunContext,
     SystemDashboardPayload,
@@ -25,7 +25,13 @@ from traceml_ai.renderers.system.dashboard_models import (
 )
 
 from . import charting, theme
-from .formatting import format_elapsed, format_gb_pair, format_window, gb
+from .formatting import (
+    NA,
+    format_elapsed,
+    format_gb_pair,
+    format_window,
+    num,
+)
 from .gpu_chart import gpu_chart_options, gpu_color
 
 _GPU_ICON = (
@@ -97,41 +103,6 @@ def format_span(seconds: Optional[float]) -> str:
     return f"last {seconds / 60.0:.0f} min"
 
 
-def disclosure_text(
-    gpus: Sequence[GpuRow],
-    roll: SystemRollups,
-    *,
-    is_open: bool,
-) -> str:
-    """Header of GPU details: the utilisation range, and nothing else.
-
-    The range is read from the payload rather than recomputed. Computing
-    it here made a SECOND definition of "the spread across GPUs" living
-    beside ``gpu_delta``, and the two could disagree: this is the range of
-    window medians, that is the 95th percentile of per-tick max minus min.
-    Both are legitimate; two unnamed ones on one card were not.
-
-    The text reports the observed range without assigning a verdict. Its
-    tail reflects the disclosure's current state, including user changes.
-    """
-    n = len(gpus)
-    if n == 0:
-        return ""
-    tail = " · click to close" if is_open else " · click to open"
-    if n == 1:
-        return "1 GPU" + tail
-    span = roll.util_range
-    if not span:
-        return f"{n} GPUs" + tail
-    low, high = span
-    return f"{n} GPUs · util {low:.0f} to {high:.0f}%" + tail
-
-
-def section_hint(is_open: bool) -> str:
-    """Header hint for the collapsible host chart."""
-    return "click to close" if is_open else "click to open"
-
-
 def node_scope_text(ctx: Optional[RunContext]) -> str:
     """'node 0 of 2' when the payload dropped other machines, else ''.
 
@@ -148,11 +119,6 @@ def node_scope_text(ctx: Optional[RunContext]) -> str:
     rank = node.get("node_rank")
     label = f"node {rank}" if rank is not None else node.get("hostname", "")
     return f"{label} of {in_window}"
-
-
-def should_auto_open(*, prev_over: bool, over: bool) -> bool:
-    """Open on the rising edge only: never fight a user who closed it."""
-    return bool(over and not prev_over)
 
 
 def gpu_layout(
@@ -233,18 +199,6 @@ def overview_sparkline(
     )
 
 
-def odd_ones_out(roll: SystemRollups) -> set:
-    """GPU indices the computer marked as the smaller utilisation group.
-
-    Read, not derived. The rule splits at the midpoint between the lowest
-    and highest per-GPU median and selects the smaller side, which derives
-    a threshold and then picks entities by it. That is the shape of a
-    diagnosis rule, so it moved to the compute layer unchanged; this reads
-    the answer.
-    """
-    return {int(i) for i in roll.odd_gpus}
-
-
 # Host CPU is psutil.cpu_percent(): the mean across logical cores, where 100%
 # means all cores are fully used. Process CPU uses per-rank semantics.
 CPU_LABEL = "cpu utilization"
@@ -253,70 +207,29 @@ CPU_DEFINITION = (
     "are fully utilized."
 )
 
-# Absent value marker. "n/a" rather than a dash: the Process card on the
-# same page already reads "N/A", and one page should not spell absence two
-# ways.
-NA = "n/a"
 
-
-def _num(value: Any, fmt: str = "{:.0f}") -> str:
-    return fmt.format(float(value)) if value is not None else NA
-
-
-def rows_html(
-    gpus: Sequence[GpuRow],
-    power_series: List[Dict[str, Any]],
-    roll: SystemRollups,
-) -> str:
-    """Build GPU rows and highlight the smaller side of a wide util split.
-
-    Both the decision to highlight and the choice of which GPUs arrive on
-    the payload. The card used to hold a threshold of its own and compare
-    the spread against it, which is a severity call in the one layer that
-    may not make one.
-
-    Absent values use ``NA`` and are never represented as zero.
-    """
-    series_by_idx = {
-        int(p.get("gpu_idx", -1)): p.get("values") or []
-        for p in power_series or []
-    }
-    marked = odd_ones_out(roll) if roll.rows_over else set()
-    head = (
-        "<tr><th>gpu</th><th>util</th><th>power trend</th>"
-        "<th>mem GiB</th><th>temp °C</th><th>W / limit</th></tr>"
-    )
+def _device_summary(devices: Sequence[GpuDeviceMetrics]) -> str:
+    """Show the same window as the chart, with all four metrics per GPU."""
     rows = []
-    for g in gpus:
-        idx = int(g.gpu_idx)
-        color = gpu_color(idx)
-        used, total = g.mem_used, g.mem_total
-        if used is not None and total:
-            mem = f"{gb(used):.2f} / {gb(total):.1f}"
-        elif used is not None:
-            mem = f"{gb(used):.2f}"
-        else:
-            mem = NA
-        power, limit = g.power, g.power_limit
-        if power is not None and limit:
-            watts = f"{power:.0f} / {limit:.0f}"
-        elif power is not None:
-            watts = f"{power:.0f} W"
-        else:
-            watts = NA
-        util = g.util_p50
-        if util is None:
-            util = g.util_now
-        cls = ' class="tml-mark"' if idx in marked else ""
+    for device in devices:
+        idx = device.gpu_idx
+        memory = " ".join(format_gb_pair(device.memory.value, None)).rstrip()
         rows.append(
-            f"<tr{cls}>"
-            f'<td><span style="color:{color}">■</span> gpu{idx}</td>'
-            f'<td class="tml-util">{_num(util)}</td>'
-            f"<td>{charting.sparkline_svg(series_by_idx.get(idx, []), color)}</td>"
-            f"<td>{mem}</td><td>{_num(g.temp)}</td><td>{watts}</td>"
-            "</tr>"
+            f'<tr><th scope="row" style="--trace:{gpu_color(idx)}"><span>GPU </span>{idx}</th>'
+            f'<td>{num(device.utilization.value, "{:.1f}%")}</td>'
+            f"<td>{memory}</td>"
+            f'<td>{num(device.power.value, "{:.0f} W")}</td>'
+            f'<td>{num(device.temperature.value, "{:.0f} °C")}</td></tr>'
         )
-    return f'<table class="tml-gpus">{head}{"".join(rows)}</table>'
+    return (
+        '<table><caption class="ctitle">Device summary</caption>'
+        '<thead><tr><th scope="col">GPU</th>'
+        '<th scope="col">Avg util<span>ization</span></th>'
+        '<th scope="col">Peak mem<span>ory</span></th>'
+        '<th scope="col">Avg power</th>'
+        '<th scope="col">Peak temp<span>erature</span></th></tr></thead>'
+        f'<tbody>{"".join(rows)}</tbody></table>'
+    )
 
 
 # --- relative time axis ----------------------------------------------------
@@ -383,62 +296,6 @@ def _apply_span_axis(
 
 
 # --- build / update --------------------------------------------------------
-def _collapsible(
-    title: str,
-    *,
-    margin_top: str,
-    hint_text: Callable[[bool], str],
-    flush: bool = False,
-) -> Tuple[Any, Any]:
-    """One section of the card: a header that opens and closes its content.
-
-    The CPU and GPU details sections share this header:
-    the title, then a muted hint from ``hint_text(is_open)``, rewritten as
-    soon as the section opens or closes. ``flush`` drops the content's
-    side padding so a chart keeps the full card width it had before it
-    was put in a section. Returns the expansion and the hint label.
-    """
-    hint: Any = None
-
-    def on_change(event: Any) -> None:
-        if hint is not None:
-            hint.text = hint_text(bool(event.value))
-
-    exp = (
-        ui.expansion(title, on_value_change=on_change)
-        .classes("w-full tml-exp" + (" tml-exp-flush" if flush else ""))
-        .props("dense expand-icon-class=text-grey-6")
-        .style(f"margin-top:{margin_top};")
-    )
-    with exp.add_slot("header"):
-        with (
-            ui.row()
-            .classes("w-full items-center")
-            .style("gap:10px; min-width:0;")
-        ):
-            ui.label(title).classes("tml-exp-title")
-            hint = ui.label(hint_text(False)).classes("cmeta")
-    return exp, hint
-
-
-def _rows_hint(panel: Dict[str, Any], is_open: bool) -> str:
-    """GPU details header for the GPUs the last update described."""
-    described = panel.get("_rows_described")
-    if described is None:
-        return ""
-    gpus, roll = described
-    return disclosure_text(gpus, roll, is_open=is_open)
-
-
-def _resize_on_open(exp: Any, chart: Any) -> None:
-    """Redraw the chart at its real width once its section has opened.
-
-    A chart built inside a closed section has no width yet. Quasar fires
-    ``after-show`` in the browser when the section finishes opening.
-    """
-    exp.on("after-show", lambda: chart.run_chart_method("resize"))
-
-
 def _tile_title(title: str, icon: str, color: str) -> None:
     ui.html(
         f'<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" '
@@ -515,7 +372,6 @@ def build_system_section(
         "tile_els": {},
         "points": {},
         "gpu_layout": "gpu",
-        "_over": False,
         "_cpu_sig": None,
     }
     with (
@@ -534,12 +390,26 @@ def build_system_section(
 
 def _build_cpu_details(panel: Dict[str, Any]) -> None:
     with ui.element("section").classes("glass reveal tml-system-details"):
-        cpu, panel["cpu_hint"] = _collapsible(
-            "CPU utilization",
-            margin_top="2px",
-            hint_text=section_hint,
-            flush=True,
+        cpu = (
+            ui.expansion("CPU utilization")
+            .classes("w-full tml-exp tml-exp-flush")
+            .props("dense expand-icon-class=text-grey-6")
+            .style("margin-top:2px;")
         )
+        with cpu.add_slot("header"):
+            with (
+                ui.row()
+                .classes("w-full items-center")
+                .style("gap:10px; min-width:0;")
+            ):
+                ui.label("CPU utilization").classes("tml-exp-title")
+                hint = ui.label("click to open").classes("cmeta")
+        cpu.on_value_change(
+            lambda event: hint.set_text(
+                "click to close" if event.value else "click to open"
+            )
+        )
+        panel["cpu_hint"] = hint
         panel["cpu"] = cpu
         with cpu:
             with (
@@ -574,7 +444,10 @@ def _build_cpu_details(panel: Dict[str, Any]) -> None:
             panel["cpu_chart"] = ui.echart(
                 charting.span_line_options(theme.C_CPU, "%")
             ).style("height:92px; width:100%;")
-        _resize_on_open(cpu, panel["cpu_chart"])
+        # A chart built inside a collapsed panel has no width until it opens.
+        cpu.on(
+            "after-show", lambda: panel["cpu_chart"].run_chart_method("resize")
+        )
 
 
 def _build_gpu_details(panel: Dict[str, Any]) -> None:
@@ -624,21 +497,10 @@ def _build_gpu_details(panel: Dict[str, Any]) -> None:
                 "tml-gpu-legend"
             )
 
-    with ui.element("section").classes("glass tml-system-details"):
-        exp, panel["rows_hint"] = _collapsible(
-            "GPU details",
-            margin_top="2px",
-            hint_text=lambda is_open: _rows_hint(panel, is_open),
+        panel["device_summary"] = ui.html("", sanitize=False).classes(
+            "glass tml-device-summary"
         )
-        with exp:
-            panel["rows_html"] = ui.html("", sanitize=False).classes(
-                "w-full overflow-x-auto"
-            )
-        panel["rows"] = exp
-        panel["rows_placeholder"] = ui.label("GPU details").style(
-            "font-family:var(--sans); font-size:var(--text-sm); color:var(--muted); margin-top:6px; "
-            "padding:4px 2px; display:none;"
-        )
+        panel["device_summary"].set_visibility(False)
 
 
 def _set_gpu_layout(panel: Dict[str, Any], layout: str) -> None:
@@ -647,8 +509,6 @@ def _set_gpu_layout(panel: Dict[str, Any], layout: str) -> None:
         return
     panel["gpu_layout"] = layout
     panel["_overview"] = None
-    gpu = layout == "gpu"
-    waiting = layout == "waiting"
     kept = layout != "cpu_only"
     if "gpu_tab" in panel:
         tabs = panel["resource_tabs"]
@@ -662,10 +522,6 @@ def _set_gpu_layout(panel: Dict[str, Any], layout: str) -> None:
     for key in ("util", "mem"):
         panel["tile_els"][key].style(f"display:{'block' if kept else 'none'};")
     panel["gpu_container"].style(f"display:{'block' if kept else 'none'};")
-    panel["rows"].style(f"display:{'block' if gpu else 'none'};")
-    panel["rows_placeholder"].style(
-        f"display:{'block' if waiting else 'none'};"
-    )
 
 
 def _update_cpu_chart(
@@ -907,34 +763,6 @@ def _update_gpu_chart(panel: Dict[str, Any]) -> None:
     panel["_gpu_sig"] = signature
 
 
-def _update_gpu_rows(
-    panel: Dict[str, Any],
-    roll: SystemRollups,
-    series: SystemSeries,
-    *,
-    layout: str,
-) -> None:
-    """Update per-GPU disclosure state, summary text and row contents."""
-    if layout != "gpu":
-        # Only a waiting card shows this slot; a CPU-only card hides it.
-        panel["rows_placeholder"].text = (
-            "GPU details" if layout == "waiting" else ""
-        )
-        return
-
-    gpus = list(roll.gpus)
-    pseries = list(series.gpu_power)
-    over = roll.rows_over
-    if should_auto_open(prev_over=panel["_over"], over=over):
-        panel["rows"].value = True
-    panel["_over"] = over
-    panel["_rows_described"] = (gpus, roll)
-    panel["rows_hint"].text = disclosure_text(
-        gpus, roll, is_open=bool(panel["rows"].value)
-    )
-    panel["rows_html"].content = rows_html(gpus, pseries, roll)
-
-
 def update_system_section(panel: Dict[str, Any], data: Any) -> None:
     """Coordinate System presentation updates from one computed payload."""
     if not isinstance(data, SystemDashboardPayload):
@@ -977,11 +805,11 @@ def update_system_section(panel: Dict[str, Any], data: Any) -> None:
         whole_run=series.cpu_run_mode == "retained",
     )
     _update_system_tiles(panel, data, layout)
-    panel["gpu_data"] = data
+    if panel.get("gpu_data") is not data:
+        devices = data.gpu_devices
+        summary = panel["device_summary"]
+        show_summary = layout == "gpu" and len(devices) > 1
+        summary.set_visibility(show_summary)
+        summary.content = _device_summary(devices) if show_summary else ""
+        panel["gpu_data"] = data
     _update_gpu_chart(panel)
-    _update_gpu_rows(
-        panel,
-        roll,
-        series,
-        layout=layout,
-    )

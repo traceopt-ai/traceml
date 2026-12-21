@@ -294,7 +294,30 @@ _SYSTEM_CSS = """
 .tml-gpu-legend{display:flex; flex-wrap:wrap; justify-content:center; gap:6px 18px; color:#51637e; font-size:var(--text-sm);}
 .tml-gpu-legend:not(:empty){margin-top:12px;}
 .tml-gpu-legend span{display:flex; align-items:center; gap:6px;}
-.tml-gpu-legend span::before{content:""; background:var(--trace); width:9px; height:9px; border-radius:50%;}
+.tml-gpu-legend span::before,.tml-device-summary tbody th::before{content:""; display:inline-block; background:var(--trace); width:9px; height:9px; border-radius:50%;}
+.tml-device-summary{margin-top:18px; overflow-x:auto; padding-bottom:6px;}
+.tml-device-summary table{width:100%; border-collapse:collapse; text-align:right; font-size:var(--text-base); font-variant-numeric:tabular-nums;}
+.tml-device-summary caption{text-align:left; padding:16px 20px 14px;}
+.tml-device-summary :is(th,td){padding:11px 15px; border-top:1px solid #e6ebf2; white-space:nowrap;}
+.tml-device-summary th{font-weight:550; text-align:inherit;}
+.tml-device-summary thead{background:#f8fafd; font-size:var(--text-sm); color:#53647c;}
+.tml-device-summary th:first-child{text-align:left; padding-left:20px;}
+.tml-device-summary :is(th,td):last-child{padding-right:20px;}
+.tml-device-summary tbody th::before{margin-right:7px;}
+.tml-device-summary tbody tr:hover{background:#f6f9fd;}
+@media(max-width:680px){
+  .tml-device-summary th span{display:none;}
+  .tml-device-summary :is(th,td){padding:10px 4px; font-size:var(--text-xs);}
+  .tml-device-summary th{white-space:normal; line-height:1.25;}
+  .tml-device-summary th:first-child{padding-left:12px;}
+  .tml-device-summary :is(th,td):last-child{padding-right:12px;}
+  .tml-device-summary tbody th::before{width:7px; height:7px; margin-right:5px;}
+}
+@media(max-width:380px){
+  .tml-device-summary :is(th,td){font-size:11px; padding-inline:2px;}
+  .tml-device-summary th:first-child{padding-left:8px;}
+  .tml-device-summary :is(th,td):last-child{padding-right:8px;}
+}
 @media(max-width:960px){.tml-system-grid{grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px;}}
 @media(max-width:1120px){.tml-resource{padding:13px 12px;}}
 @container(max-width:210px){
@@ -371,13 +394,11 @@ body{{
 /* Allow a break before the unit but keep totals such as "/ 141 GiB" together. */
 .kunit{{display:inline-block; font-size:var(--text-sm); letter-spacing:normal; white-space:nowrap; color:var(--muted); font-weight:500; margin-left:2px;}}
 .ksub{{font-family:var(--sans); font-size:var(--text-xs); color:var(--muted); margin-top:2px; min-height:13px;}}
-/* System block: estimator labels, per-GPU rows, disclosure header */
+/* Host labels, trainer process rows and collapsible headers */
 .estlabel{{font-family:var(--sans); font-size:var(--text-xs); letter-spacing:.06em; text-transform:uppercase; color:var(--muted);}}
 .tml-gpus{{width:100%; border-collapse:collapse; font-family:var(--sans); font-size:var(--text-sm); color:var(--ink); font-variant-numeric:tabular-nums;}}
 .tml-gpus th{{font-size:var(--text-xs); font-weight:500; text-transform:uppercase; color:var(--muted); text-align:left; padding:5px;}}
 .tml-gpus td{{padding:5px; border-top:1px solid rgba(17,24,39,0.07); white-space:nowrap;}}
-.tml-gpus td.tml-util{{font-weight:700;}}
-.tml-gpus tr.tml-mark td{{background:rgba(255,140,0,0.08);}}
 /* A rank that stopped reporting: kept in the table, dimmed, never coloured as a verdict. */
 .tml-gpus tr.tml-stale td{{color:var(--muted); opacity:.72;}}
 .tml-exp-title{{font-family:var(--sans); font-size:var(--text-sm); font-weight:600; color:var(--ink);}}
