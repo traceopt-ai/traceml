@@ -86,11 +86,6 @@ def format_span(seconds: Optional[float]) -> str:
 def format_window(window_s: Optional[float]) -> str:
     """The window a chart aggregates over: ``'30 s'``, ``'2 min'``, ``'1 h 24 min'``.
 
-    The compute layer picks the duration, not this function. Rolling
-    charts get a round window; the bucketed whole-run power chart gets a
-    width that widens past a round step to hold its point budget, which
-    is what puts multi-hour values here.
-
     Non-finite is guarded explicitly because the hours split converts to
     an integer, which raises on nan and inf where a format string
     quietly produced "nan min". A formatter on a card must degrade, not

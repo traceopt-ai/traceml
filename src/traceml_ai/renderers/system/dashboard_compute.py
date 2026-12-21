@@ -31,6 +31,7 @@ from traceml_ai.renderers.shared.run_series import (
 from .common import gpu_reported as _gpu_reported
 from .common import reading as _opt_float
 from .dashboard_models import (
+    GpuDeviceMetrics,
     OverviewMetric,
     SystemDashboardPayload,
     SystemOverview,
@@ -38,11 +39,6 @@ from .dashboard_models import (
     SystemSeries,
 )
 from .repository import RunStats, SystemRepository
-
-
-def _median(values: List[Optional[float]]) -> Optional[float]:
-    present = [v for v in values if v is not None]
-    return float(np.percentile(present, 50)) if present else None
 
 
 def _positive(value: Any) -> Optional[float]:
@@ -56,6 +52,10 @@ def _mean(values: Iterable[Optional[float]]) -> Optional[float]:
     return sum(measured) / len(measured) if measured else None
 
 
+def _maximum(values: Iterable[Optional[float]]) -> Optional[float]:
+    return max((v for v in values if v is not None), default=None)
+
+
 def _peak(
     readings: Iterable[Tuple[Optional[float], Optional[float]]],
 ) -> Tuple[Optional[float], Optional[float]]:
@@ -67,20 +67,68 @@ def _peak(
     )
 
 
-def _system_overview(
+def _device_metrics(
+    gpu_idx: int, rows: List[Optional[sqlite3.Row]]
+) -> GpuDeviceMetrics:
+    def readings(column: str) -> Tuple[Optional[float], ...]:
+        return tuple(
+            _opt_float(row[column]) if row is not None else None
+            for row in rows
+        )
+
+    util = readings("util")
+    memory = readings("mem_used_bytes")
+    power = readings("power_usage_w")
+    temperature = readings("temperature_c")
+    peak, capacity = _peak(
+        (used, _positive(row["mem_total_bytes"]))
+        for used, row in zip(memory, rows)
+        if row is not None
+    )
+    return GpuDeviceMetrics(
+        gpu_idx=gpu_idx,
+        utilization=OverviewMetric(_mean(util), util),
+        memory=OverviewMetric(peak, memory, capacity),
+        power=OverviewMetric(_mean(power), power),
+        temperature=OverviewMetric(_maximum(temperature), temperature),
+    )
+
+
+def _system_window(
     samples: List[sqlite3.Row],
     gpu_rows: Dict[Tuple[Optional[int], int], List[sqlite3.Row]],
-) -> Optional[SystemOverview]:
-    """Reduce devices first so each host sample contributes one point."""
-    if not samples:
-        return None
+) -> Tuple[Optional[SystemOverview], Tuple[GpuDeviceMetrics, ...]]:
+    """Share the last 60 seconds of host samples across Overview and Resources.
 
+    At each sample, average utilization and power across reporting GPUs
+    and take the highest memory usage and temperature. Apply the same
+    reductions over time so each sample has equal weight.
+    """
+    if not samples:
+        return None, ()
+
+    devices: Dict[int, List[Optional[sqlite3.Row]]] = {}
     util = []
     memory = []
-    for sample in samples:
+    power = []
+    temperature = []
+    for i, sample in enumerate(samples):
         rows = gpu_rows.get((sample["global_rank"], sample["seq"]), [])
-        live = [row for row in rows if _gpu_reported(row)]
+        live = []
+        for row in rows:
+            idx = int(row["gpu_idx"])
+            if idx not in devices:
+                devices[idx] = [None] * len(samples)
+            if _gpu_reported(row):
+                devices[idx][i] = row
+                live.append(row)
+
+        # Each host sample gets equal weight, even if fewer GPUs reported.
         util.append(_mean(_opt_float(row["util"]) for row in live))
+        power.append(_mean(_opt_float(row["power_usage_w"]) for row in live))
+        temperature.append(
+            _maximum(_opt_float(row["temperature_c"]) for row in live)
+        )
         memory.append(
             _peak(
                 (
@@ -98,15 +146,22 @@ def _system_overview(
     ]
     gpu_peak, gpu_total = _peak(memory)
     ram_peak, ram_total = _peak(ram)
-    return SystemOverview(
+    overview = SystemOverview(
         window_s=RECENT_WINDOW_S,
         timestamps=tuple(row["timestamp_unix_ns"] / 1e9 for row in samples),
         gpu_util=OverviewMetric(_mean(util), tuple(util)),
         gpu_memory=OverviewMetric(
             gpu_peak, tuple(v for v, _ in memory), gpu_total
         ),
+        gpu_power=OverviewMetric(_mean(power), tuple(power)),
+        gpu_temperature=OverviewMetric(
+            _maximum(temperature), tuple(temperature)
+        ),
         cpu=OverviewMetric(_mean(cpu), cpu),
         ram=OverviewMetric(ram_peak, tuple(v for v, _ in ram), ram_total),
+    )
+    return overview, tuple(
+        _device_metrics(idx, rows) for idx, rows in sorted(devices.items())
     )
 
 
@@ -170,72 +225,6 @@ def _gap_list(values: Any) -> List[Optional[float]]:
 def _empty_cpu_run() -> Dict[str, Any]:
     """The whole-run CPU shape with nothing in it."""
     return {"t": [], "avg": [], "max": [], "span_s": 0.0, "window_s": 0.0}
-
-
-def _gpu_medians(gpus: List[Dict[str, Any]]) -> List[tuple]:
-    """Each GPU's representative utilisation, as (index, value).
-
-    The window median where there is one, else the newest reading. One
-    definition, used by everything that asks about the spread across
-    devices, so two surfaces on the same card cannot answer differently.
-    """
-    out = []
-    for g in gpus:
-        value = g.get("util_p50")
-        if value is None:
-            value = g.get("util_now")
-        if value is not None:
-            out.append((int(g.get("gpu_idx", 0)), float(value)))
-    return out
-
-
-def _odd_gpus(gpus: List[Dict[str, Any]]) -> List[int]:
-    """The GPUs on the smaller side of the utilisation split.
-
-    Values split at the midpoint between the lowest and highest
-    representative utilisation; the smaller group is the one worth
-    pointing at, and a tie goes to the higher group.
-
-    Moved here from the card unchanged. It derives a threshold and then
-    selects entities by it, which is the shape of a diagnosis rule and not
-    of a drawing decision, so it belongs on this side of the boundary. Its
-    behaviour is deliberately preserved, including the consequence that on
-    a two-GPU host the groups always tie and the busier card is the one
-    marked.
-    """
-    pairs = _gpu_medians(gpus)
-    if len(pairs) < 2:
-        return []
-    low_value = min(v for _i, v in pairs)
-    high_value = max(v for _i, v in pairs)
-    if high_value <= low_value:
-        return []
-    mid = (high_value + low_value) / 2.0
-    high = [i for i, v in pairs if v > mid]
-    low = [i for i, v in pairs if v <= mid]
-    return sorted(high if len(high) <= len(low) else low)
-
-
-# Utilisation spread, in percentage points, at which the per-GPU rows
-# have earned opening themselves. A threshold against a measurement is a
-# severity judgement, so it lives here and not in the card.
-SPREAD_EXPAND_PTS = 20.0
-
-
-def _util_range(gpus: List[Dict[str, Any]]) -> Optional[tuple]:
-    """The lowest and highest representative utilisation, or None.
-
-    The card computed this itself for its disclosure header, which made it
-    a SECOND definition of "the spread across GPUs" living beside
-    ``gpu_delta``, and the two could disagree: one is the range of window
-    medians, the other the 95th percentile of per-tick max minus min.
-    Both are legitimate; having two of them unnamed on one card was not.
-    """
-    pairs = _gpu_medians(gpus)
-    if not pairs:
-        return None
-    values = [v for _i, v in pairs]
-    return (min(values), max(values))
 
 
 class SystemDashboardComputer:
@@ -319,14 +308,12 @@ class SystemDashboardComputer:
             [r["timestamp_unix_ns"] / 1_000_000_000 for r in samples],
             dtype=np.float64,
         )
-        # NaN for a missing reading, for the same reason the GPU arrays
-        # below use it: `cpu_percent` is nullable, and a coerced zero is
-        # both drawn as a real 0% and folded into the window percentile.
+        # Missing CPU readings are gaps and must not affect percentiles.
         cpu_hist = np.array(
             [_opt_float(r["cpu_percent"]) for r in samples],
             dtype=np.float64,
         )
-        # Detail charts keep their sample count. The overview covers a duration.
+        # Overview and GPU charts share a duration. CPU history keeps its sample count.
         # Older samples can identify a node by rank alone.
         node = system_node if system_node["hostname"] is not None else last
         overview_samples = self._db.fetch_overview_samples(
@@ -342,53 +329,6 @@ class SystemDashboardComputer:
         )
         gpu_rows = self._db.fetch_gpu_rows_for_samples(conn, list(sample_keys))
         gpu_rows_by_key = self._db.group_gpu_rows_by_global_rank_seq(gpu_rows)
-
-        n = len(samples)
-        gpu_delta = np.full(n, np.nan, dtype=np.float64)
-        # Per-GPU history keyed by gpu_idx, one slot per tick. A tick in
-        # which a GPU has no row stays None: a gap in its trace, not a 0.
-        # Power feeds the power chart and the per-GPU rows; per-GPU util
-        # gives each row its own window median.
-        power_hist: Dict[int, List[Optional[float]]] = {}
-        util_hist: Dict[int, List[Optional[float]]] = {}
-        power_max_hist: List[Optional[float]] = [None] * n
-        latest_rows: Dict[int, Any] = {}
-        # The board limit is a constant per GPU; remember the largest one
-        # reported anywhere in the window so one unreported tick does not
-        # make the limit line flicker.
-        power_limit: Optional[float] = None
-
-        for i, sample in enumerate(samples):
-            key = (sample["global_rank"], sample["seq"])
-            rows = gpu_rows_by_key.get(key, [])
-
-            utils = []
-            powers = []
-            for g in rows:
-                idx = int(g["gpu_idx"])
-                if i == n - 1:
-                    latest_rows[idx] = g
-                reported = _gpu_reported(g)
-                power = _opt_float(g["power_usage_w"]) if reported else None
-                util = _opt_float(g["util"]) if reported else None
-                if idx not in power_hist:
-                    power_hist[idx] = [None] * n
-                    util_hist[idx] = [None] * n
-                power_hist[idx][i] = power
-                util_hist[idx][i] = util
-                if power is not None:
-                    powers.append(power)
-                if util is not None:
-                    utils.append(util)
-                limit = _positive(g["power_limit_w"])
-                if limit is not None and (
-                    power_limit is None or limit > power_limit
-                ):
-                    power_limit = limit
-            if utils:
-                gpu_delta[i] = max(utils) - min(utils)
-            if powers:
-                power_max_hist[i] = max(powers)
 
         host = (
             system_node["hostname"]
@@ -408,32 +348,6 @@ class SystemDashboardComputer:
         # policy above still decides whether the retained read is attempted.
         if cpu_mode == "retained" and not cpu_run.get("t"):
             cpu_mode = "recent"
-        power_stats = (
-            self._db.gpu_power_run_stats(conn, hostname=host)
-            if gpu_available
-            else None
-        )
-        power_mode = self._mode_for(power_stats, window_span)
-        power_run = (
-            self._power_run_series(conn, power_stats, host)
-            if power_mode == "retained"
-            else []
-        )
-        if power_mode == "retained" and not power_run:
-            power_mode = "recent"
-        run_power_floor = min(
-            (v for e in power_run for v in (e.get("min") or [])),
-            default=None,
-        )
-        window_power_floor = min(
-            (
-                v
-                for values in power_hist.values()
-                for v in values
-                if v is not None
-            ),
-            default=None,
-        )
 
         rollups = {
             "cpu": {
@@ -441,54 +355,18 @@ class SystemDashboardComputer:
                 "p50": _nan_pct(cpu_hist, 50),
                 "p95": _nan_pct(cpu_hist, 95),
             },
-            "gpu_delta": {
-                "now": _last_measured(gpu_delta),
-                "p95": _nan_pct(gpu_delta, 95),
-            },
-            # Power is a per-GPU quantity; any aggregate cell is the max
-            # GPU, never a sum. None when no GPU reported power.
-            "gpu_power": {
-                "now": power_max_hist[-1],
-                "p50": _median(power_max_hist),
-                "limit": power_limit,
-                # Lowest reported power across the whole run, or across the
-                # recent window when whole-run aggregation is skipped.
-                "floor": (
-                    run_power_floor
-                    if run_power_floor is not None
-                    else window_power_floor
-                ),
-            },
             "gpus": (
-                self._gpu_rows(latest_rows, util_hist, power_hist)
+                self._gpu_rows(samples, gpu_rows_by_key)
                 if gpu_available
                 else []
             ),
-        }
-
-        gpu_rows = rollups["gpus"]
-        rollups["odd_gpus"] = _odd_gpus(gpu_rows)
-        rollups["util_range"] = _util_range(gpu_rows)
-        spread = (rollups.get("gpu_delta") or {}).get("p95")
-        rollups["rows_over"] = (
-            spread is not None and float(spread) > SPREAD_EXPAND_PTS
-        )
-
-        # Whether the machine is still reporting. Single-node, so this is
-        # one answer about the payload: comparing the node against itself
-        # would always say yes, and the reference is the aggregator's own
-        # observation clock rather than the sampler's, which may be a remote
-        # machine's. The threshold is the shared module's, never a local
-        # copy: one question with two thresholds is what this block has
-        # already been bitten by twice.
-        rollups["node_liveness"] = self._node_liveness(samples, ts_hist)
-
-        rollups["ctx"] = {
-            "world_size": int(last["world_size"] or 0),
-            "gpu_count": int(last["gpu_count"] or 0),
-            "hostname": str(last["hostname"] or ""),
-            # Which node this payload's series and rows describe.
-            "system_node": system_node,
+            "node_liveness": self._node_liveness(samples, ts_hist),
+            "ctx": {
+                "world_size": int(last["world_size"] or 0),
+                "gpu_count": int(last["gpu_count"] or 0),
+                "hostname": str(last["hostname"] or ""),
+                "system_node": system_node,
+            },
         }
 
         x_time = [self._format_time_iso(ts) for ts in ts_hist.tolist()]
@@ -497,29 +375,18 @@ class SystemDashboardComputer:
             {
                 "x_time": x_time,
                 "cpu": _gap_list(cpu_hist),
-                "gpu_power": (
-                    [
-                        {"gpu_idx": idx, "values": power_hist[idx]}
-                        for idx in sorted(power_hist)
-                    ]
-                    if gpu_available
-                    else []
-                ),
-                # Whole-run views (decimated in SQL): the window says what
-                # the host is doing now, these say what it has done.
                 "cpu_run": cpu_run,
-                "gpu_power_run": power_run if gpu_available else [],
-                # Which view each chart is in, decided once here rather
-                # than twice in the card with two different rules, and
-                # named in the shared vocabulary both blocks now use.
                 "cpu_run_mode": cpu_mode,
-                "power_run_mode": power_mode if gpu_available else "recent",
             }
+        )
+        overview, gpu_devices = _system_window(
+            overview_samples, gpu_rows_by_key
         )
         return SystemDashboardPayload(
             window_len=len(samples),
             gpu_available=gpu_available,
-            overview=_system_overview(overview_samples, gpu_rows_by_key),
+            overview=overview,
+            gpu_devices=gpu_devices,
             rollups=SystemRollups.from_dict(rollups),
             series=series,
         )
@@ -612,50 +479,6 @@ class SystemDashboardComputer:
             "window_s": plan.window_s,
         }
 
-    def _power_run_series(
-        self,
-        conn: Any,
-        stats: Optional[RunStats],
-        host: Optional[str],
-    ) -> List[Dict[str, Any]]:
-        """Whole-run per-GPU power, bucketed to fit the point budget.
-
-        This path buckets rather than rolls, so the shared plan's stride
-        does not apply; the policy answers the bucket question directly
-        instead. Below the budget the bucket is the rolling window, above
-        it the bucket widens so the count stays bounded.
-        """
-        if stats is None:
-            return []
-        width = self._run_policy.bucket_width_for(stats.span_s)
-        rows = self._db.fetch_gpu_power_run(
-            conn,
-            width_s=width,
-            first_timestamp_unix_ns=stats.first_timestamp_unix_ns,
-            hostname=host,
-        )
-        by_gpu: Dict[int, Dict[str, Any]] = {}
-        for gpu_idx, ts, avg, low, high in rows:
-            entry = by_gpu.setdefault(
-                gpu_idx,
-                {
-                    "gpu_idx": gpu_idx,
-                    "t": [],
-                    "avg": [],
-                    "min": [],
-                    "max": [],
-                },
-            )
-            entry["t"].append(ts)
-            entry["avg"].append(avg)
-            entry["min"].append(low)
-            entry["max"].append(high)
-        out = [by_gpu[i] for i in sorted(by_gpu)]
-        for entry in out:
-            entry["span_s"] = stats.span_s
-            entry["window_s"] = width
-        return out
-
     @staticmethod
     def _pick_node(samples: List[Any]) -> Dict[str, Any]:
         """The node whose window this is: the lowest node_rank seen.
@@ -697,57 +520,30 @@ class SystemDashboardComputer:
 
     @staticmethod
     def _gpu_rows(
-        latest_rows: Dict[int, Any],
-        util_hist: Dict[int, List[Optional[float]]],
-        power_hist: Dict[int, List[Optional[float]]],
+        samples: List[sqlite3.Row],
+        by_sample: Dict[Tuple[Optional[int], int], List[sqlite3.Row]],
     ) -> List[Dict[str, Any]]:
-        """One entry per GPU seen in the window, newest values per GPU.
-
-        A GPU absent from the newest tick keeps its slot with None values
-        rather than vanishing, so a row count never silently drops.
-        """
-        out: List[Dict[str, Any]] = []
-        for idx in sorted(set(util_hist) | set(power_hist)):
-            g = latest_rows.get(idx)
-            reported = g is not None and _gpu_reported(g)
-            if not reported:
-                g = None  # Normalize unavailable and legacy-zero rows.
+        """Keep known GPUs in the reporting count even if the latest sample skips one."""
+        seen = {
+            int(row["gpu_idx"])
+            for sample in samples
+            for row in by_sample.get(
+                (sample["global_rank"], sample["seq"]), ()
+            )
+        }
+        last = samples[-1]
+        rows = by_sample.get((last["global_rank"], last["seq"]), ())
+        latest = {int(row["gpu_idx"]): row for row in rows}
+        out = []
+        for idx in sorted(seen):
+            row = latest.get(idx)
+            reported = row is not None and _gpu_reported(row)
             out.append(
                 {
                     "gpu_idx": idx,
-                    # Stated, not inferred. The card used to work this out
-                    # from which fields were None, with a rule that
-                    # disagreed with this one about a GPU reporting a
-                    # power limit but no memory total.
                     "reported": reported,
-                    "util_now": (
-                        _opt_float(g["util"]) if g is not None else None
-                    ),
-                    "util_p50": _median(util_hist.get(idx, [])),
-                    "mem_used": (
-                        _opt_float(g["mem_used_bytes"])
-                        if g is not None
-                        else None
-                    ),
-                    "mem_total": (
-                        _positive(g["mem_total_bytes"])
-                        if g is not None
-                        else None
-                    ),
-                    "temp": (
-                        _opt_float(g["temperature_c"])
-                        if g is not None
-                        else None
-                    ),
-                    "power": (
-                        _opt_float(g["power_usage_w"])
-                        if g is not None
-                        else None
-                    ),
                     "power_limit": (
-                        _positive(g["power_limit_w"])
-                        if g is not None
-                        else None
+                        _positive(row["power_limit_w"]) if reported else None
                     ),
                 }
             )

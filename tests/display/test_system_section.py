@@ -4,7 +4,7 @@
 # you may not use this file except in compliance with the License.
 # SPDX-License-Identifier: Apache-2.0
 
-"""System overview, detailed charts and spread-triggered GPU details."""
+"""System overview, resource charts and per-device summary."""
 
 from __future__ import annotations
 
@@ -17,21 +17,17 @@ pytest.importorskip("nicegui")
 
 from traceml_ai.aggregator.display_drivers.nicegui_sections.system_section import (  # noqa: E402,E501
     CPU_DEFINITION,
+    _select_gpu_metric,
     cpu_axis_max,
-    disclosure_text,
     format_gb_pair,
     format_span,
     format_window,
     gpu_color,
     gpu_layout,
-    odd_ones_out,
     overview_sparkline,
-    power_axis_bounds,
-    power_value_text,
-    rows_html,
-    should_auto_open,
 )
 from traceml_ai.renderers.system.dashboard_models import (  # noqa: E402
+    GpuDeviceMetrics,
     GpuRow,
     OverviewMetric,
     SystemOverview,
@@ -54,84 +50,6 @@ def test_levels_carry_their_denominator() -> None:
     assert format_gb_pair(None, 16.1 * GIB) == ("n/a", "")
     # Changed deliberately: sub-gigabyte values keep useful precision.
     assert format_gb_pair(0.47 * GIB, None) == ("0.47", "GiB")
-
-
-def test_disclosure_text_states_the_range_and_no_verdict() -> None:
-    """The header reads the GPUs out, it does not judge them.
-
-    Calling a GPU "idle" needs a threshold, and the one this layer used
-    (20 %) disagreed with the diagnosis engine's low band (30 %), which is
-    the surface inventing vocabulary the engine owns. The range says the
-    same thing to a person without either.
-    """
-
-    def g(idx, util):
-        return GpuRow(gpu_idx=idx, util_p50=util, util_now=util)
-
-    def roll(gpus):
-        """The range now arrives on the payload; the card only formats it."""
-        values = [x.util_p50 for x in gpus if x.util_p50 is not None]
-        return as_rollups(
-            {"util_range": (min(values), max(values)) if values else None}
-        )
-
-    one_busy = [g(0, 100), g(1, 0), g(2, 0), g(3, 0)]
-    all_busy = [g(i, 99) for i in range(4)]
-    ramp = [g(0, 100), g(1, 60), g(2, 55), g(3, 40)]
-
-    assert disclosure_text(one_busy, roll(one_busy), is_open=True) == (
-        "4 GPUs · util 0 to 100% · click to close"
-    )
-    assert disclosure_text(one_busy, roll(one_busy), is_open=False) == (
-        "4 GPUs · util 0 to 100% · click to open"
-    )
-    assert disclosure_text(ramp, roll(ramp), is_open=True) == (
-        "4 GPUs · util 40 to 100% · click to close"
-    )
-    assert disclosure_text(all_busy, roll(all_busy), is_open=False) == (
-        "4 GPUs · util 99 to 99% · click to open"
-    )
-    # One GPU has no range to speak of, and no rows worth naming.
-    assert (
-        disclosure_text([g(0, 99)], roll([g(0, 99)]), is_open=False)
-        == "1 GPU · click to open"
-    )
-    assert disclosure_text([], as_rollups({}), is_open=False) == ""
-    # No word anywhere claims a verdict the engine owns.
-    for text in (
-        disclosure_text(one_busy, roll(one_busy), is_open=True),
-        disclosure_text(all_busy, roll(all_busy), is_open=False),
-    ):
-        for word in ("idle", "busy", "alike", "uneven", "low", "healthy"):
-            assert word not in text
-
-
-def test_rows_open_on_the_rising_edge_only() -> None:
-    # Crossing the bar opens the rows once; staying above it does not
-    # reopen rows the user closed; dropping below never closes them.
-    assert should_auto_open(prev_over=False, over=True) is True
-    assert should_auto_open(prev_over=True, over=True) is False
-    assert should_auto_open(prev_over=True, over=False) is False
-    assert should_auto_open(prev_over=False, over=False) is False
-
-
-def test_power_axis_keeps_the_limit_in_frame() -> None:
-    lo, hi, tick = power_axis_bounds([60.0, 66.0, 95.0], 70.0)
-    assert lo <= 60.0 and hi >= 95.0 and hi >= 70.0
-    # Round ticks, the bottom one a multiple of the tick size.
-    assert tick % 10 == 0 and lo % tick == 0 and (hi - lo) % tick == 0
-    # The reference shape: idle GPUs near 33 W, a busy one up to ~100 W.
-    assert power_axis_bounds([33.0, 68.0, 101.0], 70.0) == (
-        25.0,
-        125.0,
-        25.0,
-    )
-    # All busy: 60-100 W under a 70 W limit.
-    assert power_axis_bounds([60.0, 100.0], 70.0) == (40.0, 120.0, 20.0)
-    # No limit reported: bounds still cover the data.
-    lo, hi, tick = power_axis_bounds([33.0, 34.0], None)
-    assert lo <= 33.0 and hi >= 34.0 and lo >= 0.0
-    assert power_axis_bounds([], None) == (0.0, 100.0, 50.0)
 
 
 def test_cpu_axis_halves_to_whole_percents() -> None:
@@ -175,6 +93,7 @@ def as_payload(raw: dict):
         rollups=SystemRollups.from_dict(raw.get("rollups") or {}),
         series=SystemSeries.from_dict(raw.get("series") or {}),
         overview=raw.get("overview"),
+        gpu_devices=raw.get("gpu_devices", ()),
     )
 
 
@@ -185,126 +104,14 @@ def _ctx(raw: dict):
     return RunContext(system_node=raw.get("system_node"))
 
 
-def as_rollups(raw: dict):
-    """One rollups mapping, typed."""
-    from traceml_ai.renderers.system.dashboard_models import SystemRollups
-
-    return SystemRollups.from_dict(raw)
-
-
 def _gpus():
     return [
-        {
-            "gpu_idx": 0,
-            "util_now": 100.0,
-            "util_p50": 100.0,
-            "mem_used": 6.67 * GIB,
-            "mem_total": 16.1 * GIB,
-            "temp": 54.0,
-            "power": 68.0,
-            "power_limit": 70.0,
-            "reported": True,
-        },
-        {
-            "gpu_idx": 1,
-            "util_now": 0.0,
-            "util_p50": 0.0,
-            "mem_used": 0.47 * GIB,
-            "mem_total": 16.1 * GIB,
-            "temp": 41.0,
-            "power": 33.0,
-            "power_limit": 70.0,
-            "reported": True,
-        },
+        {"gpu_idx": idx, "power_limit": 70.0, "reported": True}
+        for idx in range(2)
     ]
 
 
-def test_rows_table_reads_per_gpu_and_tints_only_the_busy_row() -> None:
-    series = [
-        {"gpu_idx": 0, "values": [66.0, 68.0]},
-        {"gpu_idx": 1, "values": [33.0, 33.0]},
-    ]
-    html = rows_html(
-        as_rollups({"gpus": _gpus()}).gpus,
-        series,
-        as_rollups({"rows_over": True, "odd_gpus": [0]}),
-    )
-    assert "gpu0" in html and "gpu1" in html
-    assert "6.67 / 16.1" in html and "0.47 / 16.1" in html
-    assert "68 / 70" in html and "33 / 70" in html
-    assert "<polyline" in html
-    # One tinted row (the busy one) when the spread is over the bar...
-    assert html.count("tml-mark") == 1
-    assert (
-        'class="tml-mark"><td><span style="color:#f97316">■</span> gpu0'
-        in html
-    )
-    # ...and none when every GPU reads the same.
-    calm = rows_html(
-        as_rollups({"gpus": _gpus()}).gpus,
-        series,
-        as_rollups({"rows_over": False}),
-    )
-    assert "tml-mark" not in calm
-    # No verdict words anywhere on the block.
-    for word in ("Hot", "Warm", "HIGH", "verdict"):
-        assert word not in html
-
-
-def test_tint_marks_the_odd_ones_out() -> None:
-    """The card reads the marked set; the rule itself lives in compute.
-
-    These cases moved with it and are asserted unchanged against
-    `_odd_gpus` in tests/display/test_system_section_characterization.py.
-    What is checked here is that the card marks what it is handed and
-    invents nothing.
-    """
-    assert odd_ones_out(as_rollups({"odd_gpus": [0]})) == {0}
-    assert odd_ones_out(as_rollups({"odd_gpus": [3]})) == {3}
-    assert odd_ones_out(as_rollups({"odd_gpus": [0, 2]})) == {0, 2}
-    assert odd_ones_out(as_rollups({"odd_gpus": []})) == set()
-    assert odd_ones_out(as_rollups({})) == set()
-
-
-def test_no_gpu_colour_is_the_limit_red() -> None:
-    import colorsys
-
-    def hue(hex_colour: str) -> float:
-        r, gg, b = (int(hex_colour[i : i + 2], 16) / 255 for i in (1, 3, 5))
-        return colorsys.rgb_to_hls(r, gg, b)[0] * 360
-
-    for i in range(8):
-        h = hue(gpu_color(i))
-        assert not (h < 15 or h > 345), (i, gpu_color(i))
-
-
-def test_rows_table_shows_absence_not_zero() -> None:
-    gpus = _gpus()
-    gpus[1].update(
-        {
-            "util_now": None,
-            "mem_used": None,
-            "mem_total": None,
-            "temp": None,
-            "power": None,
-            "power_limit": None,
-        }
-    )
-    html = rows_html(as_rollups({"gpus": gpus}).gpus, [], as_rollups({}))
-    assert "gpu1" in html
-    assert "n/a" in html
-    assert "0 / 0" not in html
-
-
-def test_whole_run_charts_share_one_clock_axis() -> None:
-    """A vertical read across the pair must land on the same moment.
-
-    The two series reach back different distances (the CPU rolling mean
-    drops its first partial window, the power buckets do not), so pinning
-    each chart to its own span would offset them by a window. The run's
-    length itself is not repeated in the labels: the context strip states
-    it once, and the axis now carries the clock.
-    """
+def test_retained_cpu_chart_uses_its_own_clock() -> None:
     from nicegui import ui
 
     from traceml_ai.aggregator.display_drivers.nicegui_sections.system_section import (  # noqa: E501
@@ -313,8 +120,7 @@ def test_whole_run_charts_share_one_clock_axis() -> None:
     )
 
     base = 1_755_000_000.0
-    cpu_t = [base + 120.0 + 60.0 * i for i in range(40)]  # starts later
-    pwr_t = [base + 30.0 * i for i in range(80)]  # starts earlier
+    cpu_t = [base + 60.0 * i for i in range(40)]
     with ui.element("div"):
         panel = build_system_section()
     payload = {
@@ -322,15 +128,6 @@ def test_whole_run_charts_share_one_clock_axis() -> None:
         "gpu_available": True,
         "rollups": {
             "cpu": {"now": 30.0, "p50": 32.0, "p95": 44.0},
-            "gpu_delta": {"now": 0.0, "p95": 0.0},
-            "gpu_power": {
-                "now": 68.0,
-                "p50": 67.0,
-                "limit": 70.0,
-                "floor": 30.0,
-            },
-            "gpus": _gpus()[:1],
-            "ctx": {"gpu_count": 1},
         },
         "series": {
             "x_time": [
@@ -338,11 +135,7 @@ def test_whole_run_charts_share_one_clock_axis() -> None:
                 "2026-08-21T10:03:20+00:00",
             ],
             "cpu": [30.0, 31.0],
-            "gpu_power": [{"gpu_idx": 0, "values": [66.0, 68.0]}],
-            # Both flags are computed now, so a hand-built payload states
-            # which view each chart is in rather than the card inferring it.
             "cpu_run_mode": "retained",
-            "power_run_mode": "retained",
             "cpu_run": {
                 "t": cpu_t,
                 "avg": [30.0] * 40,
@@ -350,37 +143,11 @@ def test_whole_run_charts_share_one_clock_axis() -> None:
                 "span_s": cpu_t[-1] - cpu_t[0],
                 "window_s": 120.0,
             },
-            "gpu_power_run": [
-                {
-                    "gpu_idx": 0,
-                    "t": pwr_t,
-                    "avg": [67.0] * 80,
-                    "min": [57.0] * 80,
-                    "max": [69.0] * 80,
-                    "span_s": pwr_t[-1] - pwr_t[0],
-                    "window_s": 120.0,
-                }
-            ],
         },
     }
     update_system_section(panel, as_payload(payload))
     cpu_axis = panel["cpu_chart"].options["xAxis"]
-    pwr_axis = panel["power_chart"].options["xAxis"]
-    assert (cpu_axis["min"], cpu_axis["max"]) == (
-        pwr_axis["min"],
-        pwr_axis["max"],
-    )
-    # The span reaches back to the earlier of the two starts.
-    assert cpu_axis["min"] == -(
-        max(cpu_t[-1], pwr_t[-1]) - min(cpu_t[0], pwr_t[0])
-    )
-    # Same clock in both formatters, so equal x means equal wall time.
-    assert (
-        cpu_axis["axisLabel"][":formatter"]
-        == pwr_axis["axisLabel"][":formatter"]
-    )
-    # The duration is the strip's fact; the labels say the view, not the
-    # length.
+    assert (cpu_axis["min"], cpu_axis["max"]) == (cpu_t[0] - cpu_t[-1], 0)
     assert panel["cpu_label"].text == (
         "cpu utilization · recent history · rolling 2 min"
     )
@@ -397,11 +164,6 @@ def test_whole_run_charts_share_one_clock_axis() -> None:
         panel["cpu_label_tip"].text
     )
     assert panel["cpu_label_tip"].text.endswith(CPU_DEFINITION)
-    # One GPU: the value beside the chart carries the limit.
-    assert panel["power_label"].text == (
-        "gpu power · recent history · average and lowest every 2 min"
-    )
-    assert "average power every 2 min" in panel["power_label_tip"].text
     assert "min," not in panel["cpu_label"].text
 
     # A span or window that formats empty drops its clause instead of
@@ -412,70 +174,6 @@ def test_whole_run_charts_share_one_clock_axis() -> None:
     update_system_section(panel, as_payload(payload))
     assert panel["cpu_label"].text == "cpu utilization · recent history"
     assert panel["cpu_label_tip"].text == CPU_DEFINITION
-
-
-def test_power_chart_draws_limit_and_floor_reference_lines() -> None:
-    """The band the GPUs actually work in needs both edges.
-
-    The limit alone says how much headroom is unused; the run's lowest
-    draw says where 'this GPU is waiting' sits on the same axis, so a
-    dip toward it reads as a stall rather than as a small number.
-    """
-    from nicegui import ui
-
-    from traceml_ai.aggregator.display_drivers.nicegui_sections.system_section import (  # noqa: E501
-        build_system_section,
-        update_system_section,
-    )
-
-    _last_refs: dict = {}
-
-    def refs_for(power: dict) -> list:
-        with ui.element("div"):
-            panel = build_system_section()
-        payload = {
-            "window_len": 2,
-            "gpu_available": True,
-            "rollups": {
-                "cpu": {"now": 9.0, "p50": 8.0, "p95": 12.0},
-                "gpu_delta": {"now": 0.0, "p95": 0.0},
-                "gpu_power": power,
-                "gpus": _gpus(),
-                "ctx": {"gpu_count": 2},
-            },
-            "series": {
-                "x_time": [
-                    "2026-08-21T10:00:00+00:00",
-                    "2026-08-21T10:03:20+00:00",
-                ],
-                "cpu": [8.0, 9.0],
-                "gpu_power": [{"gpu_idx": 0, "values": [66.0, 68.0]}],
-            },
-        }
-        update_system_section(panel, as_payload(payload))
-        mark = panel["power_chart"].options["series"][0]["markLine"]
-        _last_refs.clear()
-        _last_refs.update(mark)
-        return [(r["yAxis"], r["label"]["formatter"]) for r in mark["data"]]
-
-    both = refs_for({"now": 68.0, "p50": 67.0, "limit": 70.0, "floor": 33.0})
-    assert both == [(70.0, "70 W limit"), (33.0, "33 W lowest seen")]
-    # Opposite corners, so neither label lands on the other.
-    data = _last_refs["data"]
-    assert [r["label"]["position"] for r in data] == [
-        "insideEndTop",
-        "insideStartBottom",
-    ]
-    # The two lines carry different colours: the limit keeps the red.
-    # A floor that sits at the limit would draw two lines on top of each
-    # other and say nothing, so it is dropped.
-    assert refs_for(
-        {"now": 68.0, "p50": 67.0, "limit": 70.0, "floor": 69.0}
-    ) == [(70.0, "70 W limit")]
-    # A board that reports no limit still gets the floor.
-    assert refs_for(
-        {"now": 68.0, "p50": 67.0, "limit": None, "floor": 33.0}
-    ) == [(33.0, "33 W lowest seen")]
 
 
 def test_section_builds_and_updates_without_a_browser() -> None:
@@ -503,13 +201,6 @@ def test_section_builds_and_updates_without_a_browser() -> None:
         "gpu_available": True,
         "rollups": {
             "cpu": {"now": 9.0, "p50": 8.0, "p95": 12.0},
-            "gpu_delta": {"now": 0.0, "p95": 100.0},
-            # The computer decides both of these now, so a hand-built
-            # payload has to carry its answers rather than let the card
-            # re-derive them from the rows.
-            "rows_over": True,
-            "util_range": (0.0, 100.0),
-            "gpu_power": {"now": 68.0, "p50": 67.0, "limit": 70.0},
             "gpus": _gpus(),
             "ctx": {"gpu_count": 4},
         },
@@ -519,10 +210,6 @@ def test_section_builds_and_updates_without_a_browser() -> None:
                 "2026-08-21T10:03:20+00:00",
             ],
             "cpu": [8.0, 9.0],
-            "gpu_power": [
-                {"gpu_idx": 0, "values": [66.0, 68.0]},
-                {"gpu_idx": 1, "values": [33.0, 33.0]},
-            ],
         },
     }
     update_system_section(panel, as_payload(payload))
@@ -541,14 +228,8 @@ def test_section_builds_and_updates_without_a_browser() -> None:
         "Median of the samples in the chart window, the last 3 min. "
         + CPU_DEFINITION
     )
-    assert panel["rows"].value is True  # spread 100 crossed the bar
-    assert (
-        panel["rows_hint"].text == "2 GPUs · util 0 to 100% · click to close"
-    )
-    # The window is named once in each chart's label, never on the axis.
     assert panel["cpu_label"].text == "cpu utilization · last 3 min"
     assert panel["cpu_label_tip"].text == CPU_DEFINITION
-    assert panel["power_label"].text.endswith("70 W limit · last 3 min")
     assert panel["cpu_chart"].options["xAxis"]["axisLabel"]["show"] is True
     assert (
         "getHours"
@@ -557,41 +238,21 @@ def test_section_builds_and_updates_without_a_browser() -> None:
     assert ":formatter" in (
         panel["cpu_chart"].options["tooltip"]["axisPointer"]["label"]
     )
-    # One reference line, the board limit, since this payload reports no
-    # run floor; each line carries its own colour and label.
-    refs = panel["power_chart"].options["series"][0]["markLine"]["data"]
-    assert [(r["yAxis"], r["label"]["formatter"]) for r in refs] == [
-        (70.0, "70 W limit")
-    ]
+    assert panel["gpu_window"].text == panel["window"].text
+    assert "6.7" in panel["gpu_readings"]["mem"].content
+    assert "tml-fill-gpu-mem" in panel["gpu_readings"]["mem"].content
 
-    # The user closes the rows; the next identical tick must neither
-    # reopen them nor describe them as expanded, and must not re-send
-    # the charts.
-    panel["rows"].value = False
+    # An identical tick should not resend the charts.
     sent = []
     panel["cpu_chart"].update = lambda: sent.append("cpu")
-    panel["power_chart"].update = lambda: sent.append("power")
+    panel["gpu_chart"].update = lambda: sent.append("gpu")
     update_system_section(panel, as_payload(payload))
-    assert panel["rows"].value is False
-    assert panel["rows_hint"].text == "2 GPUs · util 0 to 100% · click to open"
     assert sent == []
 
-    # The limit disappears on a later tick: the mark line is cleared
-    # explicitly (ECharts merges options, omitting the key keeps it).
     later = dict(payload)
-    later["rollups"] = dict(payload["rollups"])
-    later["rollups"]["gpu_power"] = {"now": 68.0, "p50": 67.0, "limit": None}
-    later["series"] = dict(payload["series"])
-    later["series"]["x_time"] = payload["series"]["x_time"][:1] + [
-        "2026-08-21T10:03:22+00:00"
-    ]
+    later["series"] = dict(payload["series"], cpu=[8.0, 10.0])
     update_system_section(panel, as_payload(later))
-    # (option mutations also notify the element, so count kinds not calls)
-    assert set(sent) == {"cpu", "power"}
-    assert panel["power_chart"].options["series"][0]["markLine"] == {
-        "data": []
-    }
-    assert panel["power_label"].text == "gpu power · per GPU · last 3 min"
+    assert set(sent) == {"cpu"}
 
     # Missing utilization does not hide a measured memory peak.
     no_util = replace(
@@ -603,9 +264,7 @@ def test_section_builds_and_updates_without_a_browser() -> None:
 
     # An idle GPU still reports. Recovery clears the note on the next tick.
     sample = as_payload(later)
-    idle = tuple(
-        GpuRow(gpu_idx=i, reported=True, util_now=0.0) for i in range(4)
-    )
+    idle = tuple(GpuRow(gpu_idx=i, reported=True) for i in range(4))
     partial = (idle[0],) + tuple(GpuRow(gpu_idx=i) for i in range(1, 4))
     for gpus, note in (
         (partial, "Latest sample: 1/4 GPUs reporting"),
@@ -624,7 +283,7 @@ def test_section_builds_and_updates_without_a_browser() -> None:
     assert "GPU sample unreported" in panel["note"].text
     assert "25.0" in panel["tiles"]["util"].content
 
-    # A CPU-only box drops the GPU tiles, the power chart and the rows.
+    # CPU-only hosts hide both GPU views.
     update_system_section(panel, as_payload(_cpu_only_payload()))
     assert panel["gpu_layout"] == "cpu_only"
     for key in ("util", "mem"):
@@ -632,16 +291,8 @@ def test_section_builds_and_updates_without_a_browser() -> None:
         assert "n/a" not in panel["tiles"][key].content
     assert "25.8" in panel["tiles"]["ram"].content
     assert _display(panel["tile_els"]["ram"]) != "none"
-    for key in (
-        "power_head",
-        "power_chart",
-        "power_placeholder",
-        "rows",
-        "rows_placeholder",
-    ):
-        assert _display(panel[key]) == "none", key
-    assert "no GPU" not in panel["power_placeholder"].text
-    assert "no GPU" not in panel["rows_placeholder"].text
+    assert _display(panel["gpu_container"]) == "none"
+    assert not panel["device_summary"].visible
 
 
 def test_header_names_the_node_when_others_were_dropped() -> None:
@@ -649,7 +300,7 @@ def test_header_names_the_node_when_others_were_dropped() -> None:
         node_scope_text,
     )
 
-    assert node_scope_text(as_rollups({}).ctx) == ""
+    assert node_scope_text(None) == ""
     one = {"hostname": "a", "node_rank": 0, "nodes_in_window": 1}
     two = {"hostname": "a", "node_rank": 0, "nodes_in_window": 2}
     assert node_scope_text(_ctx({"system_node": one})) == ""
@@ -713,17 +364,9 @@ def test_tiles_abstain_when_the_payload_carries_no_measurement() -> None:
         "gpu_available": True,
         "rollups": {
             "cpu": {"now": None, "p50": None, "p95": None},
-            "gpu_delta": {"now": None, "p95": None},
-            "gpu_power": {
-                "now": None,
-                "p50": None,
-                "limit": None,
-                "floor": None,
-            },
             "gpus": [
                 {
                     "gpu_idx": i,
-                    "mem_total": 16.1 * GIB,
                     "power_limit": 70.0,
                     "reported": True,
                 }
@@ -737,21 +380,14 @@ def test_tiles_abstain_when_the_payload_carries_no_measurement() -> None:
     update_system_section(panel, as_payload(payload))
 
     assert all(tile.content == "n/a" for tile in panel["tiles"].values())
+    assert panel["note"].text == ""
     # Not "0%", which is what a measured idle host reads, and no "median"
     # label left standing beside a value that is not there.
     assert panel["cpu_value"].text == ""
     assert panel["cpu_value_name"].text == ""
 
 
-def test_a_widened_bucket_reads_as_hours_not_a_big_minute_count() -> None:
-    """Long runs now produce widths past an hour, so the label must too.
-
-    Before the whole-run power chart was capped, its width could not
-    exceed the 300 s window ceiling, so this branch was unreachable and
-    minutes were always enough. Capping widens the bucket instead of
-    growing the count, which puts multi-hour widths on the label: a seven
-    day run buckets at 5040 s, and "84 min" is not how a person reads it.
-    """
+def test_long_windows_are_formatted_in_hours() -> None:
     assert format_window(120.0) == "2 min"
     assert format_window(719.0) == "12 min"
     assert format_window(1440.0) == "24 min"
@@ -891,128 +527,29 @@ def _display(element) -> str:
 
 
 def test_the_first_tick_waits_and_the_gpu_slots_come_back() -> None:
-    """Before any sample the card waits; it does not claim a CPU-only box.
-
-    The compute layer's empty payload says ``gpu_available=False`` because
-    nothing has been read yet. Folding the GPU slots on that flag would
-    collapse every GPU host's card for one tick and expand it on the
-    next, so before data the slots stay in place and wait. When the first
-    GPU payload lands the waiting slots give way to the real ones in the
-    same places.
-    """
     from nicegui import ui
 
-    from traceml_ai.aggregator.display_drivers.nicegui_sections.system_section import (  # noqa: E501
+    from traceml_ai.aggregator.display_drivers.nicegui_sections.system_section import (
         build_system_section,
         update_system_section,
     )
 
     with ui.element("div"):
         panel = build_system_section()
-    empty = {"window_len": 0, "gpu_available": False, "rollups": {}}
-    update_system_section(panel, as_payload(empty))
-
-    assert panel["note"].text == "waiting for data"
+    update_system_section(panel, as_payload({}))
+    assert panel["gpu_layout"] == "waiting"
+    assert panel["gpu_empty"].visible
+    assert panel["gpu_empty"].text == "Waiting for data"
+    assert not panel["device_summary"].visible
     for key in ("util", "mem"):
         assert panel["tiles"][key].content == "n/a"
-        # Nothing was read, so nothing is known about the GPUs yet.
-    assert panel["power_placeholder"].text == "waiting for data"
-    assert panel["rows_placeholder"].text == "GPU details"
-    assert _display(panel["power_placeholder"]) == "flex"
-    assert _display(panel["rows"]) == "none"
-    assert panel["gpu_layout"] == "waiting"
-    # Every GPU slot holds its place while the card waits...
-    for key in ("util", "mem"):
-        assert _display(panel["tile_els"][key]) != "none", key
-    assert _display(panel["power_head"]) != "none"
-    assert _display(panel["rows_placeholder"]) != "none"
-    # ...and the power placeholder reserves exactly the chart's height, so
-    # the chart replacing it on a GPU host moves nothing below it.
-    assert (
-        panel["power_placeholder"]._style["height"]
-        == panel["power_chart"]._style["height"]
-    )
+        assert _display(panel["tile_els"][key]) != "none"
 
-    update_system_section(
-        panel,
-        as_payload(
-            {
-                "window_len": 2,
-                "gpu_available": True,
-                "rollups": {
-                    "cpu": {"now": 9.0, "p50": 8.0},
-                    "gpu_power": {"now": 66.0, "p50": 66.0, "limit": 70.0},
-                    "gpus": _gpus(),
-                },
-                "series": {
-                    "x_time": [
-                        "2026-08-21T10:00:00+00:00",
-                        "2026-08-21T10:03:20+00:00",
-                    ],
-                    "cpu": [8.0, 9.0],
-                    "gpu_power": [{"gpu_idx": 0, "values": [66.0, 68.0]}],
-                },
-            }
-        ),
-    )
-
+    update_system_section(panel, as_payload(_gpu_payload(_gpus())))
     assert panel["gpu_layout"] == "gpu"
-    assert "waiting for data" not in panel["note"].text
-    assert _display(panel["power_placeholder"]) == "none"
-    assert _display(panel["power_chart"]) == "block"
-    assert _display(panel["rows"]) != "none"
-    assert _display(panel["rows_placeholder"]) == "none"
-    for key in ("util", "mem"):
-        assert _display(panel["tile_els"][key]) != "none", key
-    assert _display(panel["power_head"]) != "none"
-
-
-def test_a_gpu_that_reports_no_power_says_so() -> None:
-    """A board with no power reading gets words, not an empty plot.
-
-    Some boards expose utilisation and memory but no power draw. Drawing
-    the chart anyway would give an empty frame under a label promising
-    per-GPU power, which reads as a broken card rather than a missing
-    reading.
-    """
-    from nicegui import ui
-
-    from traceml_ai.aggregator.display_drivers.nicegui_sections.system_section import (  # noqa: E501
-        build_system_section,
-        update_system_section,
-    )
-
-    with ui.element("div"):
-        panel = build_system_section()
-    gpus = [dict(g, power=None, power_limit=None) for g in _gpus()]
-    update_system_section(
-        panel,
-        as_payload(
-            {
-                "window_len": 2,
-                "gpu_available": True,
-                "rollups": {
-                    "cpu": {"now": 9.0, "p50": 8.0},
-                    "gpu_power": {"now": None, "p50": None, "limit": None},
-                    "gpus": gpus,
-                },
-                "series": {
-                    "x_time": [
-                        "2026-08-21T10:00:00+00:00",
-                        "2026-08-21T10:03:20+00:00",
-                    ],
-                    "cpu": [8.0, 9.0],
-                    "gpu_power": [
-                        {"gpu_idx": 0, "values": [None, None]},
-                        {"gpu_idx": 1, "values": [None, None]},
-                    ],
-                },
-            }
-        ),
-    )
-
-    assert panel["power_label"].text == "gpu power · not reported"
-    assert _display(panel["power_chart"]) == "none"
+    assert panel["gpu_chart"].visible
+    assert not panel["gpu_empty"].visible
+    assert panel["device_summary"].visible
 
 
 def test_a_payload_of_the_wrong_type_is_ignored() -> None:
@@ -1031,7 +568,7 @@ def test_a_payload_of_the_wrong_type_is_ignored() -> None:
 
     assert panel["note"].text == "waiting for data"
     assert panel["tiles"]["ram"].content == "n/a"
-    assert panel["_sig"] is None
+    assert panel["_cpu_sig"] is None
 
 
 def test_gpu_slots_fold_only_once_a_sample_says_there_is_no_gpu() -> None:
@@ -1097,7 +634,6 @@ def _cpu_only_payload(window_len: int = 20) -> dict:
         "gpu_available": False,
         "rollups": {
             "cpu": {"now": 38.0, "p50": 42.0, "p95": 60.0},
-            "gpu_power": {"now": None, "p50": None, "limit": None},
             "gpus": [],
             "ctx": {"gpu_count": 0},
         },
@@ -1107,7 +643,6 @@ def _cpu_only_payload(window_len: int = 20) -> dict:
                 "2026-08-21T10:00:58+00:00",
             ],
             "cpu": [46.0, 38.0],
-            "gpu_power": [],
         },
     }
 
@@ -1132,16 +667,8 @@ def test_a_cpu_only_card_shows_what_exists_and_no_absence() -> None:
     assert panel["gpu_layout"] == "cpu_only"
     for key in ("util", "mem"):
         assert _display(panel["tile_els"][key]) == "none", key
-    # The placeholder that reserved 150 px leaves the layout with the
-    # chart, the heading and the rows.
-    for key in (
-        "power_head",
-        "power_chart",
-        "power_placeholder",
-        "rows",
-        "rows_placeholder",
-    ):
-        assert _display(panel[key]) == "none", key
+    assert _display(panel["gpu_container"]) == "none"
+    assert not panel["device_summary"].visible
 
     shown = _visible_texts(root)
     joined = " | ".join(shown).lower()
@@ -1203,16 +730,8 @@ def test_a_cpu_only_card_stays_folded_when_its_reads_go_stale(
         assert _display(panel["tile_els"][key]) == "none", key
         # Hidden and cleared, so no absence marker waits inside them.
         assert panel["tiles"][key].content == "", key
-    for key in (
-        "power_head",
-        "power_chart",
-        "power_placeholder",
-        "rows",
-        "rows_placeholder",
-    ):
-        assert _display(panel[key]) == "none", key
-    assert panel["power_placeholder"].text == ""
-    assert panel["rows_placeholder"].text == ""
+    assert _display(panel["gpu_container"]) == "none"
+    assert not panel["device_summary"].visible
     shown = _visible_texts(root)
     assert "gpu" not in " | ".join(shown).lower(), shown
     assert panel["tiles"]["cpu"].content == "n/a"
@@ -1255,32 +774,16 @@ def test_a_cpu_only_card_gets_its_gpu_slots_back_when_one_reports() -> None:
     with ui.element("div"):
         panel = build_system_section()
     update_system_section(panel, as_payload(_cpu_only_payload()))
-    gpu = _cpu_only_payload()
-    gpu["overview"] = replace(
-        gpu["overview"],
-        gpu_util=OverviewMetric(99, (98, 100)),
-        gpu_memory=OverviewMetric(6.3 * GIB, (6.3 * GIB, 5 * GIB), 16.1 * GIB),
-    )
-    gpu["gpu_available"] = True
-    gpu["rollups"] = dict(
-        gpu["rollups"],
-        gpu_power={"now": 66.0, "p50": 66.0, "limit": 70.0},
-        gpus=_gpus(),
-    )
-    gpu["series"] = dict(
-        gpu["series"], gpu_power=[{"gpu_idx": 0, "values": [66.0, 68.0]}]
-    )
-    update_system_section(panel, as_payload(gpu))
+    update_system_section(panel, as_payload(_gpu_payload(_gpus())))
 
     assert panel["gpu_layout"] == "gpu"
     for key in ("util", "mem"):
         assert _display(panel["tile_els"][key]) != "none", key
         assert "<svg" in panel["tiles"][key].content, key
-    assert _display(panel["power_head"]) != "none"
-    assert _display(panel["power_chart"]) == "block"
-    assert _display(panel["rows"]) != "none"
-    assert _display(panel["power_placeholder"]) == "none"
-    assert _display(panel["rows_placeholder"]) == "none"
+    assert _display(panel["gpu_container"]) != "none"
+    assert panel["gpu_chart"].visible
+    assert panel["device_summary"].visible
+    assert not panel["gpu_empty"].visible
 
 
 def _cpu_db(path, cpu_values) -> None:
@@ -1371,22 +874,33 @@ def test_the_cpu_value_is_the_median_of_the_samples_drawn(tmp_path) -> None:
     assert panel["cpu_value_name"].text == "median · last 3 min"
 
 
-def test_power_value_reads_the_reading_and_its_limit() -> None:
-    """The one-GPU heading value: reading / limit, the reading alone, or nothing."""
-    assert power_value_text(66.4, 70.0) == "66 / 70 W"
-    assert power_value_text(66.0, None) == "66 W"
-    # No reading is left blank rather than printed as 0 W.
-    assert power_value_text(None, 70.0) == ""
-
-
 def _gpu_payload(gpus: list) -> dict:
-    """A GPU payload carrying exactly these rows, with one power series each."""
+    device = GpuDeviceMetrics(
+        gpu_idx=0,
+        utilization=OverviewMetric(50, (100, 0)),
+        memory=OverviewMetric(3 * GIB, (2 * GIB, 3 * GIB), 16 * GIB),
+        power=OverviewMetric(67, (66, 68)),
+        temperature=OverviewMetric(60, (60, 55)),
+    )
+    host = OverviewMetric(None, (None, None))
     return {
+        "overview": SystemOverview(
+            window_s=60,
+            timestamps=(1000, 1002),
+            gpu_util=device.utilization,
+            gpu_memory=device.memory,
+            gpu_power=device.power,
+            gpu_temperature=device.temperature,
+            cpu=host,
+            ram=host,
+        ),
+        "gpu_devices": tuple(
+            replace(device, gpu_idx=g["gpu_idx"]) for g in gpus
+        ),
         "window_len": 2,
         "gpu_available": True,
         "rollups": {
             "cpu": {"now": 9.0, "p50": 8.0},
-            "gpu_power": {"now": 66.0, "p50": 66.0, "limit": 70.0},
             "gpus": gpus,
         },
         "series": {
@@ -1395,14 +909,11 @@ def _gpu_payload(gpus: list) -> dict:
                 "2026-08-21T10:03:20+00:00",
             ],
             "cpu": [8.0, 9.0],
-            "gpu_power": [
-                {"gpu_idx": g["gpu_idx"], "values": [66.0, 68.0]} for g in gpus
-            ],
         },
     }
 
 
-def test_one_gpu_retains_temperature_in_gpu_details() -> None:
+def test_one_gpu_keeps_the_cards_and_chart_without_a_device_summary() -> None:
     from nicegui import ui
 
     from traceml_ai.aggregator.display_drivers.nicegui_sections.system_section import (  # noqa: E501
@@ -1414,214 +925,153 @@ def test_one_gpu_retains_temperature_in_gpu_details() -> None:
         panel = build_system_section()
     update_system_section(panel, as_payload(_gpu_payload(_gpus()[:1])))
 
-    assert _display(panel["rows"]) != "none"
-    assert "temp °C" in panel["rows_html"].content
+    assert not panel["device_summary"].visible
+    assert "60" in panel["gpu_readings"]["temp"].content
     assert panel["points"]["mem"].text == "GPU memory used"
-    assert _display(panel["power_chart"]) == "block"
-    assert panel["power_value"].text == "66 / 70 W"
+    assert "Average per GPU" not in panel["gpu_readings"]["util"].content
+    assert len(panel["gpu_chart"].options["series"]) == 1
 
 
-def test_several_gpus_keep_their_rows_and_no_single_value() -> None:
-    """The rows return when a second GPU reports, and carry the readings."""
+@pytest.mark.parametrize(
+    "key,title,unit,values",
+    [
+        ("util", "GPU utilization", "%", [100, 0]),
+        ("mem", "GPU memory", "GiB", [2, 3]),
+        ("power", "GPU power", "W", [66, 68]),
+        ("temp", "Temperature", "°C", [60, 55]),
+    ],
+)
+def test_gpu_selection_updates_the_same_chart(key, title, unit, values):
     from nicegui import ui
 
-    from traceml_ai.aggregator.display_drivers.nicegui_sections.system_section import (  # noqa: E501
+    from traceml_ai.aggregator.display_drivers.nicegui_sections.system_section import (
         build_system_section,
         update_system_section,
     )
 
     with ui.element("div"):
         panel = build_system_section()
-    update_system_section(panel, as_payload(_gpu_payload(_gpus()[:1])))
+    chart = panel["gpu_chart"]
     update_system_section(panel, as_payload(_gpu_payload(_gpus())))
+    summary = panel["device_summary"].content
+    _select_gpu_metric(panel, key)
 
-    assert _display(panel["rows"]) != "none"
-    assert panel["power_value"].text == ""
+    assert panel["device_summary"].content == summary
+    assert panel["gpu_title"].text == title
+    assert panel["gpu_cards"][key].props["aria-pressed"] == "true"
+    assert "Average per GPU" in panel["gpu_readings"]["util"].content
+    assert "Peak" in panel["gpu_readings"]["mem"].content
+    assert panel["gpu_limit"].text == (
+        "70 W limit per GPU" if key == "power" else ""
+    )
+    assert chart.options["xAxis"]["min"] == -60
+    assert unit in chart.options["tooltip"][":valueFormatter"]
+    lines = chart.options["series"]
+    assert [line["name"] for line in lines] == ["GPU 0", "GPU 1"]
+    assert lines[0]["data"] == [[-2, values[0]], [0, values[1]]]
+    assert lines[1]["lineStyle"]["color"] == gpu_color(1)
 
 
-def test_a_one_gpu_card_that_goes_waiting_drops_its_power_value() -> None:
-    """A held-over reading must not sit beside 'waiting for data'."""
+def test_gpu_chart_tracks_devices_even_when_the_overview_is_unchanged():
     from nicegui import ui
 
-    from traceml_ai.aggregator.display_drivers.nicegui_sections.system_section import (  # noqa: E501
+    from traceml_ai.aggregator.display_drivers.nicegui_sections.system_section import (
         build_system_section,
         update_system_section,
     )
 
     with ui.element("div"):
         panel = build_system_section()
-    update_system_section(panel, as_payload(_gpu_payload(_gpus()[:1])))
-    empty = {"window_len": 0, "gpu_available": False, "rollups": {}}
-    update_system_section(panel, as_payload(empty))
-
-    assert panel["gpu_layout"] == "waiting"
-    assert panel["power_value"].text == ""
-    assert panel["power_label_tip"].text == ""
-
-
-def test_one_gpu_power_heading_leaves_the_limit_to_the_value() -> None:
-    """With one GPU there is no 'per GPU', and the value carries the limit.
-
-    The heading returns to its per-GPU form when a second GPU reports.
-    """
-    from nicegui import ui
-
-    from traceml_ai.aggregator.display_drivers.nicegui_sections.system_section import (  # noqa: E501
-        build_system_section,
-        update_system_section,
+    data = as_payload(_gpu_payload(_gpus()))
+    first, second = data.gpu_devices
+    missing = OverviewMetric(None, (None, None))
+    gap = replace(first, power=OverviewMetric(66, (66, None)))
+    quiet = replace(second, power=missing)
+    partial = replace(
+        data,
+        overview=replace(data.overview, gpu_power=gap.power),
+        gpu_devices=(gap, quiet),
     )
+    update_system_section(panel, partial)
+    _select_gpu_metric(panel, "power")
+    chart = panel["gpu_chart"]
+    line = chart.options["series"][0]
+    assert line["data"] == [[-2, 66], [0, None]]
+    assert line["showSymbol"]
+    summary = panel["device_summary"]
+    assert summary.content.index("66 W") < summary.content.index("n/a")
 
-    with ui.element("div"):
-        panel = build_system_section()
-    tip = panel["power_label_tip"]
-    element_count = len(tip.client.elements)
-    update_system_section(panel, as_payload(_gpu_payload(_gpus()[:1])))
-    assert panel["power_label"].text == "gpu power · last 3 min"
-    assert panel["power_value"].text == "66 / 70 W"
-    assert "for the GPU" in tip.text
-
-    update_system_section(panel, as_payload(_gpu_payload(_gpus())))
-    assert "for each GPU" in tip.text
-    assert len(tip.client.elements) == element_count
-    assert panel["power_label"].text == (
-        "gpu power · per GPU vs 70 W limit · last 3 min"
-    )
-
-
-def _two_gpu_payload(*, rows_over: bool) -> dict:
-    return {
-        "window_len": 2,
-        "gpu_available": True,
-        "rollups": {
-            "cpu": {"now": 9.0, "p50": 8.0, "p95": 12.0},
-            "gpu_delta": {"now": 0.0, "p95": 5.0},
-            "rows_over": rows_over,
-            "util_range": (20.0, 30.0),
-            "gpu_power": {"now": 68.0, "p50": 67.0, "limit": 70.0},
-            "gpus": _gpus(),
-            "ctx": {"gpu_count": 2},
-        },
-        "series": {
-            "x_time": [
-                "2026-08-21T10:00:00+00:00",
-                "2026-08-21T10:03:20+00:00",
-            ],
-            "cpu": [8.0, 9.0],
-            "gpu_power": [
-                {"gpu_idx": 0, "values": [66.0, 68.0]},
-                {"gpu_idx": 1, "values": [33.0, 33.0]},
-            ],
-        },
-    }
-
-
-def test_section_hint_reads_like_the_gpu_details_header() -> None:
-    from traceml_ai.aggregator.display_drivers.nicegui_sections.system_section import (  # noqa: E501
-        section_hint,
-    )
-
-    assert section_hint(False) == "click to open"
-    assert section_hint(True) == "click to close"
-
-
-def test_cpu_and_power_start_closed_and_open_independently() -> None:
-    """Three sections at one level: each opens and closes on its own."""
-    from nicegui import ui
-
-    from traceml_ai.aggregator.display_drivers.nicegui_sections.system_section import (  # noqa: E501
-        build_system_section,
-        update_system_section,
-    )
-
-    with ui.element("div"):
-        panel = build_system_section()
-    update_system_section(panel, as_payload(_two_gpu_payload(rows_over=False)))
-
-    assert panel["cpu"].value is False
-    assert panel["power"].value is False
-    assert panel["rows"].value is False  # GPU details keeps its default
-    assert panel["cpu_hint"].text == "click to open"
-    assert panel["power_hint"].text == "click to open"
-
-    # Opening CPU leaves the other two as they were.
-    panel["cpu"].value = True
-    assert panel["cpu_hint"].text == "click to close"
-    assert panel["power"].value is False
-    assert panel["power_hint"].text == "click to open"
-    assert panel["rows"].value is False
-
-    # Several sections can be open at once, and a tick doesn't close them.
-    panel["power"].value = True
-    update_system_section(panel, as_payload(_two_gpu_payload(rows_over=False)))
-    assert panel["cpu"].value is True
-    assert panel["power"].value is True
-    assert panel["power_hint"].text == "click to close"
-
-    panel["cpu"].value = False
-    assert panel["cpu_hint"].text == "click to open"
-    assert panel["power"].value is True
-
-
-def test_gpu_details_header_follows_a_click_without_waiting_for_a_tick() -> (
-    None
-):
-    from nicegui import ui
-
-    from traceml_ai.aggregator.display_drivers.nicegui_sections.system_section import (  # noqa: E501
-        build_system_section,
-        update_system_section,
-    )
-
-    with ui.element("div"):
-        panel = build_system_section()
-    update_system_section(panel, as_payload(_two_gpu_payload(rows_over=False)))
-    assert panel["rows_hint"].text == "2 GPUs · util 20 to 30% · click to open"
-
-    panel["rows"].value = True
-    assert (
-        panel["rows_hint"].text == "2 GPUs · util 20 to 30% · click to close"
-    )
-
-    # The spread crossing the bar still opens it on its own.
-    with ui.element("div"):
-        spread = build_system_section()
-    update_system_section(spread, as_payload(_two_gpu_payload(rows_over=True)))
-    assert spread["rows"].value is True
-    assert spread["cpu"].value is False
-    assert spread["power"].value is False
-
-
-def test_a_cpu_only_card_keeps_cpu_and_drops_the_power_section() -> None:
-    from nicegui import ui
-
-    from traceml_ai.aggregator.display_drivers.nicegui_sections.system_section import (  # noqa: E501
-        build_system_section,
-        update_system_section,
-    )
-
-    with ui.element("div"):
-        panel = build_system_section()
+    swapped = (replace(first, power=missing), replace(second, power=gap.power))
+    update_system_section(panel, replace(partial, gpu_devices=swapped))
+    assert chart.options["series"][1]["data"] == [[-2, 66], [0, None]]
+    assert summary.content.index("n/a") < summary.content.index("66 W")
     update_system_section(
         panel,
-        as_payload(
-            {
-                "window_len": 1,
-                "gpu_available": False,
-                "rollups": {
-                    "cpu": {"now": 3.0, "p50": 3.0},
-                    "gpu_power": {"now": None, "p50": None, "limit": None},
-                    "gpus": [],
-                },
-                "series": {
-                    "x_time": ["2026-08-21T10:00:00+00:00"],
-                    "cpu": [3.0],
-                    "gpu_power": [],
-                },
-            }
+        replace(
+            data,
+            overview=replace(data.overview, gpu_power=missing),
+            gpu_devices=(swapped[0], quiet),
         ),
     )
-    assert panel["gpu_layout"] == "cpu_only"
-    assert _display(panel["cpu"]) != "none"
-    assert _display(panel["power"]) == "none"
-    assert _display(panel["rows"]) == "none"
+    assert panel["gpu_readings"]["power"].content == "n/a"
+    assert not chart.visible and panel["gpu_empty"].text == "Not reported"
+    assert chart.options["series"] == []
+    update_system_section(panel, data)
+    assert chart.visible and not panel["gpu_empty"].visible
+    assert panel["gpu_metric"] == "power"
+
+
+def test_device_summary_uses_window_values_and_chart_colors() -> None:
+    from nicegui import ui
+
+    from traceml_ai.aggregator.display_drivers.nicegui_sections.system_section import (
+        build_system_section,
+        update_system_section,
+    )
+
+    with ui.element("div"):
+        panel = build_system_section()
+    data = as_payload(_gpu_payload(_gpus()))
+    first, second = data.gpu_devices
+    idle = replace(
+        second,
+        gpu_idx=3,
+        utilization=OverviewMetric(0, (0, 0)),
+        memory=OverviewMetric(0.03 * GIB, (0, 0.03 * GIB)),
+    )
+    update_system_section(panel, replace(data, gpu_devices=(first, idle)))
+
+    summary = panel["device_summary"]
+    assert summary.visible
+    assert gpu_color(0) in summary.content and gpu_color(3) in summary.content
+    assert re.findall(r"<td>(.*?)</td>", summary.content) == [
+        "50.0%",
+        "3.0 GiB",
+        "67 W",
+        "60 °C",
+        "0.0%",
+        "0.03 GiB",
+        "67 W",
+        "60 °C",
+    ]
+
+    update_system_section(panel, as_payload(_gpu_payload(_gpus()[:1])))
+    assert not summary.visible and not summary.content
+
+
+def test_cpu_hint_follows_the_expansion_across_updates() -> None:
+    from nicegui import ui
+
+    from traceml_ai.aggregator.display_drivers.nicegui_sections.system_section import (
+        build_system_section,
+        update_system_section,
+    )
+
+    with ui.element("div"):
+        panel = build_system_section()
+    assert panel["cpu"].value is False
     assert panel["cpu_hint"].text == "click to open"
+    panel["cpu"].value = True
+    assert panel["cpu_hint"].text == "click to close"
+    update_system_section(panel, as_payload(_gpu_payload(_gpus())))
+    assert panel["cpu"].value is True

@@ -201,8 +201,8 @@ traceml run train.py --mode=dashboard
 ```
 
 The dashboard opens on **Overview** with diagnostics, step timing, system
-cards and step memory for GPU runs. Switch to **Resources** for host and
-process details. The run header stays visible on both tabs.
+cards and step memory for GPU runs. Switch to **Resources** for GPU, host
+and process details. The run header stays visible on both tabs.
 
 Multi-node runs default to summary mode. Use telemetry mode to export
 measurements without local analysis.
@@ -231,9 +231,18 @@ jobs on the host.
 The GPU memory card shows the capacity of the device that recorded the
 peak. CPU-only hosts show CPU usage and RAM usage.
 
-On **Resources**, expand **System details** sections for CPU history, GPU
-power and per-device readings. The trainer panel shows CPU and memory
-usage by training process.
+Under **Resources → GPUs**, select a card to plot one line per GPU over
+the last 60 seconds. Utilization and power show the average across reporting
+GPUs at each sample, averaged over time. Memory and temperature show the
+highest reading on any GPU in that window. Gaps indicate missing readings.
+
+With multiple GPUs, **Device summary** shows average utilization, peak
+memory, average power and peak temperature for each GPU over the same
+60 seconds. Selecting a card changes only the chart.
+
+Select **Host system** for CPU history or **Trainer process** for CPU
+and memory usage by training process. On CPU-only hosts, **Resources**
+opens on **Host system** and hides **GPUs**.
 
 `traceml watch` provides system and process visibility without training-step
 measurements or a performance verdict. To diagnose step timing, use `run`

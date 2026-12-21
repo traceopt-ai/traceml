@@ -4,25 +4,12 @@
 # you may not use this file except in compliance with the License.
 # SPDX-License-Identifier: Apache-2.0
 
-"""The contract between System compute and the System card.
-
-The payload was four keys, two of which were `Dict[str, Any]`. Everything
-inside them was reachable only by string, so the card asked questions like
-"is `mem_total` missing?" to work out facts the compute layer already knew,
-and answered some of them differently. Naming the fields is what stops
-that: a question with one answer has one place to ask it.
-
-These types are the whole contract. There is no ``to_dict`` alongside
-them: a second rendering of the same payload is a second place for the
-shape to drift, and the card, the driver and the tests all read the types.
-``from_dict`` remains because the compute layer still assembles mappings
-internally, and adapting them in one place is what keeps that private.
-"""
+"""System dashboard data shared by Overview and Resources."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Optional, Tuple
 
 from traceml_ai.renderers.shared.run_series import SeriesMode
 
@@ -42,40 +29,10 @@ class Stat:
 
 
 @dataclass(frozen=True)
-class PowerStat:
-    """Board power, always the busiest GPU rather than a sum.
-
-    ``floor`` is the lowest reading over the whole run when that history
-    was aggregated, and over the recent window when it was not.
-    """
-
-    now: Optional[float] = None
-    p50: Optional[float] = None
-    limit: Optional[float] = None
-    floor: Optional[float] = None
-
-
-@dataclass(frozen=True)
 class GpuRow:
-    """One GPU's newest values, or its slot with nothing in it.
-
-    A GPU that vanishes from the newest tick keeps its row with ``None``
-    values rather than disappearing, so the row count never silently
-    drops.
-
-    ``reported`` is the compute layer's answer to "has this device told us
-    anything", and it is on the row so the card never has to infer it. The
-    card used to infer it, with a different rule, and the two disagreed
-    about a GPU that reported a power limit but no memory total.
-    """
+    """Latest reporting status and board limit for a GPU seen in the window."""
 
     gpu_idx: int
-    util_now: Optional[float] = None
-    util_p50: Optional[float] = None
-    mem_used: Optional[float] = None
-    mem_total: Optional[float] = None
-    temp: Optional[float] = None
-    power: Optional[float] = None
     power_limit: Optional[float] = None
     reported: bool = False
 
@@ -109,13 +66,7 @@ class RunContext:
 
 @dataclass(frozen=True)
 class CpuRunSeries:
-    """Host CPU over the whole run, rolled and decimated to fit a chart.
-
-    Whether this series has earned the whole-run view is NOT asked here.
-    ``ProcessDashboardComputer``'s policy decides it for both charts and
-    the answer travels as ``SystemSeries.cpu_run_mode``. A second copy of
-    that rule on this class is how the card came to hold two of them.
-    """
+    """Host CPU history for the retained view."""
 
     t: Tuple[float, ...] = ()
     avg: Tuple[float, ...] = ()
@@ -126,11 +77,9 @@ class CpuRunSeries:
 
 @dataclass(frozen=True)
 class SystemRollups:
-    """Chart summaries, GPU details and host status."""
+    """CPU statistics, GPU reporting status and host information."""
 
     cpu: Optional[Stat] = None
-    gpu_delta: Optional[Stat] = None
-    gpu_power: Optional[PowerStat] = None
     gpus: Tuple[GpuRow, ...] = ()
     ctx: Optional[RunContext] = None
     status: Optional[str] = None
@@ -138,34 +87,10 @@ class SystemRollups:
     # question from `status`: that one says a READ failed and the numbers
     # are held over, this one says the MACHINE went quiet.
     node_liveness: Optional[NodeLiveness] = None
-    # GPUs whose utilisation puts them in the smaller group. Decided here
-    # rather than in the card, which is where a rule that selects entities
-    # by a derived threshold belongs.
-    odd_gpus: Tuple[int, ...] = ()
-    # The lowest and highest representative utilisation, or None. Named so
-    # there is one definition of "the spread across GPUs" rather than this
-    # one and gpu_delta both living unnamed on the same card.
-    util_range: Optional[Tuple[float, float]] = None
-    # Whether the spread has earned opening the per-GPU rows. A threshold
-    # against a measurement is a severity call, so it is decided here.
-    rows_over: bool = False
 
     @property
     def gpus_unreported(self) -> bool:
-        """Whether every GPU present is represented by an unavailable row.
-
-        Current sampling failures contain unavailable values; older traces
-        may contain all-zero placeholders. Both represent absence rather
-        than a GPU sitting at zero, so the card must not draw either as a
-        measurement.
-
-        Reads the computer's ``reported`` flag rather than re-deriving the
-        answer. The card used to test whether ``mem_total`` and ``power``
-        were both absent, a stricter rule than the computer's (``mem_total``
-        or ``power_limit_w`` present), so the two disagreed about a GPU
-        carrying a power limit and no memory total. This is the only place
-        the question is answered.
-        """
+        """True when the host has GPUs but none reported in the latest sample."""
         return bool(self.gpus) and not any(g.reported for g in self.gpus)
 
     @classmethod
@@ -174,33 +99,11 @@ class SystemRollups:
         if not raw:
             return cls()
 
-        def stat(key: str) -> Optional[Stat]:
-            block = raw.get(key)
-            if not block:
-                return None
-            return Stat(
-                now=block.get("now"),
-                p50=block.get("p50"),
-                p95=block.get("p95"),
-            )
-
-        power = raw.get("gpu_power") or None
-        ctx = raw.get("ctx") or None
-        span = raw.get("util_range")
+        cpu = raw.get("cpu")
+        ctx = raw.get("ctx")
         return cls(
-            cpu=stat("cpu"),
-            gpu_delta=stat("gpu_delta"),
-            gpu_power=(
-                PowerStat(
-                    now=power.get("now"),
-                    p50=power.get("p50"),
-                    limit=power.get("limit"),
-                    floor=power.get("floor"),
-                )
-                if power
-                else None
-            ),
-            gpus=gpu_rows_from_dicts(raw.get("gpus") or []),
+            cpu=Stat(**cpu) if cpu else None,
+            gpus=tuple(GpuRow(**row) for row in raw.get("gpus") or ()),
             ctx=(
                 RunContext(
                     world_size=int(ctx.get("world_size") or 0),
@@ -220,29 +123,17 @@ class SystemRollups:
                 if (live := raw.get("node_liveness"))
                 else None
             ),
-            odd_gpus=tuple(raw.get("odd_gpus") or ()),
-            util_range=(tuple(span) if span else None),
-            rows_over=bool(raw.get("rows_over")),
         )
 
 
 @dataclass(frozen=True)
 class SystemSeries:
-    """The lines the card draws, over the window and over the run."""
+    """Recent and retained CPU series for the Host system tab."""
 
     x_time: Tuple[str, ...] = ()
     cpu: Tuple[Optional[float], ...] = ()
-    # Per-GPU power over the window: one entry per device, each
-    # {"gpu_idx", "values"}. Not a flat series, which is what the
-    # annotation used to claim.
-    gpu_power: Tuple[Dict[str, Any], ...] = ()
     cpu_run: CpuRunSeries = field(default_factory=CpuRunSeries)
-    gpu_power_run: Tuple[Dict[str, Any], ...] = ()
-    # Which view each chart is in. Both answered by one rule in the
-    # compute layer; the card used to answer them itself with two
-    # different rules and its charts could disagree.
     cpu_run_mode: SeriesMode = "recent"
-    power_run_mode: SeriesMode = "recent"
 
     @classmethod
     def from_dict(cls, raw: Dict[str, Any]) -> "SystemSeries":
@@ -251,7 +142,6 @@ class SystemSeries:
         return cls(
             x_time=tuple(raw.get("x_time") or ()),
             cpu=tuple(raw.get("cpu") or ()),
-            gpu_power=tuple(raw.get("gpu_power") or ()),
             cpu_run=CpuRunSeries(
                 t=tuple(run.get("t") or ()),
                 avg=tuple(run.get("avg") or ()),
@@ -259,9 +149,7 @@ class SystemSeries:
                 span_s=float(run.get("span_s") or 0.0),
                 window_s=float(run.get("window_s") or 0.0),
             ),
-            gpu_power_run=tuple(raw.get("gpu_power_run") or ()),
             cpu_run_mode=_mode(raw.get("cpu_run_mode")),
-            power_run_mode=_mode(raw.get("power_run_mode")),
         )
 
 
@@ -275,6 +163,17 @@ class OverviewMetric:
 
 
 @dataclass(frozen=True)
+class GpuDeviceMetrics:
+    """One GPU's readings aligned with SystemOverview.timestamps."""
+
+    gpu_idx: int
+    utilization: OverviewMetric
+    memory: OverviewMetric
+    power: OverviewMetric
+    temperature: OverviewMetric
+
+
+@dataclass(frozen=True)
 class SystemOverview:
     """One point per host sample on a shared time axis in seconds."""
 
@@ -284,6 +183,8 @@ class SystemOverview:
     gpu_memory: OverviewMetric
     cpu: OverviewMetric
     ram: OverviewMetric
+    gpu_power: Optional[OverviewMetric] = None
+    gpu_temperature: Optional[OverviewMetric] = None
 
 
 @dataclass(frozen=True)
@@ -295,12 +196,13 @@ class SystemDashboardPayload:
     rollups: SystemRollups = field(default_factory=SystemRollups)
     series: SystemSeries = field(default_factory=SystemSeries)
     overview: Optional[SystemOverview] = None
+    gpu_devices: Tuple[GpuDeviceMetrics, ...] = ()
 
 
 __all__ = [
     "CpuRunSeries",
+    "GpuDeviceMetrics",
     "GpuRow",
-    "PowerStat",
     "RunContext",
     "Stat",
     "NodeLiveness",
@@ -310,21 +212,3 @@ __all__ = [
     "SystemRollups",
     "SystemSeries",
 ]
-
-
-def gpu_rows_from_dicts(rows: List[Dict[str, Any]]) -> Tuple[GpuRow, ...]:
-    """Adapt the compute layer's row dicts while it still emits them."""
-    return tuple(
-        GpuRow(
-            gpu_idx=int(r.get("gpu_idx", 0)),
-            util_now=r.get("util_now"),
-            util_p50=r.get("util_p50"),
-            mem_used=r.get("mem_used"),
-            mem_total=r.get("mem_total"),
-            temp=r.get("temp"),
-            power=r.get("power"),
-            power_limit=r.get("power_limit"),
-            reported=bool(r.get("reported", False)),
-        )
-        for r in rows
-    )

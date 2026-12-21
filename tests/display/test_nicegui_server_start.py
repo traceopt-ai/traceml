@@ -138,6 +138,7 @@ _SECTION_TITLES = [
     "Step time",
     "System",
     "Step memory",
+    "GPU utilization",
     "Trainer process",
 ]
 

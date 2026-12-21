@@ -71,10 +71,19 @@ _HEADER_CSS = """
 .tml-nav .q-tab--active{color:#172338;}
 .tml-nav .q-tab--active .q-tab__icon,.tml-nav .q-tab__indicator{color:#f57818;}
 .tml-nav .q-tab__indicator{height:3px; border-radius:3px 3px 0 0;}
-.tml-views{background:transparent;}
+.tml-views,.tml-resource-views{background:transparent;}
 .tml-views .tml-wrap{gap:16px; padding-bottom:22px;}
-.tml-resource-pair{gap:16px;}
-.tml-resource-pair>div{flex:1 1 300px; min-width:0;}
+.tml-resource-tabs{align-self:flex-start; max-width:100%; background:#edf1f6; padding:3px; border-radius:9px;}
+.tml-resource-tabs .q-tab{min-height:32px; padding:0 14px; border-radius:6px; color:#53617a; opacity:1;}
+.tml-resource-tabs .q-tab__label{font-size:var(--text-sm);}
+.tml-resource-tabs .q-tab--active{background:white; color:var(--ink); box-shadow:0 1px 3px #16233914;}
+.tml-resource-tabs .q-tab__indicator{display:none;}
+.tml-resource-views .q-tab-panel{padding:0;}
+.tml-system-details{width:100%; padding:18px 20px; overflow:hidden;}
+@media(max-width:440px){
+  .tml-resource-tabs .q-tab{padding:0 7px;}
+  .tml-resource-tabs .q-tab__label{font-size:var(--text-xs);}
+}
 .tml-action{min-height:38px; padding:0 14px; gap:12px; color:#172338; border:1px solid #d6dee8;
   border-radius:8px; background:white; box-shadow:0 1px 2px #14284609; font-weight:500;}
 .tml-action:hover{border-color:#b9c7dd; box-shadow:0 2px 6px #1428460e;}
@@ -271,6 +280,44 @@ _SYSTEM_CSS = """
 .tml-reading .kval{flex-shrink:0; max-width:calc(100% - 50px); font-size:29px; margin:0; letter-spacing:-.045em;}
 .tml-reading .kunit{font-size:16px; margin-left:5px; color:#60728f;}
 .tml-trend{color:var(--trace); width:40%; min-width:0; height:46px; overflow:visible;}
+.tml-gpu-view{width:100%; min-width:0; padding:2px;}
+.tml-gpu-view>.tml-system-head{margin-top:0;}
+.tml-gpu-view .tml-system-window{margin-left:auto;}
+.tml-gpu-card{display:flex; flex-direction:column; cursor:pointer; text-align:left; font:inherit; color:var(--ink);}
+.tml-gpu-card:hover{border-color:var(--trace);}
+.tml-gpu-card[aria-pressed="true"]{border-color:var(--trace); box-shadow:0 0 0 1px var(--trace);}
+.tml-gpu-card:focus-visible{outline:2px solid var(--trace); outline-offset:2px;}
+.tml-gpu-card .kval .cmeta{font-weight:400; letter-spacing:normal; margin-top:6px; line-height:1.3;}
+.tml-gpu-view .tml-system-details{margin-top:18px;}
+.tml-gpu-chart{width:100%; height:218px; overflow:hidden;}
+.tml-gpu-empty{display:grid; place-items:center;}
+.tml-gpu-legend{display:flex; flex-wrap:wrap; justify-content:center; gap:6px 18px; color:#51637e; font-size:var(--text-sm);}
+.tml-gpu-legend:not(:empty){margin-top:12px;}
+.tml-gpu-legend span{display:flex; align-items:center; gap:6px;}
+.tml-gpu-legend span::before,.tml-device-summary tbody th::before{content:""; display:inline-block; background:var(--trace); width:9px; height:9px; border-radius:50%;}
+.tml-device-summary{margin-top:18px; overflow-x:auto; padding-bottom:6px;}
+.tml-device-summary table{width:100%; border-collapse:collapse; text-align:right; font-size:var(--text-base); font-variant-numeric:tabular-nums;}
+.tml-device-summary caption{text-align:left; padding:16px 20px 14px;}
+.tml-device-summary :is(th,td){padding:11px 15px; border-top:1px solid #e6ebf2; white-space:nowrap;}
+.tml-device-summary th{font-weight:550; text-align:inherit;}
+.tml-device-summary thead{background:#f8fafd; font-size:var(--text-sm); color:#53647c;}
+.tml-device-summary th:first-child{text-align:left; padding-left:20px;}
+.tml-device-summary :is(th,td):last-child{padding-right:20px;}
+.tml-device-summary tbody th::before{margin-right:7px;}
+.tml-device-summary tbody tr:hover{background:#f6f9fd;}
+@media(max-width:680px){
+  .tml-device-summary th span{display:none;}
+  .tml-device-summary :is(th,td){padding:10px 4px; font-size:var(--text-xs);}
+  .tml-device-summary th{white-space:normal; line-height:1.25;}
+  .tml-device-summary th:first-child{padding-left:12px;}
+  .tml-device-summary :is(th,td):last-child{padding-right:12px;}
+  .tml-device-summary tbody th::before{width:7px; height:7px; margin-right:5px;}
+}
+@media(max-width:380px){
+  .tml-device-summary :is(th,td){font-size:11px; padding-inline:2px;}
+  .tml-device-summary th:first-child{padding-left:8px;}
+  .tml-device-summary :is(th,td):last-child{padding-right:8px;}
+}
 @media(max-width:960px){.tml-system-grid{grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px;}}
 @media(max-width:1120px){.tml-resource{padding:13px 12px;}}
 @container(max-width:210px){
@@ -283,6 +330,10 @@ _SYSTEM_CSS = """
   .tml-reading{flex-direction:column; align-items:stretch; margin-top:8px;}
   .tml-reading .kval{max-width:100%;}
   .tml-trend{width:100%; height:34px;}
+}
+@container(max-width:136px){
+  .tml-gpu-card .kval{font-size:22px;}
+  .tml-gpu-card .kunit{font-size:12px;}
 }
 """
 
@@ -319,7 +370,7 @@ body{{
 @keyframes tml-rise{{from{{opacity:0;transform:translateY(18px);}}to{{opacity:1;transform:none;}}}}
 .reveal{{animation:tml-rise .7s cubic-bezier(.2,.7,.2,1) both;}}
 .d1{{animation-delay:.07s;}} .d2{{animation-delay:.13s;}} .d3{{animation-delay:.19s;}} .d4{{animation-delay:.25s;}}
-.ctitle,.tml-detail-title{{font-family:var(--sans); font-weight:600; font-size:var(--text-lg); color:var(--ink);}}
+.ctitle{{font-family:var(--sans); font-weight:600; font-size:var(--text-lg); color:var(--ink);}}
 .cmeta{{font-family:var(--sans); font-size:var(--text-sm); color:var(--muted);}}
 {_TIMING_CSS}
 /* KPI tiles */
@@ -343,13 +394,11 @@ body{{
 /* Allow a break before the unit but keep totals such as "/ 141 GiB" together. */
 .kunit{{display:inline-block; font-size:var(--text-sm); letter-spacing:normal; white-space:nowrap; color:var(--muted); font-weight:500; margin-left:2px;}}
 .ksub{{font-family:var(--sans); font-size:var(--text-xs); color:var(--muted); margin-top:2px; min-height:13px;}}
-/* System block: estimator labels, per-GPU rows, disclosure header */
+/* Host labels, trainer process rows and collapsible headers */
 .estlabel{{font-family:var(--sans); font-size:var(--text-xs); letter-spacing:.06em; text-transform:uppercase; color:var(--muted);}}
 .tml-gpus{{width:100%; border-collapse:collapse; font-family:var(--sans); font-size:var(--text-sm); color:var(--ink); font-variant-numeric:tabular-nums;}}
 .tml-gpus th{{font-size:var(--text-xs); font-weight:500; text-transform:uppercase; color:var(--muted); text-align:left; padding:5px;}}
 .tml-gpus td{{padding:5px; border-top:1px solid rgba(17,24,39,0.07); white-space:nowrap;}}
-.tml-gpus td.tml-util{{font-weight:700;}}
-.tml-gpus tr.tml-mark td{{background:rgba(255,140,0,0.08);}}
 /* A rank that stopped reporting: kept in the table, dimmed, never coloured as a verdict. */
 .tml-gpus tr.tml-stale td{{color:var(--muted); opacity:.72;}}
 .tml-exp-title{{font-family:var(--sans); font-size:var(--text-sm); font-weight:600; color:var(--ink);}}

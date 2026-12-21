@@ -65,12 +65,27 @@ def _build_overview(cls, shown):
 
 
 def _build_resources(cls, system_slot):
-    with ui.row().classes("w-full items-start tml-resource-pair"):
-        with ui.element("div"):
-            system = build_system_section(system_slot)
-        with ui.element("div"):
+    with (
+        ui.tabs()
+        .classes("tml-resource-tabs")
+        .props('no-caps dense align="left" aria-label="Resources"') as tabs
+    ):
+        gpu_tab = ui.tab("GPUs")
+        ui.tab("Host system")
+        ui.tab("Trainer process")
+
+    with ui.tab_panels(tabs, value="GPUs", animated=False).classes(
+        "w-full tml-resource-views"
+    ):
+        gpu_slot = ui.tab_panel("GPUs")
+        host_slot = ui.tab_panel("Host system")
+        with ui.tab_panel("Trainer process"):
             process = build_process_section()
 
+    system = build_system_section(
+        system_slot, gpu_slot=gpu_slot, host_slot=host_slot
+    )
+    system.update(resource_tabs=tabs, gpu_tab=gpu_tab)
     cls.subscribe_layout(SYSTEM_LAYOUT, system, update_system_section)
     cls.subscribe_layout(PROCESS_LAYOUT, process, update_process_section)
 
