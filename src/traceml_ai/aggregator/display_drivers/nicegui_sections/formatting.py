@@ -22,7 +22,7 @@ from __future__ import annotations
 
 from typing import Any, Optional, Tuple
 
-NA = "n/a"
+NA = "—"
 
 _BYTES_PER_GB = float(1024**3)
 

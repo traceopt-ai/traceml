@@ -35,7 +35,7 @@ GIB = float(1024**3)
 def test_levels_carry_their_denominator() -> None:
     assert format_gb_pair(6.31 * GIB, 16.1 * GIB) == ("6.3", "/ 16.1 GiB")
     assert format_gb_pair(9.0 * GIB, 200.0 * GIB) == ("9.0", "/ 200 GiB")
-    assert format_gb_pair(None, 16.1 * GIB) == ("n/a", "")
+    assert format_gb_pair(None, 16.1 * GIB) == ("—", "")
     # Changed deliberately: sub-gigabyte values keep useful precision.
     assert format_gb_pair(0.47 * GIB, None) == ("0.47", "GiB")
 
@@ -160,7 +160,7 @@ def test_section_builds_and_updates_without_a_browser() -> None:
         payload["overview"], gpu_util=OverviewMetric(None, (None, None))
     )
     update_system_section(panel, as_payload(dict(later, overview=no_util)))
-    assert panel["tiles"]["util"].content == "n/a"
+    assert panel["tiles"]["util"].content == "—"
     assert "6.7" in panel["tiles"]["mem"].content
 
     # An idle GPU still reports. Recovery clears the note on the next tick.
@@ -189,7 +189,7 @@ def test_section_builds_and_updates_without_a_browser() -> None:
     assert panel["gpu_layout"] == "cpu_only"
     for key in ("util", "mem"):
         assert _display(panel["tile_els"][key]) == "none"
-        assert "n/a" not in panel["tiles"][key].content
+        assert "—" not in panel["tiles"][key].content
     assert "25.8" in panel["tiles"]["ram"].content
     assert _display(panel["tile_els"]["ram"]) != "none"
     assert _display(panel["gpu_container"]) == "none"
@@ -222,7 +222,7 @@ def test_a_small_real_reading_is_not_printed_as_zero() -> None:
     # At and above a gigabyte the extra digit is noise, so one decimal.
     assert system_section.format_gb_pair(6.3 * GIB, 16.1 * GIB)[0] == "6.3"
     # Absence remains distinct from every measured value.
-    assert system_section.format_gb_pair(None, 16.1 * GIB)[0] == "n/a"
+    assert system_section.format_gb_pair(None, 16.1 * GIB)[0] == "—"
 
 
 def test_tiles_abstain_when_the_payload_carries_no_measurement() -> None:
@@ -258,12 +258,10 @@ def test_tiles_abstain_when_the_payload_carries_no_measurement() -> None:
 
     update_system_section(panel, as_payload(payload))
 
-    assert all(tile.content == "n/a" for tile in panel["tiles"].values())
+    assert all(tile.content == "—" for tile in panel["tiles"].values())
     assert panel["note"].text == ""
-    # Not "0%", which is what a measured idle host reads, and no "median"
-    # label left standing beside a value that is not there.
     for key in ("cpu", "ram"):
-        assert panel[f"{key}_value"].text == ""
+        assert panel[f"{key}_value"].text == "—"
         assert panel[f"{key}_empty"].text == "Not reported"
         assert not panel[f"{key}_chart"].visible
 
@@ -399,7 +397,7 @@ def test_the_first_tick_waits_and_the_gpu_slots_come_back() -> None:
     assert panel["gpu_empty"].text == "Waiting for data"
     assert not panel["device_summary"].visible
     for key in ("util", "mem"):
-        assert panel["tiles"][key].content == "n/a"
+        assert panel["tiles"][key].content == "—"
         assert _display(panel["tile_els"][key]) != "none"
 
     update_system_section(panel, as_payload(_gpu_payload(_gpus())))
@@ -424,7 +422,7 @@ def test_a_payload_of_the_wrong_type_is_ignored() -> None:
     update_system_section(panel, {"window_len": 2, "rollups": {}})
 
     assert panel["note"].text == "waiting for data"
-    assert panel["tiles"]["ram"].content == "n/a"
+    assert panel["tiles"]["ram"].content == "—"
     assert "gpu_data" not in panel
 
 
@@ -522,7 +520,7 @@ def test_a_cpu_only_card_shows_what_exists_and_no_absence() -> None:
     shown = _visible_texts(root)
     joined = " | ".join(shown).lower()
     assert "gpu" not in joined, shown
-    assert "n/a" not in joined, shown
+    assert "—" not in joined, shown
     # The RAM tile is labelled for what it holds and reads compactly.
     assert "RAM usage" in shown
     assert "8.4/ 25.8 GiB" in shown
@@ -574,8 +572,8 @@ def test_a_cpu_only_card_stays_folded_when_its_reads_go_stale(
     assert not panel["device_summary"].visible
     shown = _visible_texts(root)
     assert "gpu" not in " | ".join(shown).lower(), shown
-    assert panel["tiles"]["cpu"].content == "n/a"
-    assert panel["tiles"]["ram"].content == "n/a"
+    assert panel["tiles"]["cpu"].content == "—"
+    assert panel["tiles"]["ram"].content == "—"
     assert "No fresh system data" in panel["note"].text
     assert panel["host_note"].text == panel["note"].text
     for key in ("cpu", "ram"):
@@ -776,12 +774,12 @@ def test_gpu_chart_tracks_devices_even_when_the_overview_is_unchanged():
     assert line["data"] == [[-2, 66], [0, None]]
     assert line["showSymbol"]
     summary = panel["device_summary"]
-    assert summary.content.index("66 W") < summary.content.index("n/a")
+    assert summary.content.index("66 W") < summary.content.index("—")
 
     swapped = (replace(first, power=missing), replace(second, power=gap.power))
     update_system_section(panel, replace(partial, gpu_devices=swapped))
     assert chart.options["series"][1]["data"] == [[-2, 66], [0, None]]
-    assert summary.content.index("n/a") < summary.content.index("66 W")
+    assert summary.content.index("—") < summary.content.index("66 W")
     update_system_section(
         panel,
         replace(
@@ -790,7 +788,7 @@ def test_gpu_chart_tracks_devices_even_when_the_overview_is_unchanged():
             gpu_devices=(swapped[0], quiet),
         ),
     )
-    assert panel["gpu_readings"]["power"].content == "n/a"
+    assert panel["gpu_readings"]["power"].content == "—"
     assert not chart.visible and panel["gpu_empty"].text == "Not reported"
     assert chart.options["series"] == []
     update_system_section(panel, data)
@@ -831,6 +829,22 @@ def test_device_summary_uses_window_values_and_chart_colors() -> None:
         "67 W",
         "60 °C",
     ]
+
+    missing = OverviewMetric(None, (None, None))
+    silent = tuple(
+        GpuDeviceMetrics(i, missing, missing, missing, missing) for i in (0, 1)
+    )
+    update_system_section(panel, replace(data, gpu_devices=silent))
+    assert not summary.visible and not summary.content
+
+    # A single measured zero is enough to bring the comparison back.
+    zero = replace(silent[0], utilization=OverviewMetric(0, (0, 0)))
+    update_system_section(panel, replace(data, gpu_devices=(zero, silent[1])))
+    assert (
+        summary.visible
+        and "0.0%" in summary.content
+        and "—" in summary.content
+    )
 
     update_system_section(panel, as_payload(_gpu_payload(_gpus()[:1])))
     assert not summary.visible and not summary.content

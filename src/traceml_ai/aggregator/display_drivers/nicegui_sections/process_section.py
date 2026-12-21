@@ -361,8 +361,8 @@ def rows_html(
 
     Each row's CUDA columns come from that rank's least-headroom sample in
     the recent window. Keeping allocated and reserved on the paired sample
-    makes the selected headline row directly verifiable in this table. A
-    CPU-only host has no CUDA columns rather than three of "n/a".
+    makes the selected headline row directly verifiable in this table.
+    CPU-only hosts omit the CUDA columns.
 
     Colour follows the graphs: ranks are not told apart by colour, and the
     rank each graph highlights is marked in that graph's colour.
@@ -561,7 +561,7 @@ def _draw_chart(
         axis["max"] = bounds
         axis["interval"] = bounds / 2.0
     tooltip = element.options["tooltip"]
-    tooltip[":valueFormatter"] = f"v=>(v==null?'-':({hover or formatter})(v))"
+    tooltip[":valueFormatter"] = f"v=>(v==null?'—':({hover or formatter})(v))"
     return formatter, widest
 
 

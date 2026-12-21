@@ -170,7 +170,14 @@ def overview_sparkline(
 
 
 def _device_summary(devices: Sequence[GpuDeviceMetrics]) -> str:
-    """Show the same window as the chart, with all four metrics per GPU."""
+    """Compare GPUs only when the window contains at least one reading."""
+    if len(devices) < 2 or not any(
+        metric.value is not None
+        for gpu in devices
+        for metric in (gpu.utilization, gpu.memory, gpu.power, gpu.temperature)
+    ):
+        return ""
+
     rows = []
     for device in devices:
         idx = device.gpu_idx
@@ -309,7 +316,7 @@ def _build_host_details(panel: Dict[str, Any]) -> None:
                 with ui.element("article").classes("glass tml-system-details"):
                     with ui.element("div").classes("tml-system-head"):
                         ui.label(title).classes("ctitle")
-                        panel[f"{key}_value"] = ui.label("").classes(
+                        panel[f"{key}_value"] = ui.label(NA).classes(
                             "cmeta tml-host-value"
                         )
                     _build_resource_chart(panel, key)
@@ -522,7 +529,7 @@ def _update_system_tiles(
         else:
             tile.content = _metric_content(key, metrics.get(key), timestamps)
 
-    cpu = ram = ""
+    cpu = ram = NA
     if overview and overview.cpu.value is not None:
         cpu = f"{overview.cpu.value:.1f}% avg"
     if overview and overview.ram.value is not None:
@@ -588,10 +595,9 @@ def update_system_section(panel: Dict[str, Any], data: Any) -> None:
 
     _update_system_tiles(panel, data, layout)
     if panel.get("gpu_data") is not data:
-        devices = data.gpu_devices
         summary = panel["device_summary"]
-        show_summary = layout == "gpu" and len(devices) > 1
-        summary.set_visibility(show_summary)
-        summary.content = _device_summary(devices) if show_summary else ""
+        content = _device_summary(data.gpu_devices) if layout == "gpu" else ""
+        summary.content = content
+        summary.set_visibility(bool(content))
         panel["gpu_data"] = data
     _update_gpu_chart(panel)

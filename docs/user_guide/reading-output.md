@@ -238,7 +238,9 @@ highest reading on any GPU in that window. Gaps indicate missing readings.
 
 With multiple GPUs, **Device summary** shows average utilization, peak
 memory, average power and peak temperature for each GPU over the same
-60 seconds. Selecting a card changes only the chart.
+60 seconds. Selecting a card changes only the chart. The dashboard shows
+a dash (—) for missing values and hides the table if no GPU reported any
+of the four metrics during that window.
 
 **Host system** shows average CPU usage and peak RAM usage over the same
 60 seconds as **Overview** and **GPUs**. Each chart plots individual samples

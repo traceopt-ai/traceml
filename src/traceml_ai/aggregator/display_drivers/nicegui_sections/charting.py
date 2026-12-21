@@ -327,7 +327,8 @@ _AXIS = "rgba(17,24,39,0.14)"
 _TXT = "#9aa3af"
 RESOURCE_AXIS_LABEL = {
     "color": "#60728f",
-    "fontFamily": "Geist Mono",
+    # Keep label widths stable if ECharts measures before Geist Mono loads.
+    "fontFamily": "Geist Mono, monospace",
     "fontSize": 11,
 }
 
@@ -405,7 +406,7 @@ def _tooltip(unit: str) -> Dict[str, Any]:
                 ":formatter": _SPAN_POINTER_LABEL,
             },
         },
-        ":valueFormatter": f"v=>(v==null?'-':Math.round(v)+'{unit}')",
+        ":valueFormatter": f"v=>(v==null?'—':Math.round(v)+'{unit}')",
     }
 
 
@@ -421,37 +422,6 @@ def line_series(
         "lineStyle": {"width": width, "color": col},
         "itemStyle": {"color": col},
         "data": data,
-    }
-
-
-def mark_lines(entries: List[Any]) -> Dict[str, Any]:
-    """Several horizontal reference lines on one series.
-
-    Each entry is (y, label, colour, position); ECharts takes them as
-    markLine data with per-item style, so one series can carry a limit and
-    a floor. Give two lines different positions: a label anchored at the
-    same end as its neighbour collides with it, and a long one anchored at
-    the right end is cut off by the card edge.
-    """
-    return {
-        "silent": True,
-        "symbol": "none",
-        "animation": False,
-        "data": [
-            {
-                "yAxis": y,
-                "lineStyle": {"color": col, "type": "dashed", "width": 1},
-                "label": {
-                    "show": True,
-                    "position": pos,
-                    "formatter": label,
-                    "color": col,
-                    "fontFamily": "Geist Mono",
-                    "fontSize": 10,
-                },
-            }
-            for y, label, col, pos in entries
-        ],
     }
 
 
@@ -535,7 +505,6 @@ __all__ = [
     "RESOURCE_AXIS_LABEL",
     "multi_line_options",
     "step_time_options",
-    "mark_lines",
     "line_series",
     "apply_span_axis",
     "capacity_axis_max",

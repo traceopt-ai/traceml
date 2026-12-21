@@ -67,54 +67,9 @@ def test_line_width_is_adjustable_and_defaulted():
     )
 
 
-def test_reference_lines_carry_a_label_a_colour_and_a_position():
-    out = charting.mark_lines([(70.0, "70 W limit", "#c00", "insideEndTop")])
-    data = out["data"]
-    assert len(data) == 1
-    assert data[0]["yAxis"] == 70.0
-    assert data[0]["label"]["formatter"] == "70 W limit"
-
-
-def test_no_reference_lines_is_an_empty_set_not_a_missing_key():
-    """The helper's own empty contract.
-
-    Note what this does NOT cover: the System card never calls it with an
-    empty list, it short-circuits to a bare ``{"data": []}`` literal that
-    omits the silent/symbol/animation keys this returns. Two shapes for
-    one empty case, improvised at the call site. Left alone here because
-    converging them would change a rendered option dict, which this
-    change is not allowed to do.
-    """
-    out = charting.mark_lines([])
-    assert out["data"] == []
-    assert out["silent"] is True
-    assert out["symbol"] == "none"
-
-
 def test_the_axis_shows_the_unit():
     multi = charting.multi_line_options("%")
     assert "%" in multi["yAxis"]["axisLabel"][":formatter"]
-
-
-def test_a_reference_line_carries_its_colour_and_position():
-    """Beyond the value and the label, which were already pinned."""
-    out = charting.mark_lines(
-        [(70.0, "70 W limit", "#dc2626", "insideEndTop")]
-    )
-    entry = out["data"][0]
-    assert entry["lineStyle"]["color"] == "#dc2626"
-    assert entry["label"]["position"] == "insideEndTop"
-
-
-def test_two_reference_lines_both_survive():
-    """Only the single-entry case was covered."""
-    out = charting.mark_lines(
-        [
-            (70.0, "limit", "#dc2626", "insideEndTop"),
-            (33.0, "lowest seen", "#9aa3af", "insideStartBottom"),
-        ]
-    )
-    assert [e["yAxis"] for e in out["data"]] == [70.0, 33.0]
 
 
 # --- the relative time axis (#511) ---------------------------------------
