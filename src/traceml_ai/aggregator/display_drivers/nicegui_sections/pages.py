@@ -14,6 +14,7 @@ from traceml_ai.aggregator.display_drivers.layout import (
 from . import theme
 from .context_section import (
     build_context_section,
+    navigation_tab,
     resolve_run_identity,
     sections_for_profile,
     update_context_section,
@@ -32,6 +33,18 @@ from .step_memory_section import (
     update_step_memory_section,
 )
 from .system_section import build_system_section, update_system_section
+
+
+def _local_panels(tabs: ui.element, key: str) -> ui.element:
+    """Keep the tab strip and panels in sync without a server round trip."""
+    selection = f"window.traceMLNavigation.{key}"
+    panels = ui.element("q-tab-panels").props("keep-alive")
+    tabs.props[":model-value"] = selection
+    panels.props[":model-value"] = selection
+    tabs.on(
+        "update:model-value", js_handler=f"name => {{ {selection} = name }}"
+    )
+    return panels
 
 
 def _build_overview(cls, shown):
@@ -66,26 +79,33 @@ def _build_overview(cls, shown):
 
 def _build_resources(cls, system_slot):
     with (
-        ui.tabs()
+        ui.element("q-tabs")
         .classes("tml-resource-tabs")
         .props('no-caps dense align="left" aria-label="Resources"') as tabs
     ):
-        gpu_tab = ui.tab("GPUs")
-        ui.tab("Host system")
-        ui.tab("Trainer process")
+        gpu_tab = navigation_tab("GPUs")
+        navigation_tab("Host system")
+        navigation_tab("Trainer process")
 
-    with ui.tab_panels(tabs, value="GPUs", animated=False).classes(
-        "w-full tml-resource-views"
-    ):
+    with _local_panels(tabs, "resource").classes("w-full tml-resource-views"):
         gpu_slot = ui.tab_panel("GPUs")
         host_slot = ui.tab_panel("Host system")
         with ui.tab_panel("Trainer process"):
             process = build_process_section()
 
+    def set_gpu_visible(visible: bool) -> None:
+        gpu_tab.set_visibility(visible)
+        if not visible:
+            # A CPU-only sample can arrive after the user has selected Trainer.
+            gpu_tab.client.run_javascript(
+                "if (window.traceMLNavigation.resource === 'GPUs') "
+                "window.traceMLNavigation.resource = 'Host system'"
+            )
+
     system = build_system_section(
         system_slot, gpu_slot=gpu_slot, host_slot=host_slot
     )
-    system.update(resource_tabs=tabs, gpu_tab=gpu_tab)
+    system["set_gpu_visible"] = set_gpu_visible
     cls.subscribe_layout(SYSTEM_LAYOUT, system, update_system_section)
     cls.subscribe_layout(PROCESS_LAYOUT, process, update_process_section)
 
@@ -99,6 +119,9 @@ def define_pages(cls):
     @ui.page("/")
     def main_page():
         ui.add_head_html(theme.head_html())
+        ui.add_body_html("""<script type="module">
+            window.traceMLNavigation = Vue.reactive({view: 'Overview', resource: 'GPUs'})
+            </script>""")
         strip = build_context_section(
             identity,
             cls.register_staleness_label,
@@ -108,9 +131,7 @@ def define_pages(cls):
         )
         cls.subscribe_layout(CONTEXT_LAYOUT, strip, update_context_section)
 
-        with ui.tab_panels(
-            strip["tabs"], value="Overview", animated=False
-        ).classes("w-full tml-views"):
+        with _local_panels(strip["tabs"], "view").classes("w-full tml-views"):
             with ui.tab_panel("Overview").classes("tml-wrap"):
                 system_slot = _build_overview(cls, shown)
             with ui.tab_panel("Resources").classes("tml-wrap"):

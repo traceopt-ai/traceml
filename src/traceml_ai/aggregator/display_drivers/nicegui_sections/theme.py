@@ -78,6 +78,10 @@ _HEADER_CSS = """
 .tml-resource-tabs .q-tab__label{font-size:var(--text-sm);}
 .tml-resource-tabs .q-tab--active{background:white; color:var(--ink); box-shadow:0 1px 3px #16233914;}
 .tml-resource-tabs .q-tab__indicator{display:none;}
+.tml-nav .q-tab:focus-visible,.tml-resource-tabs .q-tab:focus-visible{outline:2px solid #315ee7; outline-offset:-2px;}
+/* Keep NiceGUI's disconnect notice clear of the last readings. */
+#popup.nicegui-error-popup[aria-hidden="false"]{position:sticky; margin:0; flex-direction:row; flex-wrap:wrap; gap:0 6px; padding:8px 12px 8px 48px;}
+body:has(#popup[aria-hidden="false"]) .tml-status{display:none;}
 .tml-resource-views .q-tab-panel{padding:0;}
 .tml-system-details{width:100%; padding:18px 20px; overflow:hidden;}
 @media(max-width:440px){

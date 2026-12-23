@@ -374,11 +374,8 @@ def _set_gpu_layout(panel: Dict[str, Any], layout: str) -> None:
     panel["gpu_layout"] = layout
     panel["_overview"] = None
     kept = layout != "cpu_only"
-    if "gpu_tab" in panel:
-        tabs = panel["resource_tabs"]
-        if not kept and tabs.value == "GPUs":
-            tabs.set_value("Host system")
-        panel["gpu_tab"].set_visibility(kept)
+    if "set_gpu_visible" in panel:
+        panel["set_gpu_visible"](kept)
 
     panel["grid"].classes(
         replace="tml-system-grid" if kept else "tml-system-grid tml-two"

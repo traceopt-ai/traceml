@@ -186,6 +186,7 @@ def _render_main_page(monkeypatch: pytest.MonkeyPatch, profile: str):
         pages.ui, "page", lambda _path: lambda f: page_funcs.append(f) or f
     )
     monkeypatch.setattr(pages.ui, "add_head_html", lambda _html: None)
+    monkeypatch.setattr(pages.ui, "add_body_html", lambda _html: None)
 
     subscribed = {}
 
@@ -197,9 +198,9 @@ def _render_main_page(monkeypatch: pytest.MonkeyPatch, profile: str):
     monkeypatch.setattr(driver, "subscribe_layout", record)
     monkeypatch.setattr(driver, "ensure_ui_timer", lambda _s: None)
     pages.define_pages(driver)
-    with ui.column():
+    with ui.column() as page:
         page_funcs[-1]()
-    return subscribed
+    return page, subscribed
 
 
 def _tab_name(element):
@@ -219,15 +220,21 @@ def test_shared_header_and_resource_tabs(
 ) -> None:
     from traceml_ai.aggregator.display_drivers.nicegui_sections import pages
 
-    subscribed = _render_main_page(monkeypatch, profile)
+    page, subscribed = _render_main_page(monkeypatch, profile)
     header, _ = subscribed[CONTEXT_LAYOUT]
-    assert header["tabs"].value == "Overview"
     assert _tab_name(header["button"]) is None
+
+    # Each tab strip shares a browser-side selection with its own panels.
+    main, resources = (e for e in page.descendants() if e.tag == "q-tabs")
+    views, details = (e for e in page.descendants() if e.tag == "q-tab-panels")
+    assert main.props[":model-value"] == views.props[":model-value"]
+    assert resources.props[":model-value"] == details.props[":model-value"]
+    assert main.props[":model-value"] != resources.props[":model-value"]
+    assert _tab_name(resources) == "Resources"
 
     system, _ = subscribed[SYSTEM_LAYOUT]
     process, _ = subscribed[PROCESS_LAYOUT]
     assert _tab_name(system["grid"]) == "Overview"
-    assert _tab_name(system["resource_tabs"]) == "Resources"
     assert _tab_name(system["gpu_chart"]) == "GPUs"
     assert _tab_name(system["device_summary"]) == "GPUs"
     assert _tab_name(system["cpu_chart"]) == "Host system"
@@ -250,34 +257,41 @@ def test_shared_header_and_resource_tabs(
         assert _tab_name(memory["container"]) == "Overview"
 
 
-def test_cpu_only_hides_gpu_tab_without_interrupting_trainer(
+def test_cpu_only_hides_gpu_tab_when_host_data_arrives(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from traceml_ai.renderers.system.dashboard_models import (
         SystemDashboardPayload,
     )
 
-    system, update = _render_main_page(monkeypatch, "run")[SYSTEM_LAYOUT]
-    tabs = system["resource_tabs"]
-    gpu_tab = system["gpu_tab"]
+    page, subscribed = _render_main_page(monkeypatch, "run")
+    system, update = subscribed[SYSTEM_LAYOUT]
+    gpu_tab = next(
+        e
+        for e in page.descendants()
+        if e.tag == "q-tab" and e.props["name"] == "GPUs"
+    )
+    scripts = []
+    monkeypatch.setattr(gpu_tab.client, "run_javascript", scripts.append)
     update(system, SystemDashboardPayload())
-    assert gpu_tab.visible and tabs.value == "GPUs"
+    assert gpu_tab.visible
+    assert not scripts
 
     cpu_only = SystemDashboardPayload(window_len=1)
     update(system, cpu_only)
-    assert not gpu_tab.visible and tabs.value == "Host system"
-
-    tabs.set_value("Trainer process")
-    update(system, SystemDashboardPayload(window_len=1, gpu_available=True))
-    assert gpu_tab.visible and tabs.value == "Trainer process"
     update(system, cpu_only)
-    assert not gpu_tab.visible and tabs.value == "Trainer process"
+    assert not gpu_tab.visible
+    assert len(scripts) == 1
+
+    update(system, SystemDashboardPayload(window_len=1, gpu_available=True))
+    assert gpu_tab.visible
+    assert len(scripts) == 1
 
 
 def test_watch_updates_rank_coverage_without_steps(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    subscribed = _render_main_page(monkeypatch, "watch")
+    _, subscribed = _render_main_page(monkeypatch, "watch")
     header, update = subscribed[CONTEXT_LAYOUT]
     assert "step" not in header["fields"]
 

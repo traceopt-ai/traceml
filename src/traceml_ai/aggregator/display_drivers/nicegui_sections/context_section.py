@@ -355,6 +355,15 @@ def _build_run_details(
     button.visible = cards["has_details"]
 
 
+def navigation_tab(name: str, icon: Optional[str] = None) -> ui.element:
+    """Create a Quasar tab for a browser-controlled tab strip."""
+    tab = ui.element("q-tab")
+    tab.props.update(name=name, label=name)
+    if icon:
+        tab.props["icon"] = icon
+    return tab
+
+
 def build_context_section(
     identity: Dict[str, str],
     register_staleness,
@@ -377,15 +386,15 @@ def build_context_section(
                     ui.label("Trace")
                     ui.label("ML")
                 with (
-                    ui.tabs()
+                    ui.element("q-tabs")
                     .classes("tml-nav")
                     .props(
                         'inline-label no-caps align="left" breakpoint="0" '
                         'aria-label="Run views"'
                     ) as tabs
                 ):
-                    ui.tab("Overview", icon=_OVERVIEW_ICON)
-                    ui.tab("Resources", icon=_ICONS["nodes"])
+                    navigation_tab("Overview", _OVERVIEW_ICON)
+                    navigation_tab("Resources", _ICONS["nodes"])
                 cards["tabs"] = tabs
                 with ui.element("div").classes("tml-actions"):
                     if profile == "watch":
