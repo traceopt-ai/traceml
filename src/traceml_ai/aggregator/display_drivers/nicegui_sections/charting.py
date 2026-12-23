@@ -225,41 +225,44 @@ def apply_span_axis(
     options: Dict[str, Any],
     span: float,
     newest_epoch: Optional[float] = None,
+    *,
+    wall_clock: bool = False,
 ) -> None:
-    """Pin a chart to its span and label it relative to the newest sample.
+    """Label offsets from the newest sample in relative or local clock time.
 
-    The x values are seconds before the newest sample, and the ticks say
-    so ("-58s, -30s, Now"): the card names its window once, in its header,
-    and two stacked charts labelled in wall-clock time read as two
-    different periods. A reader debugging a slowdown still needs the
-    clock, because it is what their logs are keyed on, so the hover label
-    carries both readings ("19:10:05 · -45s").
-
-    The labels sit where :func:`relative_ticks` puts them. The interval is
-    the whole span, so an ECharts too old to honour ``customValues``
-    labels the two ends and nothing that could collide.
+    Relative charts also show the clock on hover. Wall-clock charts use
+    the same timestamp format for both ticks and hover.
     """
     span = max(float(span), 1.0)
     axis = options["xAxis"]
     axis["min"] = -span
     axis["max"] = 0
+    # Show just the endpoints when customValues is unsupported.
     axis["interval"] = span
     label = axis["axisLabel"]
     label.update(show=True, color=_TXT, fontFamily="Geist Mono", fontSize=10)
     label["customValues"] = relative_ticks(span)
     label[":formatter"] = _RELATIVE
     if newest_epoch is None:
+        label["show"] = not wall_clock
         return
     clock = (
-        "const d=new Date((%f+p.value)*1000);const q=n=>('0'+n).slice(-2);"
-        "const c=q(d.getHours())+':'+q(d.getMinutes())%s;"
+        "v=>{const d=new Date((%f+v)*1000);const q=n=>('0'+n).slice(-2);"
+        "return q(d.getHours())+':'+q(d.getMinutes())%s;}"
         % (float(newest_epoch), "+':'+q(d.getSeconds())" if span < 600 else "")
     )
+    if wall_clock:
+        label[":formatter"] = clock
+        label["hideOverlap"] = True
+        # Leave room for half a centered HH:MM:SS label.
+        options["grid"]["right"] = 30
+
     pointer = options.get("tooltip", {}).get("axisPointer", {}).get("label")
     if pointer is not None:
-        pointer[":formatter"] = (
-            "p=>{" + clock + "return c+' · '+" + _RELATIVE + "(p.value);}"
-        )
+        hover = f"p=>({clock})(p.value)"
+        if not wall_clock:
+            hover += f"+' · '+{_RELATIVE}(p.value)"
+        pointer[":formatter"] = hover
 
 
 def sparkline_svg(
@@ -322,6 +325,12 @@ def shared_span(*traces: Sequence[Any]) -> Optional[Tuple[float, float]]:
 _GRID = "rgba(17,24,39,0.05)"
 _AXIS = "rgba(17,24,39,0.14)"
 _TXT = "#9aa3af"
+RESOURCE_AXIS_LABEL = {
+    "color": "#60728f",
+    # Keep label widths stable if ECharts measures before Geist Mono loads.
+    "fontFamily": "Geist Mono, monospace",
+    "fontSize": 11,
+}
 
 
 def _area(c1: str, c2: str) -> Dict[str, Any]:
@@ -355,8 +364,8 @@ def _span_axis() -> Dict[str, Any]:
     }
 
 
-def _value_axis(unit: str, *, zero: bool) -> Dict[str, Any]:
-    ax: Dict[str, Any] = {
+def _value_axis(unit: str) -> Dict[str, Any]:
+    return {
         "type": "value",
         "splitNumber": 2,
         "axisLabel": {
@@ -369,9 +378,6 @@ def _value_axis(unit: str, *, zero: bool) -> Dict[str, Any]:
         "axisTick": {"show": False},
         "splitLine": {"lineStyle": {"color": _GRID}},
     }
-    if zero:
-        ax["min"] = 0
-    return ax
 
 
 _SPAN_POINTER_LABEL = (
@@ -400,7 +406,7 @@ def _tooltip(unit: str) -> Dict[str, Any]:
                 ":formatter": _SPAN_POINTER_LABEL,
             },
         },
-        ":valueFormatter": f"v=>(v==null?'-':Math.round(v)+'{unit}')",
+        ":valueFormatter": f"v=>(v==null?'—':Math.round(v)+'{unit}')",
     }
 
 
@@ -416,68 +422,6 @@ def line_series(
         "lineStyle": {"width": width, "color": col},
         "itemStyle": {"color": col},
         "data": data,
-    }
-
-
-def mark_lines(entries: List[Any]) -> Dict[str, Any]:
-    """Several horizontal reference lines on one series.
-
-    Each entry is (y, label, colour, position); ECharts takes them as
-    markLine data with per-item style, so one series can carry a limit and
-    a floor. Give two lines different positions: a label anchored at the
-    same end as its neighbour collides with it, and a long one anchored at
-    the right end is cut off by the card edge.
-    """
-    return {
-        "silent": True,
-        "symbol": "none",
-        "animation": False,
-        "data": [
-            {
-                "yAxis": y,
-                "lineStyle": {"color": col, "type": "dashed", "width": 1},
-                "label": {
-                    "show": True,
-                    "position": pos,
-                    "formatter": label,
-                    "color": col,
-                    "fontFamily": "Geist Mono",
-                    "fontSize": 10,
-                },
-            }
-            for y, label, col, pos in entries
-        ],
-    }
-
-
-def span_line_options(col: str, unit: str) -> Dict[str, Any]:
-    """Small zero-anchored single series over a window-span x axis."""
-    return {
-        "backgroundColor": "transparent",
-        "animationDuration": 300,
-        "color": [col],
-        "grid": {
-            "left": 4,
-            # room for the last clock label, which is centred on the axis
-            # maximum and would otherwise be cut in half by the card edge
-            "right": 26,
-            "top": 8,
-            "bottom": 4,
-            "containLabel": True,
-        },
-        "tooltip": _tooltip(unit),
-        "xAxis": _span_axis(),
-        "yAxis": _value_axis(unit, zero=True),
-        "series": [
-            {
-                **line_series("", col, []),
-                "areaStyle": {
-                    "color": _area(
-                        "rgba(37,99,235,0.14)", "rgba(37,99,235,0.03)"
-                    )
-                },
-            }
-        ],
     }
 
 
@@ -500,7 +444,7 @@ def step_time_options() -> Dict[str, Any]:
         "fontSize": 12,
         "hideOverlap": True,
     }
-    axis = _value_axis(" ms", zero=False)
+    axis = _value_axis(" ms")
     axis["axisLabel"].update(labels, margin=11)
     axis["splitLine"]["lineStyle"] = {"type": "dashed", "color": "#dce4ef"}
     tooltip = _tooltip(" ms")
@@ -537,7 +481,7 @@ def step_time_options() -> Dict[str, Any]:
 
 
 def multi_line_options(unit: str) -> Dict[str, Any]:
-    """Several plain traces over a window-span x axis (one per GPU)."""
+    """One or more traces on a shared time axis."""
     return {
         "backgroundColor": "transparent",
         "animationDuration": 300,
@@ -552,16 +496,15 @@ def multi_line_options(unit: str) -> Dict[str, Any]:
         },
         "tooltip": _tooltip(unit),
         "xAxis": _span_axis(),
-        "yAxis": _value_axis(unit, zero=False),
+        "yAxis": _value_axis(unit),
         "series": [],
     }
 
 
 __all__ = [
+    "RESOURCE_AXIS_LABEL",
     "multi_line_options",
-    "span_line_options",
     "step_time_options",
-    "mark_lines",
     "line_series",
     "apply_span_axis",
     "capacity_axis_max",

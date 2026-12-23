@@ -4,17 +4,10 @@
 # you may not use this file except in compliance with the License.
 # SPDX-License-Identifier: Apache-2.0
 
-"""How a run-length series is sampled, shared by every telemetry domain.
+"""Shared sampling window and planning for charts with retained history.
 
-A live chart shows the last N samples. Once a run outlives that window the
-chart has to describe the WHOLE run instead, which means choosing a rolling
-window, a stride, and a point budget. That machinery is identical for every
-domain, so it lives here once and each repository executes its own SQL
-against the plan this module produces.
-
-What this module deliberately does not know: table names, column names,
-metric definitions, or anything about a display framework. It plans; the
-caller reads.
+Overview and Resources use the same recent window. Trainer process charts
+can also request a rolling window, stride and point budget for longer runs.
 """
 
 from __future__ import annotations
@@ -61,22 +54,10 @@ be populated.
 # the row frame.
 HAS_RANGE_FRAME = sqlite3.sqlite_version_info >= (3, 28, 0)
 
-# Window functions themselves arrived in 3.25. A whole-run read that uses
-# one is simply unavailable below that, and the recent-window view stands
-# in. Stated as a capability, deliberately: expressing it as a caught
-# `sqlite3.Error` also swallows every real failure, which is how a corrupt
-# database came to look like a host with no history.
-HAS_WINDOW_FUNCTIONS = sqlite3.sqlite_version_info >= (3, 25, 0)
-
 
 @dataclass(frozen=True)
 class RunSeriesPolicy:
-    """The knobs that decide how a whole-run series is shaped.
-
-    Defaults are the values both the System and Process blocks arrived at
-    independently, which is why they are worth sharing rather than copying
-    a third time.
-    """
+    """Limits for rolling averages and retained data points."""
 
     roll_min_s: float = 30.0
     roll_max_s: float = 300.0
@@ -255,7 +236,6 @@ __all__ = [
     "RunSeriesPolicy",
     "SeriesMode",
     "cadence_of",
-    "HAS_WINDOW_FUNCTIONS",
     "plan_run_series",
     "stride_for",
 ]

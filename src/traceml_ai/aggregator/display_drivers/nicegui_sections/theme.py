@@ -280,17 +280,24 @@ _SYSTEM_CSS = """
 .tml-reading .kval{flex-shrink:0; max-width:calc(100% - 50px); font-size:29px; margin:0; letter-spacing:-.045em;}
 .tml-reading .kunit{font-size:16px; margin-left:5px; color:#60728f;}
 .tml-trend{color:var(--trace); width:40%; min-width:0; height:46px; overflow:visible;}
-.tml-gpu-view{width:100%; min-width:0; padding:2px;}
-.tml-gpu-view>.tml-system-head{margin-top:0;}
-.tml-gpu-view .tml-system-window{margin-left:auto;}
+.tml-resource-view{width:100%; min-width:0; padding:2px;}
+.tml-resource-view>.tml-system-head{margin-top:0;}
+.tml-resource-view .tml-system-window{margin-left:auto;}
 .tml-gpu-card{display:flex; flex-direction:column; cursor:pointer; text-align:left; font:inherit; color:var(--ink);}
 .tml-gpu-card:hover{border-color:var(--trace);}
 .tml-gpu-card[aria-pressed="true"]{border-color:var(--trace); box-shadow:0 0 0 1px var(--trace);}
 .tml-gpu-card:focus-visible{outline:2px solid var(--trace); outline-offset:2px;}
 .tml-gpu-card .kval .cmeta{font-weight:400; letter-spacing:normal; margin-top:6px; line-height:1.3;}
 .tml-gpu-view .tml-system-details{margin-top:18px;}
-.tml-gpu-chart{width:100%; height:218px; overflow:hidden;}
-.tml-gpu-empty{display:grid; place-items:center;}
+.tml-resource-chart{width:100%; height:218px; overflow:hidden;}
+.tml-resource-empty{display:grid; place-items:center;}
+.tml-host-charts{display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:18px;}
+.tml-host-charts .tml-system-details{min-width:0;}
+.tml-host-charts .tml-host-value{color:#51637e; font-size:14px; font-variant-numeric:tabular-nums;}
+@media(max-width:760px){
+  .tml-host-charts{grid-template-columns:1fr; gap:12px;}
+  .tml-host-charts .tml-host-value{font-size:13px;}
+}
 .tml-gpu-legend{display:flex; flex-wrap:wrap; justify-content:center; gap:6px 18px; color:#51637e; font-size:var(--text-sm);}
 .tml-gpu-legend:not(:empty){margin-top:12px;}
 .tml-gpu-legend span{display:flex; align-items:center; gap:6px;}
@@ -394,8 +401,7 @@ body{{
 /* Allow a break before the unit but keep totals such as "/ 141 GiB" together. */
 .kunit{{display:inline-block; font-size:var(--text-sm); letter-spacing:normal; white-space:nowrap; color:var(--muted); font-weight:500; margin-left:2px;}}
 .ksub{{font-family:var(--sans); font-size:var(--text-xs); color:var(--muted); margin-top:2px; min-height:13px;}}
-/* Host labels, trainer process rows and collapsible headers */
-.estlabel{{font-family:var(--sans); font-size:var(--text-xs); letter-spacing:.06em; text-transform:uppercase; color:var(--muted);}}
+/* Trainer process rows and collapsible headers */
 .tml-gpus{{width:100%; border-collapse:collapse; font-family:var(--sans); font-size:var(--text-sm); color:var(--ink); font-variant-numeric:tabular-nums;}}
 .tml-gpus th{{font-size:var(--text-xs); font-weight:500; text-transform:uppercase; color:var(--muted); text-align:left; padding:5px;}}
 .tml-gpus td{{padding:5px; border-top:1px solid rgba(17,24,39,0.07); white-space:nowrap;}}
@@ -404,7 +410,6 @@ body{{
 .tml-exp-title{{font-family:var(--sans); font-size:var(--text-sm); font-weight:600; color:var(--ink);}}
 .tml-exp .q-item{{padding:4px 2px; min-height:0;}}
 .tml-exp .q-expansion-item__content{{padding:0 0 4px;}}
-.tml-exp-flush .nicegui-expansion-content{{padding-left:0; padding-right:0;}}
 </style>
 """
 

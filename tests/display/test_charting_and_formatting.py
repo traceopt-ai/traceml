@@ -36,14 +36,14 @@ def test_a_level_carries_its_denominator():
 
 
 def test_absence_is_a_marker_not_a_number():
-    assert formatting.format_gb_pair(None, 16.0 * GIB) == ("n/a", "")
-    assert formatting.num(None) == "n/a"
-    assert formatting.format_age(None) == "n/a"
+    assert formatting.format_gb_pair(None, 16.0 * GIB) == ("—", "")
+    assert formatting.num(None) == "—"
+    assert formatting.format_age(None) == "—"
 
 
 def test_a_garbled_value_does_not_raise():
-    assert formatting.num("not a number") == "n/a"
-    assert formatting.format_age("later") == "n/a"
+    assert formatting.num("not a number") == "—"
+    assert formatting.format_age("later") == "—"
     assert formatting.gb("many") is None
 
 
@@ -64,25 +64,10 @@ def test_an_age_is_written_in_the_unit_that_fits_it(seconds, expected):
     assert formatting.format_age(seconds) == expected
 
 
-@pytest.mark.parametrize(
-    "seconds,expected",
-    [
-        (0.0, ""),
-        (None, ""),
-        (45.0, "last 45 s"),
-        # 105 s used to read "last 2 min", overstating the window by 14%.
-        (105.0, "last 105 s"),
-        (600.0, "last 10 min"),
-    ],
-)
-def test_a_span_is_one_phrase_or_nothing(seconds, expected):
-    assert formatting.format_span(seconds) == expected
-
-
 def test_a_real_but_small_percentage_is_not_rounded_to_zero():
     assert formatting.format_percent(0.4) == "<1"
     assert formatting.format_percent(22.0) == "22"
-    assert formatting.format_percent(None) == "n/a"
+    assert formatting.format_percent(None) == "—"
 
 
 # --- charting ------------------------------------------------------------

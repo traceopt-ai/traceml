@@ -11,22 +11,6 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Dict, Optional, Tuple
 
-from traceml_ai.renderers.shared.run_series import SeriesMode
-
-
-def _mode(value: Any) -> SeriesMode:
-    """A series mode, defaulting to the view that needs no history."""
-    return "retained" if value == "retained" else "recent"
-
-
-@dataclass(frozen=True)
-class Stat:
-    """A level with the percentiles that say whether it is typical."""
-
-    now: Optional[float] = None
-    p50: Optional[float] = None
-    p95: Optional[float] = None
-
 
 @dataclass(frozen=True)
 class GpuRow:
@@ -65,21 +49,9 @@ class RunContext:
 
 
 @dataclass(frozen=True)
-class CpuRunSeries:
-    """Host CPU history for the retained view."""
-
-    t: Tuple[float, ...] = ()
-    avg: Tuple[float, ...] = ()
-    max: Tuple[float, ...] = ()
-    span_s: float = 0.0
-    window_s: float = 0.0
-
-
-@dataclass(frozen=True)
 class SystemRollups:
-    """CPU statistics, GPU reporting status and host information."""
+    """GPU reporting status and host information."""
 
-    cpu: Optional[Stat] = None
     gpus: Tuple[GpuRow, ...] = ()
     ctx: Optional[RunContext] = None
     status: Optional[str] = None
@@ -99,10 +71,8 @@ class SystemRollups:
         if not raw:
             return cls()
 
-        cpu = raw.get("cpu")
         ctx = raw.get("ctx")
         return cls(
-            cpu=Stat(**cpu) if cpu else None,
             gpus=tuple(GpuRow(**row) for row in raw.get("gpus") or ()),
             ctx=(
                 RunContext(
@@ -123,33 +93,6 @@ class SystemRollups:
                 if (live := raw.get("node_liveness"))
                 else None
             ),
-        )
-
-
-@dataclass(frozen=True)
-class SystemSeries:
-    """Recent and retained CPU series for the Host system tab."""
-
-    x_time: Tuple[str, ...] = ()
-    cpu: Tuple[Optional[float], ...] = ()
-    cpu_run: CpuRunSeries = field(default_factory=CpuRunSeries)
-    cpu_run_mode: SeriesMode = "recent"
-
-    @classmethod
-    def from_dict(cls, raw: Dict[str, Any]) -> "SystemSeries":
-        """Adapt the compute layer's series mapping."""
-        run = raw.get("cpu_run") or {}
-        return cls(
-            x_time=tuple(raw.get("x_time") or ()),
-            cpu=tuple(raw.get("cpu") or ()),
-            cpu_run=CpuRunSeries(
-                t=tuple(run.get("t") or ()),
-                avg=tuple(run.get("avg") or ()),
-                max=tuple(run.get("max") or ()),
-                span_s=float(run.get("span_s") or 0.0),
-                window_s=float(run.get("window_s") or 0.0),
-            ),
-            cpu_run_mode=_mode(raw.get("cpu_run_mode")),
         )
 
 
@@ -194,21 +137,17 @@ class SystemDashboardPayload:
     window_len: int = 0
     gpu_available: bool = False
     rollups: SystemRollups = field(default_factory=SystemRollups)
-    series: SystemSeries = field(default_factory=SystemSeries)
     overview: Optional[SystemOverview] = None
     gpu_devices: Tuple[GpuDeviceMetrics, ...] = ()
 
 
 __all__ = [
-    "CpuRunSeries",
     "GpuDeviceMetrics",
     "GpuRow",
     "RunContext",
-    "Stat",
     "NodeLiveness",
     "OverviewMetric",
     "SystemDashboardPayload",
     "SystemOverview",
     "SystemRollups",
-    "SystemSeries",
 ]

@@ -115,7 +115,7 @@ def _show_history(
         scale, unit = _time_scale(average)
         axis["axisLabel"][":formatter"] = f"v=>(v/{scale})+' {unit}'"
         chart.options["tooltip"][":valueFormatter"] = (
-            "v=>{if(v==null)return '-';"
+            "v=>{if(v==null)return '—';"
             f"const t=v/{scale};"
             f"return (t>0&&t<{_MIN_TIME}?'<{_MIN_TIME}':"
             f"t.toFixed({_TIME_DECIMALS}))+' {unit}'}}"

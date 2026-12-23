@@ -550,8 +550,8 @@ def test_allocated_and_reserved_are_two_tiles_not_one():
     assert "6.0" in panel["tiles"]["alloc"].content
     # Read from the per-rank rollup, not the aggregated step history: the
     # history's newest step has no GPU snapshot once a run tears down,
-    # which left this tile "n/a" above rows listing each rank's bytes.
-    assert panel["tiles"]["alloc"].content != "n/a"
+    # which left this tile "—" above rows listing each rank's bytes.
+    assert panel["tiles"]["alloc"].content != "—"
     # Both GPU tiles describe ONE device, so they can be read together.
     assert panel["subs"]["reserved"].text == "least headroom · Rank 1"
     assert panel["subs"]["alloc"].text == "least headroom · Rank 1"
@@ -578,7 +578,7 @@ def test_an_empty_first_tick_keeps_the_four_tile_row():
     process_section.update_process_section(panel, ProcessDashboardPayload())
     assert not any(tile.hidden for tile in panel["tile_els"].values())
     for key in ("reserved", "alloc"):
-        assert panel["tiles"][key].content == "n/a"
+        assert panel["tiles"][key].content == "—"
         assert panel["subs"][key].text == ""
 
 
@@ -593,13 +593,13 @@ def test_a_cpu_only_run_gives_the_two_summaries_the_whole_row():
 
 @pytest.mark.parametrize("ranks", [(0,), (0, 1)])
 def test_a_cpu_only_run_says_nothing_about_a_gpu(ranks):
-    """No n/a and no "no GPU", in the tiles or in the rank details."""
+    """A CPU-only run omits GPU fields from the tiles and rank details."""
     panel = _panel()
     process_section.update_process_section(
         panel, _payload(ranks=ranks, gpu=False)
     )
     shown = _shown(panel)
-    assert "n/a" not in shown
+    assert "—" not in shown
     assert "no GPU" not in shown
     assert "cuda" not in shown.lower()
 
@@ -1367,7 +1367,7 @@ def test_a_teardown_step_does_not_turn_a_gpu_run_cpu_only():
 
     panel = _panel()
     process_section.update_process_section(panel, payload)
-    assert panel["tiles"]["reserved"].content != "n/a"
+    assert panel["tiles"]["reserved"].content != "—"
     assert panel["subs"]["reserved"].text != "no GPU"
 
 
@@ -1434,7 +1434,7 @@ def test_the_allocated_tile_survives_a_teardown_step():
 
     The tile said "median rank · live tensors" while being fed the newest
     committed step's aggregate, which is None after teardown. It read
-    "n/a" directly above rows listing each rank's allocated bytes.
+    "—" directly above rows listing each rank's allocated bytes.
     """
     from traceml_ai.renderers.process.dashboard_models import (
         ProcessHistoryEntry,

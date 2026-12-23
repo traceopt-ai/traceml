@@ -4,49 +4,15 @@
 # you may not use this file except in compliance with the License.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Every SQLite read for system telemetry, and nothing else.
-
-Moved verbatim out of ``common.py`` so the System block has the same three
-part shape the Process block already has: this file reads, the compute
-layer judges, the card draws. Splitting them is what makes it possible to
-say where a number was decided.
-
-The whole-run reads take a ``RunSeriesPlan`` rather than deciding the
-window themselves: choosing how much history a chart shows is a dashboard
-decision, and this file exists so that decision is visibly somewhere else.
-"""
+"""SQLite reads for CLI and dashboard system telemetry."""
 
 import sqlite3
-from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Tuple
-
-from traceml_ai.renderers.shared.run_series import (
-    HAS_WINDOW_FUNCTIONS,
-    RunSeriesPlan,
-)
 
 # A row without a clock cannot be placed on a chart or counted toward a
 # cadence. `timestamp_unix_ns` is nullable in the writer's schema, so this is a
 # real state, not a defensive check: every time-series read requires it.
 _HAS_CLOCK_SQL = "timestamp_unix_ns IS NOT NULL"
-
-
-@dataclass(frozen=True)
-class RunStats:
-    """The shape of one history, for planning a read of it.
-
-    Mirrors ``renderers/process/repository.RunStats``. System has no
-    per-rank counts because its dashboard is single-node by construction:
-    the computer picks one host and every read is filtered to it.
-    """
-
-    first_ts: float
-    last_ts: float
-    sample_count: int
-
-    @property
-    def span_s(self) -> float:
-        return max(0.0, self.last_ts - self.first_ts)
 
 
 class SystemRepository:
@@ -175,85 +141,6 @@ class SystemRepository:
             """,
             (*scope, *scope, round(window_s * 1_000_000_000)),
         ).fetchall()
-
-    def _run_scope(self, hostname: Optional[str]) -> Tuple[str, List[Any]]:
-        """The node filter every whole-run read shares."""
-        where_sql, params = self.node_rank_filter()
-        bound: List[Any] = list(params)
-        if hostname is not None:
-            where_sql = (
-                f"{where_sql} AND hostname IS ?"
-                if where_sql
-                else "WHERE hostname IS ?"
-            )
-            bound.append(str(hostname))
-        return where_sql, bound
-
-    def cpu_run_stats(
-        self, conn: sqlite3.Connection, hostname: Optional[str] = None
-    ) -> Optional[RunStats]:
-        """The shape of the whole-run CPU history, for planning a read."""
-        where_sql, bound = self._run_scope(hostname)
-        row = conn.execute(
-            "SELECT MIN(timestamp_unix_ns), MAX(timestamp_unix_ns), COUNT(*) "
-            f"FROM system_samples {where_sql} "
-            f"{'AND' if where_sql else 'WHERE'} {_HAS_CLOCK_SQL}",
-            tuple(bound),
-        ).fetchone()
-        if not row or row[0] is None or row[1] is None:
-            return None
-        return RunStats(
-            first_ts=row[0] / 1_000_000_000,
-            last_ts=row[1] / 1_000_000_000,
-            sample_count=int(row[2] or 0),
-        )
-
-    def fetch_cpu_run(
-        self,
-        conn: sqlite3.Connection,
-        plan: RunSeriesPlan,
-        hostname: Optional[str] = None,
-    ) -> List[Tuple[float, float, float]]:
-        """Whole-run host CPU, rolled and decimated by ``plan``.
-
-        The frame comes from the plan, so on SQLite 3.28 and later this is
-        a RANGE window measured in seconds rather than a count of rows. The
-        two agree only when sampling is perfectly regular; across a gap the
-        row frame reaches further back in wall clock than the label claims.
-        """
-        where_sql, bound = self._run_scope(hostname)
-        if not HAS_WINDOW_FUNCTIONS:
-            # Stated as a capability rather than caught as an error. The
-            # rolled read below needs a window function, so on an older
-            # engine the whole-run view is simply unavailable and the
-            # recent window stands in. Catching instead also swallowed
-            # every real failure, which made a broken database look like
-            # a host with no history.
-            return []
-        rows = conn.execute(
-            f"""
-                WITH rolled AS (
-                    SELECT
-                        timestamp_unix_ns / 1000000000.0 AS t,
-                        AVG(cpu_percent) OVER w AS a,
-                        MAX(cpu_percent) OVER w AS m,
-                        ROW_NUMBER() OVER (ORDER BY timestamp_unix_ns) AS rn
-                    FROM system_samples
-                    {where_sql}
-                    {'AND' if where_sql else 'WHERE'} cpu_percent IS NOT NULL
-                      AND {_HAS_CLOCK_SQL}
-                    WINDOW w AS (
-                        ORDER BY timestamp_unix_ns / 1000000000.0
-                        {plan.frame_clause()}
-                    )
-                )
-                SELECT t, a, m FROM rolled
-                WHERE rn % ? = 0 AND rn > ?
-                ORDER BY t ASC
-                """,
-            (*bound, int(plan.stride), int(plan.preceding_rows)),
-        ).fetchall()
-        return [(float(r[0]), float(r[1]), float(r[2])) for r in rows]
 
     def fetch_gpu_rows_for_sample(
         self,
