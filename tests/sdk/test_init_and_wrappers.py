@@ -1,5 +1,7 @@
+import copy
 import importlib
 import inspect
+import pickle
 import re
 import sys
 from contextlib import contextmanager
@@ -1020,6 +1022,73 @@ def test_wrap_forward_times_model_instance(monkeypatch):
 
     assert wrapped is model
     assert calls == [("_traceml_internal:forward_time", "step", True)]
+
+
+def _wrap_linear_with_recorded_timing(monkeypatch):
+    wrappers = _reload_wrappers_module()
+    _set_wrapper_config(monkeypatch)
+
+    calls = []
+
+    @contextmanager
+    def fake_timed_region(name, scope, record_gpu_events):
+        calls.append(name)
+        yield
+
+    monkeypatch.setattr(wrappers, "timed_region", fake_timed_region)
+    monkeypatch.setattr(
+        nn.Module,
+        "_traceml_forward_patched",
+        False,
+        raising=False,
+    )
+
+    model = nn.Linear(1, 1, bias=False)
+    nn.init.constant_(model.weight, 2.0)
+    return wrappers.wrap_forward(model), calls
+
+
+def test_wrap_forward_deepcopy_uses_copied_weights(monkeypatch):
+    model, calls = _wrap_linear_with_recorded_timing(monkeypatch)
+
+    clone = copy.deepcopy(model)
+    nn.init.constant_(clone.weight, 10.0)
+    x = torch.ones(1, 1)
+
+    assert clone(x).item() == 10.0
+    assert model(x).item() == 2.0
+    assert calls == ["_traceml_internal:forward_time"] * 2
+
+
+def test_wrap_forward_model_survives_pickle(monkeypatch):
+    model, calls = _wrap_linear_with_recorded_timing(monkeypatch)
+
+    restored = pickle.loads(pickle.dumps(model))
+    nn.init.constant_(restored.weight, 10.0)
+    x = torch.ones(1, 1)
+
+    assert restored(x).item() == 10.0
+    assert model(x).item() == 2.0
+    assert calls == ["_traceml_internal:forward_time"] * 2
+
+
+def test_wrap_forward_passes_original_forward_keyword(monkeypatch):
+    wrappers = _reload_wrappers_module()
+    _set_wrapper_config(monkeypatch)
+    monkeypatch.setattr(
+        nn.Module,
+        "_traceml_forward_patched",
+        False,
+        raising=False,
+    )
+
+    class Model(nn.Module):
+        def forward(self, original_forward):
+            return original_forward
+
+    model = wrappers.wrap_forward(Model())
+
+    assert model(original_forward=3) == 3
 
 
 def test_wrap_backward_times_backward(monkeypatch):
