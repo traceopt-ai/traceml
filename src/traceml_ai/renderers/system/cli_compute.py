@@ -90,8 +90,9 @@ class SystemCLIComputer:
         if gpu_rows:
             util_total = 0.0
             # One count, over the devices that reported. The sampler
-            # reads a device's metrics under a single try, so they arrive
-            # together or not at all; counting each metric separately
+            # reads memory used and total in one NVML query, so the pair
+            # arrives together or not at all; other readings can be
+            # missing on their own. Counting each metric separately
             # would let memory USED come from one set of devices and
             # memory TOTAL from another, and their ratio would describe
             # no real machine.
