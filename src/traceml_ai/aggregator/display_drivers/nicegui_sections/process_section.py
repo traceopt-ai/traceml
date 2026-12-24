@@ -4,26 +4,7 @@
 # you may not use this file except in compliance with the License.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Process block: the trainer process on every rank.
-
-A header, summary tiles, two per-rank graphs and a per-rank table. Scope
-is stated in the header because it is the block's most useful fact: one
-process per rank, its own PID only. DataLoader workers are separate
-processes, so their CPU lands in the System block and never here. Reading
-the two together is what the page is for: host CPU high while every
-rank's process CPU is low means the work is outside the trainer.
-
-One rank reads as usage ("CPU usage"), never as a comparison: there is
-nothing to compare it with. Several ranks read as a selection ("Busiest
-rank CPU"), and each graph highlights the rank its tile selected.
-
-Presentation only. Every number arrives on a ``ProcessDashboardPayload``
-already decided: which rank is worst, what the spread is, which history a
-chart is made of, and whether the rows have earned opening. This module
-chooses layout, colour, units and wording, and nothing else. In particular
-it never compares a value to a threshold, because that is a severity
-judgement and the diagnosis engine owns those.
-"""
+"""Trainer process cards, CPU and RAM history, and per-rank details."""
 
 from __future__ import annotations
 
@@ -34,11 +15,11 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 from nicegui import ui
 
 from traceml_ai.renderers.process.dashboard_models import (
-    MetricRollup,
     ProcessDashboardPayload,
     RankChart,
     RankSnapshot,
 )
+from traceml_ai.renderers.shared.run_series import RECENT_WINDOW_S
 
 from . import charting, theme
 from .formatting import (
@@ -57,14 +38,12 @@ _MEMORY_MIN_SPAN_GB = 0.01
 
 WAITING = "waiting for data"
 
-# The period a tile's median covers. While the graphs draw the recent
-# window it is the period they show. Once the run outgrows that window the
-# graphs switch to whole-run history, but the tiles still summarise the
-# recent window (``RECENT_WINDOW_S``, 60 s, in
-# ``renderers/process/dashboard_compute.py``), so the tooltip names that
-# window instead of pointing at a graph that now shows something longer.
-_SHOWN_PERIOD = "the shown period"
-_RECENT_MINUTE = "the most recent minute"
+_TRAINER_TILES = (
+    ("cpu", "CPU usage", theme.CPU_ICON, "#3569ed"),
+    ("rss", "Process RAM", theme.MEMORY_ICON, "#8854da"),
+    ("alloc", "CUDA allocated", theme.GPU_ICON, "#0d9e91"),
+    ("reserved", "CUDA reserved", theme.MEMORY_ICON, "#ed862b"),
+)
 
 _CPU_TOOLTIP_ONE = (
     "CPU used by the trainer process, as a share of the host's total CPU "
@@ -103,76 +82,49 @@ def build_process_section() -> Dict[str, Any]:
     """Build the block once; ``update_process_section`` fills it per tick."""
     panel: Dict[str, Any] = {
         "tiles": {},
-        "subs": {},
         "tile_els": {},
-        "tile_labels": {},
-        "tile_tips": {},
         "_gpu_tiles": True,
         # What ``_show`` last set; every one of these starts hidden.
         "_rows_shown": False,
         "_cpu_sub_shown": False,
         "_rss_sub_shown": False,
     }
-    card = ui.element("div").classes("glass reveal")
-    card.style(
-        "padding:18px 20px; width:100%; display:flex; "
-        "flex-direction:column; overflow:hidden;"
-    )
-    with card:
-        with (
-            ui.row()
-            .classes("w-full items-center")
-            .style("margin-bottom:2px; gap:12px;")
-        ):
-            panel["title"] = ui.label("Trainer process").classes("ctitle")
-            ui.element("div").style("flex:1;")
-            panel["duration"] = ui.label("").classes("cmeta")
-        panel["context"] = (
-            ui.label(WAITING).classes("cmeta").style("margin-bottom:10px;")
-        )
+    with ui.element("section").classes("tml-resource-view") as card:
+        with ui.element("div").classes("tml-system-head"):
+            panel["context"] = ui.label(WAITING).classes("cmeta")
+            with ui.element("div").classes("cmeta tml-system-window"):
+                ui.icon("schedule", size="15px")
+                panel["window"] = ui.label("")
 
-        # Two tiles to a row on every host. A quarter of a half-width card
-        # wraps "Highest process memory" and "of host CPU · Rank 7", and a
-        # CPU-only host then shows exactly the top row of a GPU host's card.
-        panel["tilerow"] = (
-            ui.element("div")
-            .classes("tilerow tml-tiles-2")
-            .style("margin-bottom:10px;")
-        )
-        with panel["tilerow"]:
-            for key, label, accent in (
-                ("cpu", "CPU usage", theme.C_CPU),
-                ("rss", "Process memory", theme.C_MEM),
-                ("reserved", "cuda reserved", theme.C_GPU),
-                ("alloc", "cuda allocated", theme.C_GPU),
-            ):
-                tile = (
-                    ui.element("div")
-                    .classes("kpi")
-                    .style(f"--acc:{accent}; min-width:0;")
-                )
-                with tile:
-                    panel["tile_labels"][key] = ui.label(label).classes("klab")
-                    panel["tiles"][key] = ui.html(NA, sanitize=False).classes(
-                        "kval"
-                    )
-                    panel["subs"][key] = ui.label("").classes("ksub")
-                    if key in ("cpu", "rss"):
-                        panel["tile_tips"][key] = ui.tooltip(
-                            _median_tooltip(many=False, retained=False)
-                        )
+        with ui.element("div").classes("tml-system-grid") as grid:
+            panel["grid"] = grid
+            for key, title, icon, color in _TRAINER_TILES:
+                tile = ui.element("article").classes("glass tml-resource")
                 panel["tile_els"][key] = tile
+                with tile:
+                    with ui.element("div").classes("tml-resource-title"):
+                        ui.html(
+                            theme.resource_icon(icon, color), sanitize=False
+                        )
+                        ui.label(title)
+                    panel["tiles"][key] = ui.html(NA, sanitize=False).classes(
+                        "tml-reading"
+                    )
 
-        # The two graphs start shut: the tiles above already carry their
-        # numbers, and a reader opens a graph to see its shape.
+        details = ui.element("section").classes("glass tml-system-details")
+    with details:
+        # The charts can retain more history than the cards.
+        with ui.element("div").classes("tml-system-head"):
+            ui.label("History").classes("ctitle")
+            panel["duration"] = ui.label("").classes("cmeta")
+
         for key, head, unit in (
             ("cpu", "CPU usage", "%"),
             ("rss", "Process memory", " GiB"),
         ):
-            section, title, hint = _section(head)
+            section, title = _section(head)
             panel[f"{key}_section"] = section
             panel[f"{key}_label"] = title
-            panel[f"{key}_hint"] = hint
             with title:
                 panel[f"{key}_tip"] = ui.tooltip("")
             with section:
@@ -185,8 +137,14 @@ def build_process_section() -> Dict[str, Any]:
 
         # Hidden until more than one rank reports: one rank's details are
         # the tiles above.
-        expansion, panel["rows_title"], panel["rows_hint"] = _section(
-            "Rank details", hidden=True
+        expansion, panel["rows_title"] = _section("Rank details", hidden=True)
+        # Rank details can auto-open before the Trainer tab is first mounted.
+        expansion.props[":model-value"] = (
+            "window.traceMLNavigation.trainerRanks ?? false"
+        )
+        expansion.on(
+            "update:model-value",
+            js_handler="open => { window.traceMLNavigation.trainerRanks = open }",
         )
         panel["rows"] = expansion
         with expansion:
@@ -199,34 +157,10 @@ def build_process_section() -> Dict[str, Any]:
     return panel
 
 
-def disclosure_hint(is_open: bool) -> str:
-    """What a click on a section's header does next."""
-    return "click to close" if is_open else "click to open"
-
-
-def follow_open_state(section: Any, hint: Any) -> None:
-    """Keep ``hint`` saying what the next click on ``section`` does.
-
-    NiceGUI runs this on every change of the value, whether the reader
-    clicked or the card opened the section itself, so the words change as
-    the section does rather than on the next refresh.
-    """
-    section.on_value_change(
-        lambda event: setattr(hint, "text", disclosure_hint(bool(event.value)))
-    )
-
-
-def _section(heading: str, *, hidden: bool = False) -> Tuple[Any, Any, Any]:
-    """One collapsible section of the card: the element, its title, its hint.
-
-    The whole header toggles it, so "click to open" holds wherever on the
-    line the reader clicks, and Quasar makes that header an item Enter and
-    Space also toggle. The header is one line: what a section found goes in
-    its content, so a long run of facts cannot wrap the header onto two
-    lines and strand the chevron between them.
-    """
+def _section(heading: str, *, hidden: bool = False) -> Tuple[Any, Any]:
+    """Build a collapsible history or rank section with a local toggle."""
     element = (
-        ui.expansion()
+        ui.element("q-expansion-item")
         .classes("w-full tml-exp")
         .props("dense dense-toggle")
         .style("margin-top:6px;" + (" display:none;" if hidden else ""))
@@ -241,20 +175,14 @@ def _section(heading: str, *, hidden: bool = False) -> Tuple[Any, Any, Any]:
                 "tml-exp-title whitespace-nowrap"
             )
             ui.label("·").classes("cmeta")
-            hint = (
-                ui.label(disclosure_hint(False))
-                .classes("cmeta")
-                .style(
-                    "flex:1; min-width:0; white-space:nowrap; "
-                    "overflow:hidden; text-overflow:ellipsis;"
-                )
+            ui.element("span").classes("cmeta tml-exp-hint").props(
+                "aria-hidden=true"
             )
     # The header slot replaces Quasar's label, which still names the toggle
     # for a screen reader ("Expand", "Collapse"); without it all three
     # headers would read as a bare "Expand".
-    element.bind_text_from(title, "text")
-    follow_open_state(element, hint)
-    return element, title, hint
+    title.bind_text_to(element.props, "label")
+    return element, title
 
 
 def should_auto_open(*, prev_over: bool, over: bool) -> bool:
@@ -267,7 +195,7 @@ def should_auto_open(*, prev_over: bool, over: bool) -> bool:
 
 
 def header_context(payload: ProcessDashboardPayload) -> str:
-    """Whose process the block describes, under the title.
+    """Which trainer processes are reporting.
 
     A stale rank is not counted as reporting: the tiles exclude it, and a
     header that counted it would describe ranks the numbers do not cover.
@@ -324,7 +252,8 @@ def rows_facts(payload: ProcessDashboardPayload) -> str:
     so no word here classifies it.
     """
     coverage = payload.coverage
-    parts = []
+    # The table sits below history charts that can cover a longer period.
+    parts = [f"{RECENT_WINDOW_S:g}s averages and peaks"]
     if coverage.stale and coverage.excluding_stale:
         parts.append(f"{coverage.stale} stale, excluded")
     elif coverage.stale:
@@ -359,9 +288,7 @@ def rows_html(
     A rank that stopped is dimmed and kept. Dropping it would hide the one
     fact worth having when a job stalls, which is WHICH rank stopped.
 
-    Each row's CUDA columns come from that rank's least-headroom sample in
-    the recent window. Keeping allocated and reserved on the paired sample
-    makes the selected headline row directly verifiable in this table.
+    Each row uses the same recent average and independent peaks as the cards.
     CPU-only hosts omit the CUDA columns.
 
     Colour follows the graphs: ranks are not told apart by colour, and the
@@ -375,27 +302,19 @@ def rows_html(
         for trace in (chart.traces if chart else ())
     }
     columns = ["rank"] + (["gpu"] if gpu else [])
-    columns += ["node", "cpu usage", "process memory", "cpu trend"]
-    # Reserved before allocated, the order of the tiles above.
-    columns += (["cuda reserved", "cuda allocated"] if gpu else []) + ["age"]
+    columns += ["node", "avg CPU", "peak RAM", "cpu trend"]
+    if gpu:
+        columns += ["peak CUDA allocated", "peak CUDA reserved"]
+    columns.append("age")
     head = "<tr>" + "".join(f"<th>{name}</th>" for name in columns) + "</tr>"
     body = ""
     for rank in ranks:
         index = int(rank.global_rank)
-        # The median over the window, matching the tile above. Showing the
-        # newest sample here made the card contradict itself: the tile
-        # named R1 at its median while R1's own row showed its post
-        # teardown value, so the number a reader went to the rows to
-        # verify disagreed with the one that sent them there.
+        metrics = rank.metrics
         used, used_rest = format_gb_pair(
-            (
-                rank.ram_used_p50_bytes
-                if rank.ram_used_p50_bytes is not None
-                else rank.ram_used_bytes
-            ),
-            rank.ram_total_bytes,
+            metrics.ram_peak_bytes, rank.ram_total_bytes
         )
-        capacity = rank.cpu_capacity_percent
+        capacity = metrics.cpu_avg_percent
         cpu_colour = theme.C_CPU if index == cpu_rank else None
         cells = [_cell(f"R{index}")]
         if gpu:
@@ -423,7 +342,7 @@ def rows_html(
         )
         cells.append(
             _cell(
-                f"{used} {used_rest}",
+                f"{used} {used_rest}".rstrip(),
                 theme.C_MEM if index == mem_rank else None,
             )
         )
@@ -435,17 +354,12 @@ def rows_html(
             )
         )
         if gpu:
-            cuda = rank.cuda_least_headroom_sample
-            reserved, reserved_rest = format_gb_pair(
-                cuda.reserved_bytes if cuda is not None else None,
-                cuda.total_bytes if cuda is not None else None,
-            )
-            alloc, alloc_rest = format_gb_pair(
-                cuda.allocated_bytes if cuda is not None else None,
-                cuda.total_bytes if cuda is not None else None,
-            )
-            cells.append(_cell(f"{reserved} {reserved_rest}"))
-            cells.append(_cell(f"{alloc} {alloc_rest}"))
+            for peak in (
+                metrics.gpu_allocated_peak_bytes,
+                metrics.gpu_reserved_peak_bytes,
+            ):
+                value, unit = format_gb_pair(peak, rank.gpu_total_bytes)
+                cells.append(_cell(f"{value} {unit}".rstrip()))
         cells.append(_cell(format_age(rank.age_s)))
         row = '<tr class="tml-stale">' if rank.freshness == "stale" else "<tr>"
         body += row + "".join(cells) + "</tr>"
@@ -583,19 +497,13 @@ def _chart_signature(
         payload.window_len,
         payload.coverage.total,
         payload.coverage.stale,
-        _worst(payload.cpu_capacity),
-        _worst(payload.rss_worst),
+        payload.cpu_highlight_rank,
+        payload.ram_highlight_rank,
         tuple(
             trace.timestamps[-1] if trace.timestamps else None
             for trace in (chart.traces if chart else ())
         ),
     )
-
-
-def _worst(rollup: Optional[MetricRollup]) -> Optional[int]:
-    if rollup is None or rollup.worst_rank is None:
-        return None
-    return int(rollup.worst_rank)
 
 
 def _drawn(payload: ProcessDashboardPayload) -> List[RankChart]:
@@ -622,58 +530,6 @@ def _rolled(payload: ProcessDashboardPayload) -> Optional[RankChart]:
     return drawn[0]
 
 
-def _median_tooltip(*, many: bool, retained: bool) -> str:
-    period = _RECENT_MINUTE if retained else _SHOWN_PERIOD
-    if many:
-        return (
-            f"The displayed rank has the highest median value during "
-            f"{period}."
-        )
-    return f"Median over {period}."
-
-
-def _tile_gb(
-    panel: Dict[str, Any], key: str, rollup: Optional[MetricRollup], sub: str
-) -> None:
-    """A byte level against the capacity it is measured out of.
-
-    Every memory tile carries its denominator. A level without one cannot
-    be read: 14 GiB is unremarkable on an 80 GiB card and nearly fatal on a
-    16 GiB one.
-    """
-    value, rest = format_gb_pair(
-        rollup.now if rollup else None,
-        rollup.total if rollup else None,
-    )
-    panel["tiles"][key].content = theme.kval(value, f" {rest}" if rest else "")
-    panel["subs"][key].text = sub
-
-
-def _cuda_sub(
-    rollup: Optional[MetricRollup], *, many: bool, plain: str
-) -> str:
-    """Which rank a CUDA tile describes, when there is a choice of ranks."""
-    rank = _worst(rollup)
-    if many and rank is not None:
-        return f"least headroom · Rank {rank}"
-    return plain
-
-
-def _set_gpu_tiles(panel: Dict[str, Any], shown: bool) -> None:
-    """Show or drop the CUDA tiles, which fill the tile row's second line.
-
-    Dropped rather than marked absent: a CPU-only host has no CUDA memory
-    to report, and two tiles saying so tell the reader nothing.
-    """
-    if panel.get("_gpu_tiles") == shown:
-        return
-    panel["_gpu_tiles"] = shown
-    for key in ("reserved", "alloc"):
-        panel["tile_els"][key].style(
-            f"display:{'block' if shown else 'none'};"
-        )
-
-
 def _show(panel: Dict[str, Any], key: str, shown: bool) -> None:
     """Show or hide one element, touching it only when that changes."""
     flag = f"_{key}_shown"
@@ -684,78 +540,40 @@ def _show(panel: Dict[str, Any], key: str, shown: bool) -> None:
 
 
 def _update_tiles(
-    panel: Dict[str, Any],
-    data: ProcessDashboardPayload,
-    *,
-    many: bool,
-    retained: bool,
+    panel: Dict[str, Any], data: ProcessDashboardPayload, *, many: bool
 ) -> None:
-    capacity = data.cpu_capacity
-    worst = capacity.now if capacity else None
-    cpu_rank = _worst(capacity)
-    panel["tile_labels"]["cpu"].text = (
-        "Busiest rank CPU" if many else "CPU usage"
-    )
-    panel["tiles"]["cpu"].content = theme.kval(
-        num(worst, "{:.1f}") if worst is not None else NA,
-        "%" if worst is not None else "",
-    )
-    cpu_sub = "of host CPU" if worst is not None else ""
-    if cpu_sub and many and cpu_rank is not None:
-        cpu_sub += f" · Rank {cpu_rank}"
-    panel["subs"]["cpu"].text = cpu_sub
+    # Keep placeholders until the first reading establishes GPU availability.
+    show_cuda = not data.has_data or data.gpu_available
+    if panel["_gpu_tiles"] != show_cuda:
+        panel["_gpu_tiles"] = show_cuda
+        panel["grid"].classes(
+            replace=(
+                "tml-system-grid" if show_cuda else "tml-system-grid tml-two"
+            )
+        )
+        for key in ("alloc", "reserved"):
+            panel["tile_els"][key].style(
+                f"display:{'block' if show_cuda else 'none'};"
+            )
 
-    rss = data.rss_worst
-    mem_rank = _worst(rss)
-    panel["tile_labels"]["rss"].text = (
-        "Highest process memory" if many else "Process memory"
+    metrics = data.metrics
+    cpu = metrics.cpu_avg_percent
+    caption = "Average per rank" if many else "Average"
+    panel["tiles"]["cpu"].content = (
+        theme.resource_value(f"{cpu:.1f}", "%", caption)
+        if cpu is not None
+        else NA
     )
-    used, rest = format_gb_pair(
-        rss.now if rss else None, rss.total if rss else None
-    )
-    panel["tiles"]["rss"].content = theme.kval(
-        used, " GiB" if rss is not None else ""
-    )
-    if many:
-        panel["subs"]["rss"].text = (
-            f"Rank {mem_rank}" if mem_rank is not None else ""
+    for key, peak in (
+        ("rss", metrics.ram_peak_bytes),
+        ("alloc", metrics.gpu_allocated_peak_bytes),
+        ("reserved", metrics.gpu_reserved_peak_bytes),
+    ):
+        panel["tiles"][key].content = (
+            theme.resource_value(*format_gb_pair(peak, None), "Peak")
+            if peak is not None
+            else NA
         )
-    else:
-        # The denominator as ``format_gb_pair`` writes it ("/ 24.0 GiB"),
-        # so the host's RAM reads at the precision of every other GiB here.
-        panel["subs"]["rss"].text = (
-            f"of {rest[2:]} host RAM" if rest.startswith("/ ") else ""
-        )
-
-    tip = _median_tooltip(many=many, retained=retained)
-    for key in ("cpu", "rss"):
-        panel["tile_tips"][key].text = tip
-
-    # Before any rank reports, nothing is known about the GPU either way:
-    # the empty payload answers ``gpu_available`` with False only because
-    # it has no ranks to ask. Keeping the four-tile row until data arrives
-    # also keeps a GPU host's card from jumping on its first sample.
-    seen = data.has_data
-    _set_gpu_tiles(panel, data.gpu_available or not seen)
-    if data.gpu_available:
-        reserved = data.gpu_reserved
-        _tile_gb(
-            panel,
-            "reserved",
-            reserved,
-            _cuda_sub(reserved, many=many, plain="held by the process"),
-        )
-        allocated = data.gpu_allocated
-        _tile_gb(
-            panel,
-            "alloc",
-            allocated,
-            _cuda_sub(allocated, many=many, plain="live tensors"),
-        )
-    elif not seen:
-        for key in ("reserved", "alloc"):
-            panel["tiles"][key].content = NA
-            panel["subs"][key].text = ""
 
 
 def update_process_section(panel: Dict[str, Any], data: Any) -> None:
@@ -770,8 +588,8 @@ def update_process_section(panel: Dict[str, Any], data: Any) -> None:
     count = len(data.ranks)
     many = count > 1
     only = int(data.ranks[0].global_rank) if count == 1 else None
-    cpu_rank = _worst(data.cpu_capacity)
-    mem_rank = _worst(data.rss_worst)
+    cpu_rank = data.cpu_highlight_rank
+    mem_rank = data.ram_highlight_rank
     rolled = _rolled(data)
 
     # Whole seconds, rounded up: the header and the leftmost tick then name
@@ -783,18 +601,15 @@ def update_process_section(panel: Dict[str, Any], data: Any) -> None:
     if aligned is not None:
         aligned = (aligned[0], float(math.ceil(aligned[1])))
 
-    panel["title"].text = "Trainer processes" if many else "Trainer process"
+    panel["window"].text = (
+        f"Last {RECENT_WINDOW_S:g} seconds" if data.ranks else ""
+    )
     panel["context"].text = header_context(data)
     panel["duration"].text = header_duration(
         aligned[1] if aligned is not None else None, rolled
     )
 
-    _update_tiles(
-        panel,
-        data,
-        many=many,
-        retained=any(chart.is_retained for chart in _drawn(data)),
-    )
+    _update_tiles(panel, data, many=many)
 
     if changed:
         drawn = (
@@ -881,7 +696,9 @@ def update_process_section(panel: Dict[str, Any], data: Any) -> None:
     if should_auto_open(
         prev_over=bool(panel.get("_was_open")), over=data.rows_open
     ):
-        panel["rows"].value = True
+        panel["rows"].client.run_javascript(
+            "window.traceMLNavigation.trainerRanks = true"
+        )
     panel["_was_open"] = data.rows_open
     panel["rows_html"].content = rows_html(
         data.ranks,
