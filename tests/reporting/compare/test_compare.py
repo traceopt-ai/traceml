@@ -1196,17 +1196,21 @@ def test_compare_flags_regression_for_h2d_straggler() -> None:
 
 
 @pytest.mark.parametrize(
-    "section, build, status",
+    "section, build, lhs_status, rhs_status",
     [
-        ("step_memory", _step_memory_section, "NO DATA"),
-        ("step_time", _step_time_section, "WARMUP"),
+        ("step_memory", _step_memory_section, "NO DATA", "BALANCED"),
+        ("step_memory", _step_memory_section, "NO DATA", "HIGH PRESSURE"),
+        ("step_memory", _step_memory_section, "NO GPU", "BALANCED"),
+        ("step_time", _step_time_section, "WARMUP", "BALANCED"),
+        ("step_time", _step_time_section, "WARMUP", "INPUT-BOUND"),
+        ("step_time", _step_time_section, "INCOMPLETE DATA", "BALANCED"),
     ],
 )
 def test_compare_missing_diagnosis_is_not_a_regression(
-    section, build, status
+    section, build, lhs_status, rhs_status
 ) -> None:
-    lhs = _payload_with_sections(**{section: build(status=status)})
-    rhs = _payload_with_sections(**{section: build(status="BALANCED")})
+    lhs = _payload_with_sections(**{section: build(status=lhs_status)})
+    rhs = _payload_with_sections(**{section: build(status=rhs_status)})
 
     verdict = _build_compare(lhs, rhs)["verdict"]
 
