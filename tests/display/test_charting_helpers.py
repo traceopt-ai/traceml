@@ -217,29 +217,5 @@ def test_the_js_tick_words_match_the_header_words():
     assert json.loads(out) == expected
 
 
-@pytest.mark.parametrize(
-    "value,step,expected",
-    [
-        (1.111, 0.005, "1.111 GB"),
-        (1.52, 0.01, "1.52 GB"),
-        (1.5, 0.5, "1.5 GB"),
-        (45.0, 25.0, "45 GB"),
-    ],
-)
-def test_a_value_axis_label_is_written_at_the_formatters_precision(
-    value, step, expected
-):
-    """The Python twin of the JS formatter, used to size label room."""
-    assert charting.value_axis_label(value, step, " GB") == expected
-    decimals = str(len(expected.split(" ")[0].partition(".")[2]))
-    assert f"toFixed({decimals})" in charting.value_axis_formatter(step, " GB")
-
-
 def test_a_unit_axis_label_is_the_value_then_the_unit():
-    assert charting.unit_axis_label(30.0, "%") == "30%"
     assert charting.unit_axis_formatter("%") == "v=>v+'%'"
-
-
-def test_padded_tick_labels_share_one_width():
-    padded = charting.pad_tick_labels("v=>v+'%'", 8)
-    assert padded == "v=>(v=>v+'%')(v).padStart(8)"

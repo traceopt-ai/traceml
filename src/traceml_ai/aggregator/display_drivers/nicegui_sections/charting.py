@@ -32,20 +32,6 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 from .theme import BORDER, C_STEP_TIME, CARD_BG, INK, MUTED
 
 
-def capacity_axis_max(values: Sequence[Any]) -> float:
-    """Zero-anchored ceiling whose half is a whole percent (0 / 5 / 10).
-
-    Right for a share of a capacity: the distance from zero is the reading,
-    so zero must be on the axis.
-    """
-    numbers = [float(v) for v in values if v is not None]
-    peak = (max(numbers) * 1.2) if numbers else 0.0
-    for top in (4.0, 10.0, 20.0, 30.0, 40.0, 60.0, 80.0, 100.0):
-        if peak <= top:
-            return top
-    return 100.0
-
-
 def drift_axis_bounds(
     values: Sequence[Any],
     *,
@@ -119,31 +105,9 @@ def value_axis_formatter(step: float, unit: str) -> str:
     return f"v=>v.toFixed({_decimals(step)})+'{unit}'"
 
 
-def value_axis_label(value: float, step: float, unit: str) -> str:
-    """The label :func:`value_axis_formatter` writes for ``value``."""
-    return f"{float(value):.{_decimals(step)}f}{unit}"
-
-
 def unit_axis_formatter(unit: str) -> str:
     """Tick formatter that prints the value as it is, then the unit."""
     return f"v=>v+'{unit}'"
-
-
-def unit_axis_label(value: float, unit: str) -> str:
-    """The label :func:`unit_axis_formatter` writes for a round ``value``."""
-    return f"{float(value):g}{unit}"
-
-
-def pad_tick_labels(formatter: str, width: int) -> str:
-    """Wrap a tick formatter so every label is ``width`` characters wide.
-
-    Two charts stacked in one card fit their y labels separately, so a
-    "30%" axis and a "1.111 GiB" axis start their plots at different x and
-    the same moment sits at two positions. Tick labels are monospace and
-    right-aligned against the axis, so leading spaces move no visible
-    text; they make both charts reserve the same room for their labels.
-    """
-    return f"v=>({formatter})(v).padStart({int(width)})"
 
 
 # Seconds before the newest sample, written the way
@@ -291,35 +255,6 @@ def sparkline_svg(
         f'<polyline points="{coords}" fill="none" stroke="{color}" '
         'stroke-width="1.4"/></svg>'
     )
-
-
-def shared_span(*traces: Sequence[Any]) -> Optional[Tuple[float, float]]:
-    """One anchor and span covering every trace given.
-
-    Both Process charts are pinned to it so a vertical read across the pair
-    lands on the same moment. Each trace is expected to expose a
-    ``timestamps`` sequence.
-
-    The span is what was observed: zero until a second moment arrives.
-    :func:`apply_span_axis` gives the axis its own width floor, so a
-    header printing this span never reports the drawing floor as time.
-    """
-    starts: List[float] = []
-    ends: List[float] = []
-    for group in traces:
-        for trace in group or ():
-            stamps = [
-                float(value)
-                for value in getattr(trace, "timestamps", ()) or ()
-                if value is not None
-            ]
-            if stamps:
-                starts.append(stamps[0])
-                ends.append(stamps[-1])
-    if not ends:
-        return None
-    newest = max(ends)
-    return (newest, newest - min(starts))
 
 
 _GRID = "rgba(17,24,39,0.05)"
@@ -507,14 +442,9 @@ __all__ = [
     "step_time_options",
     "line_series",
     "apply_span_axis",
-    "capacity_axis_max",
     "drift_axis_bounds",
     "relative_ticks",
-    "shared_span",
-    "pad_tick_labels",
     "sparkline_svg",
     "unit_axis_formatter",
-    "unit_axis_label",
     "value_axis_formatter",
-    "value_axis_label",
 ]
