@@ -4,31 +4,17 @@
 # you may not use this file except in compliance with the License.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Build trainer metrics and chart series from process samples.
-
-Cards and rank details share the recent window. The committed step history
-and retained CPU and RAM charts have their own time ranges.
-"""
+"""Build trainer cards and timelines from the same recent per-rank samples."""
 
 from __future__ import annotations
 
 import time
 from collections import deque
 from dataclasses import replace
-from typing import Any, Deque, Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import Any, Deque, Iterable, List, Optional, Sequence, Tuple
 
-from traceml_ai.renderers.shared.freshness import (
-    CachedPayloadTTL,
-    FreshnessPolicy,
-)
-from traceml_ai.renderers.shared.run_series import (
-    DEFAULT_RUN_SERIES_POLICY,
-    RECENT_WINDOW_S,
-    RunSeriesPolicy,
-    maximum,
-    mean,
-    plan_run_series,
-)
+from traceml_ai.renderers.shared.freshness import CachedPayloadTTL
+from traceml_ai.renderers.shared.run_series import maximum, mean
 
 from .dashboard_models import (
     ChartSeries,
@@ -37,11 +23,10 @@ from .dashboard_models import (
     MetricRollup,
     ProcessDashboardPayload,
     ProcessHistoryEntry,
-    RankChart,
     RankCoverage,
     RankSnapshot,
-    RankTrace,
     TrainerMetrics,
+    TrainerSample,
 )
 from .reporting import RankClock
 from .reporting import opt_float as _opt_float
@@ -50,12 +35,6 @@ from .repository import ProcessRepository
 
 # Committed history only. Trainer cards use the recent time window.
 DASHBOARD_WINDOW = 100
-
-# A rolling mean over minutes cannot visibly change between two ticks, so
-# the whole-run reads refresh on their own slower clock. Recomputing them
-# every tick was the single largest cost measured in this block, which is
-# the demonstrated need this cache exists for.
-RUN_REFRESH_S = 15.0
 
 # Reserved-memory spread at which the per-rank rows have earned opening
 # themselves. Below this the rows are a detail; at or above it, WHICH rank
@@ -120,21 +99,13 @@ def _cpu_capacity_of(row: Any) -> Optional[float]:
     return used / cores
 
 
-def _rank_metrics(
-    rows: Sequence[Any], gpu_rows: Sequence[Any]
-) -> TrainerMetrics:
+def _rank_metrics(samples: Sequence[TrainerSample]) -> TrainerMetrics:
     """Summarize one rank's recent samples. CUDA peaks can occur separately."""
     return TrainerMetrics(
-        cpu_avg_percent=mean(_cpu_capacity_of(row) for row in rows),
-        ram_peak_bytes=maximum(
-            _opt_float(row["ram_used_bytes"]) for row in rows
-        ),
-        gpu_allocated_peak_bytes=maximum(
-            _opt_float(row["gpu_mem_used_bytes"]) for row in gpu_rows
-        ),
-        gpu_reserved_peak_bytes=maximum(
-            _opt_float(row["gpu_mem_reserved_bytes"]) for row in gpu_rows
-        ),
+        cpu_avg_percent=mean(s.cpu_percent for s in samples),
+        ram_peak_bytes=maximum(s.ram_bytes for s in samples),
+        gpu_allocated_peak_bytes=maximum(s.allocated_bytes for s in samples),
+        gpu_reserved_peak_bytes=maximum(s.reserved_bytes for s in samples),
     )
 
 
@@ -164,45 +135,6 @@ def _highlight_rank(
     return selected
 
 
-def _total_trace(traces: Sequence[RankTrace]) -> Optional[RankTrace]:
-    """Every rank summed, on the union of their sample times.
-
-    Ranks sample on their own clocks, so adding the series index by index
-    would add readings taken at different moments. Each rank's last known
-    value is carried forward to every timestamp instead, which is what a
-    step function does between samples, and the sum is taken there.
-
-    A rank that has not reported yet contributes nothing rather than a
-    zero, so the total does not dip while ranks are still starting.
-    """
-    usable = [t for t in traces if t.timestamps]
-    if len(usable) < 2:
-        return None
-    stamps = sorted({float(s) for t in usable for s in t.timestamps})
-    if not stamps:
-        return None
-
-    cursors = [0] * len(usable)
-    last: List[Optional[float]] = [None] * len(usable)
-    values: List[float] = []
-    for stamp in stamps:
-        for i, trace in enumerate(usable):
-            while (
-                cursors[i] < len(trace.timestamps)
-                and float(trace.timestamps[cursors[i]]) <= stamp
-            ):
-                last[i] = float(trace.values[cursors[i]])
-                cursors[i] += 1
-        seen = [v for v in last if v is not None]
-        values.append(sum(seen) if seen else 0.0)
-
-    return RankTrace(
-        global_rank=-1,
-        timestamps=tuple(stamps),
-        values=tuple(values),
-    )
-
-
 class ProcessDashboardComputer:
     """Advance the Process history and describe it.
 
@@ -224,18 +156,12 @@ class ProcessDashboardComputer:
         dashboard_max_rows: int = 200,
         stale_ttl_s: Optional[float] = 30.0,
         sampler_interval_s: Optional[float] = None,
-        run_series_policy: RunSeriesPolicy = DEFAULT_RUN_SERIES_POLICY,
     ) -> None:
         self._db = ProcessRepository(db_path=db_path)
         # The configured cadence, used only until the ranks show their
         # real one. Freshness is then judged on what arrived.
         self._configured_interval_s = sampler_interval_s
-        self._run_policy = run_series_policy
         self._cache_ttl = CachedPayloadTTL(ttl_s=stale_ttl_s)
-        # Per metric, because the two charts can be in different modes:
-        # only a retained chart is worth caching.
-        self._run_cache: Dict[str, RankChart] = {}
-        self._run_cache_at: Dict[str, float] = {}
         self._dashboard_rollup: Deque[ProcessHistoryEntry] = deque(
             maxlen=max(1, int(dashboard_max_rows))
         )
@@ -255,11 +181,8 @@ class ProcessDashboardComputer:
                 newest_timestamp_unix_ns = self._db.newest_timestamp_unix_ns(
                     conn
                 )
-                ranks, _policy, by_rank = self._rank_snapshots(
-                    conn, newest_timestamp_unix_ns
-                )
+                ranks = self._rank_snapshots(conn, newest_timestamp_unix_ns)
                 out = self._build_payload(ranks)
-                out = self._with_charts(conn, out, by_rank)
         except Exception:
             return self._return_stale()
 
@@ -291,11 +214,7 @@ class ProcessDashboardComputer:
         self,
         conn: Any,
         newest_timestamp_unix_ns: Optional[int],
-    ) -> Tuple[
-        Tuple[RankSnapshot, ...],
-        FreshnessPolicy,
-        Dict[int, List[Any]],
-    ]:
+    ) -> Tuple[RankSnapshot, ...]:
         """Every rank's own state, read on its own clock.
 
         The per-rank read and the freshness verdict live in
@@ -308,7 +227,7 @@ class ProcessDashboardComputer:
             newest_timestamp_unix_ns=newest_timestamp_unix_ns,
             configured_interval_s=self._configured_interval_s,
         )
-        snapshots = [
+        return tuple(
             self._snapshot_for(
                 rank_id,
                 clock.by_rank.get(rank_id, []),
@@ -316,8 +235,7 @@ class ProcessDashboardComputer:
                 clock=clock,
             )
             for rank_id in sorted(clock.newest_by_rank)
-        ]
-        return tuple(snapshots), clock.policy, clock.by_rank
+        )
 
     def _snapshot_for(
         self,
@@ -327,9 +245,30 @@ class ProcessDashboardComputer:
         *,
         clock: RankClock,
     ) -> RankSnapshot:
-        reported = [row for row in rows if _gpu_reported(row)]
-        # Teardown can clear the device fields in the last sample.
-        newest_gpu = reported[-1] if reported else None
+        # Teardown can clear CUDA fields. Keep the last known device, leaving
+        # gaps in the timeline wherever a sample has no usable reading.
+        newest_gpu = None
+        samples = []
+        for row in rows:
+            stamp = _optional_int(row["timestamp_unix_ns"])
+            gpu = _gpu_reported(row)
+            if gpu:
+                newest_gpu = row
+            samples.append(
+                TrainerSample(
+                    timestamp=stamp / 1e9 if stamp is not None else None,
+                    cpu_percent=_cpu_capacity_of(row),
+                    ram_bytes=_opt_float(row["ram_used_bytes"]),
+                    allocated_bytes=(
+                        _opt_float(row["gpu_mem_used_bytes"]) if gpu else None
+                    ),
+                    reserved_bytes=(
+                        _opt_float(row["gpu_mem_reserved_bytes"])
+                        if gpu
+                        else None
+                    ),
+                )
+            )
 
         reporting = clock.reporting_of(rank_id)
 
@@ -339,16 +278,14 @@ class ProcessDashboardComputer:
             gpu_index=_optional_int(
                 (newest_gpu or newest_row)["gpu_device_index"]
             ),
-            metrics=_rank_metrics(rows, reported),
+            samples=tuple(samples),
+            metrics=_rank_metrics(samples),
             ram_total_bytes=_opt_float(newest_row["ram_total_bytes"]),
             gpu_reserved_p50_bytes=_median(
                 [
-                    value
-                    for value in (
-                        _opt_float(r["gpu_mem_reserved_bytes"])
-                        for r in reported
-                    )
-                    if value is not None
+                    s.reserved_bytes
+                    for s in samples
+                    if s.reserved_bytes is not None
                 ]
             ),
             gpu_total_bytes=(
@@ -491,152 +428,6 @@ class ProcessDashboardComputer:
         if not armed or imbalance is None:
             return False
         return float(imbalance) >= IMBALANCE_OPEN_PCT
-
-    # --- whole-run series ------------------------------------------------
-    def _rank_charts(
-        self,
-        conn: Any,
-        recent_window_s: float,
-        by_rank: Dict[int, List[Any]],
-    ) -> Tuple[RankChart, RankChart]:
-        """Per-rank CPU and RSS, over the window or over the whole run."""
-        return (
-            self._one_chart(conn, "cpu", recent_window_s, by_rank),
-            self._one_chart(conn, "rss", recent_window_s, by_rank),
-        )
-
-    def _recent_chart(
-        self,
-        metric: str,
-        by_rank: Dict[int, List[Any]],
-        span_s: Optional[float],
-    ) -> RankChart:
-        """The live view: each rank's own samples, as they were taken.
-
-        Built from the rows the snapshot read already returned rather than
-        from a second query, and rebuilt every tick, because the whole
-        point of the recent view is that it moves.
-        """
-        value_of = (
-            _cpu_capacity_of
-            if metric == "cpu"
-            else (lambda row: _opt_float(row["ram_used_bytes"]))
-        )
-        traces = []
-        for rank_id in sorted(by_rank):
-            stamps, values = [], []
-            for row in by_rank[rank_id]:
-                stamp = _optional_int(row["timestamp_unix_ns"])
-                value = value_of(row)
-                if stamp is None or value is None:
-                    continue
-                stamps.append(stamp / 1_000_000_000)
-                values.append(value)
-            if stamps:
-                traces.append(
-                    RankTrace(
-                        global_rank=rank_id,
-                        timestamps=tuple(stamps),
-                        values=tuple(values),
-                    )
-                )
-        built = tuple(traces)
-        return RankChart(
-            mode="recent",
-            span_s=span_s,
-            traces=built,
-            total=_total_trace(built),
-        )
-
-    def _one_chart(
-        self,
-        conn: Any,
-        metric: str,
-        recent_window_s: float,
-        by_rank: Dict[int, List[Any]],
-    ) -> RankChart:
-        """One chart, in whichever mode the run has earned.
-
-        Only the retained branch is cached. A rolling mean over minutes
-        cannot visibly change between two ticks and recomputing it every
-        tick was the largest cost measured in this block, but the recent
-        view is the live one and a cached copy of it would be a chart that
-        stops moving.
-        """
-        stats = (
-            self._db.cpu_capacity_run_stats(conn)
-            if metric == "cpu"
-            else self._db.rss_run_stats(conn)
-        )
-        if stats is None:
-            return self._recent_chart(metric, by_rank, None)
-
-        mode = self._run_policy.mode_for(stats.span_s, recent_window_s)
-        if mode != "retained":
-            return self._recent_chart(metric, by_rank, stats.span_s)
-
-        now = time.time()
-        cached = self._run_cache.get(metric)
-        if (
-            cached is not None
-            and (now - self._run_cache_at.get(metric, 0.0)) < RUN_REFRESH_S
-        ):
-            return cached
-
-        plan = plan_run_series(
-            span_s=stats.span_s,
-            sample_count=stats.samples_per_rank,
-            policy=self._run_policy,
-        )
-        if plan is None:
-            return self._recent_chart(metric, by_rank, stats.span_s)
-
-        rows = (
-            self._db.fetch_cpu_capacity_run(conn, plan)
-            if metric == "cpu"
-            else self._db.fetch_rss_run(conn, plan)
-        )
-        rolled: Dict[int, Tuple[List[float], List[float], List[float]]] = {}
-        for rank_id, ts, roll_avg, roll_max in rows:
-            stamps, values, peaks = rolled.setdefault(rank_id, ([], [], []))
-            stamps.append(ts)
-            values.append(roll_avg)
-            peaks.append(roll_max)
-
-        built = tuple(
-            RankTrace(
-                global_rank=rank_id,
-                timestamps=tuple(rolled[rank_id][0]),
-                values=tuple(rolled[rank_id][1]),
-                peaks=tuple(rolled[rank_id][2]),
-            )
-            for rank_id in sorted(rolled)
-        )
-        chart = RankChart(
-            mode="retained",
-            window_s=plan.window_s,
-            span_s=stats.span_s,
-            traces=built,
-            total=_total_trace(built),
-        )
-        self._run_cache[metric] = chart
-        self._run_cache_at[metric] = now
-        return chart
-
-    # --- degraded reads --------------------------------------------------
-    def _with_charts(
-        self,
-        conn: Any,
-        payload: ProcessDashboardPayload,
-        by_rank: Dict[int, List[Any]],
-    ) -> ProcessDashboardPayload:
-        """Attach the per-rank charts, in whichever mode the run warrants."""
-        cpu_chart, rss_chart = self._rank_charts(
-            conn, RECENT_WINDOW_S, by_rank
-        )
-        return replace(
-            payload, cpu_capacity_chart=cpu_chart, rss_chart=rss_chart
-        )
 
     def _return_stale(self) -> ProcessDashboardPayload:
         """Reuse the last good payload while a read keeps failing.

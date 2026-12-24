@@ -4,7 +4,7 @@
 # you may not use this file except in compliance with the License.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Per-rank facts, rollups, coverage and the whole-run series.
+"""Per-rank facts, rollups, coverage and recent trainer samples.
 
 The payload only: nothing here imports NiceGUI, so a failure points at the
 computation rather than at a card.
@@ -24,6 +24,7 @@ from traceml_ai.renderers.process.dashboard_models import (
     ProcessDashboardPayload,
     RankSnapshot,
     TrainerMetrics,
+    TrainerSample,
 )
 
 
@@ -70,21 +71,12 @@ def _run(
 
 
 def test_rank_metrics_keep_independent_peaks_through_teardown():
-    rows = [
-        {
-            "cpu_percent": cpu,
-            "cpu_logical_core_count": 8,
-            "ram_used_bytes": ram,
-            "gpu_mem_used_bytes": allocated,
-            "gpu_mem_reserved_bytes": reserved,
-        }
-        for cpu, ram, allocated, reserved in (
-            (80, 8, 12, 14),
-            (400, 6, 9, 18),
-            (0, 1, None, None),
-        )
+    samples = [
+        TrainerSample(1, 10, 8, 12, 14),
+        TrainerSample(2, 50, 6, 9, 18),
+        TrainerSample(3, 0, 1, None, None),
     ]
-    assert _rank_metrics(rows, rows[:2]) == TrainerMetrics(
+    assert _rank_metrics(samples) == TrainerMetrics(
         cpu_avg_percent=20.0,
         ram_peak_bytes=8,
         gpu_allocated_peak_bytes=12,
@@ -102,12 +94,12 @@ def test_trainer_metrics_weight_ranks_equally_and_take_each_peak():
 
 
 def test_missing_readings_stay_distinct_from_zero_on_cpu_only_runs():
-    row = {"cpu_percent": 0, "cpu_logical_core_count": 8, "ram_used_bytes": 0}
-    missing = dict.fromkeys(row)
-    assert _rank_metrics([row, missing], []) == TrainerMetrics(
+    zero = TrainerSample(1, 0, 0, None, None)
+    missing = TrainerSample(2, None, None, None, None)
+    assert _rank_metrics([zero, missing]) == TrainerMetrics(
         cpu_avg_percent=0, ram_peak_bytes=0
     )
-    assert _rank_metrics([missing], []) == TrainerMetrics()
+    assert _rank_metrics([missing]) == TrainerMetrics()
     assert _trainer_metrics([]) == TrainerMetrics()
 
 
@@ -231,125 +223,20 @@ def test_aggregates_describe_the_live_ranks(process_db):
     assert any(r.global_rank == 3 for r in out.ranks)
 
 
-# --- the whole-run series ------------------------------------------------
-def test_a_short_run_stays_on_the_recent_view(process_db):
-    """Recent, and carrying data: the live view is the common case.
-
-    A run only outgrows its window after minutes, so nearly every chart a
-    reader sees is this one. An earlier version of this test asserted the
-    recent chart was EMPTY, which described the code rather than the
-    intent and left both charts blank on every short run.
-    """
-    _run(process_db, ranks=2, samples=20)
-    out = payload(process_db, sampler_interval_s=2.0)
-    chart = out.cpu_capacity_chart
-    assert chart.mode == "recent"
-    assert chart.is_retained is False
-    assert len(chart.traces) == 2
-    assert chart.traces[0].timestamps[0] == 1_700_000_002.0
-    assert all(trace.timestamps for trace in chart.traces)
-    assert all(
-        len(trace.timestamps) == len(trace.values) for trace in chart.traces
-    )
-
-
-def test_the_recent_view_moves_between_ticks(process_db):
-    """It must not be served from the whole-run cache.
-
-    The retained chart is a rolling mean over minutes and is cached
-    because rebuilding it every tick was this block's largest cost. The
-    recent chart is the live one, and a cached copy of it is a chart that
-    stops moving.
-    """
-    _run(process_db, ranks=2, samples=20)
-    computer = ProcessDashboardComputer(
-        db_path=process_db.path, sampler_interval_s=2.0
-    )
-    first = computer.compute().rss_chart
-    # Stay below the 60 s recent window plus its transition margin; this
-    # test is about live refresh, not the switch to retained history.
-    _run(process_db, ranks=2, samples=30)
-    second = computer.compute().rss_chart
-
-    assert first.mode == second.mode == "recent"
-    longest_before = max(len(t.timestamps) for t in first.traces)
-    longest_after = max(len(t.timestamps) for t in second.traces)
-    assert longest_after > longest_before
-
-
-def test_every_rank_gets_its_own_recent_line(process_db):
-    _run(process_db, ranks=4, samples=20)
-    chart = payload(process_db, sampler_interval_s=2.0).rss_chart
-    assert [t.global_rank for t in chart.traces] == [0, 1, 2, 3]
-
-
-def test_a_long_run_switches_to_the_retained_view(process_db):
-    _run(process_db, ranks=2, samples=300)
-    chart = payload(process_db, sampler_interval_s=2.0).cpu_capacity_chart
-    assert chart.mode == "retained"
-    assert chart.is_retained is True
-    assert chart.window_s is not None
-    assert len(chart.traces) == 2
-
-
-@pytest.mark.parametrize(
-    ("cadence_s", "duration_s", "expected_mode"),
-    (
-        (0.5, 60.0, "recent"),
-        (2.0, 60.0, "recent"),
-        (0.5, 80.0, "retained"),
-        (2.0, 80.0, "retained"),
-    ),
-)
-def test_chart_mode_depends_on_duration_not_sample_count(
-    process_db, cadence_s, duration_s, expected_mode
-):
-    """Equal-duration runs choose one mode at every sampling cadence."""
-    samples = int(duration_s / cadence_s) + 1
-    _run(
-        process_db,
-        ranks=2,
-        samples=samples,
-        cadence_s=cadence_s,
-    )
-
-    chart = payload(
-        process_db, sampler_interval_s=cadence_s
-    ).cpu_capacity_chart
-
-    assert chart.mode == expected_mode
-
-
-def test_the_mode_is_stated_never_inferred_from_an_empty_field(process_db):
-    """The previous payload left the view to guess from whichever series
-    happened to be populated. The mode is a field now."""
-    _run(process_db, ranks=2, samples=300)
-    out = payload(process_db, sampler_interval_s=2.0)
-    for chart in (out.cpu_capacity_chart, out.rss_chart):
-        assert chart.mode in ("recent", "retained")
-
-
-def test_the_point_budget_holds_for_every_rank(process_db):
-    """The stride is applied per rank, so it must be planned on the
-    BUSIEST rank. Planned on the average, a four-rank run with one early
-    death produced 145 points against a budget of 120."""
-    _run(process_db, ranks=4, samples=300, dies=(3, 100))
-    out = payload(process_db, sampler_interval_s=2.0)
-    for chart in (out.cpu_capacity_chart, out.rss_chart):
-        for trace in chart.traces:
-            assert len(trace.values) <= 120, (
-                chart.mode,
-                trace.global_rank,
-                len(trace.values),
-            )
-
-
-def test_each_retained_trace_carries_its_own_rank_and_peaks(process_db):
-    _run(process_db, ranks=3, samples=300)
-    chart = payload(process_db, sampler_interval_s=2.0).rss_chart
-    assert [t.global_rank for t in chart.traces] == [0, 1, 2]
-    for trace in chart.traces:
-        assert len(trace.timestamps) == len(trace.values) == len(trace.peaks)
+def test_timelines_use_the_same_recent_samples_as_the_cards(process_db):
+    _run(process_db, ranks=4, samples=120)
+    out = payload(process_db)
+    for rank in out.ranks:
+        assert len(rank.samples) == 31
+        assert rank.samples[-1].timestamp - rank.samples[0].timestamp == 60
+        assert rank.samples[-1] == TrainerSample(
+            1_700_000_240,
+            25,
+            (2 + 0.5 * rank.global_rank) * GB,
+            (4 + rank.global_rank) * GB,
+            (6 + 2 * rank.global_rank) * GB,
+        )
+        assert rank.metrics == _rank_metrics(rank.samples)
 
 
 # --- the older payload keeps working -------------------------------------
@@ -446,9 +333,7 @@ def test_the_recent_window_is_a_duration_not_a_sample_count(process_db):
     A card that says "recent 60s" has to mean 60 seconds on both, or two
     runs cannot be compared and the label is not true of either.
     """
-    from traceml_ai.renderers.process.dashboard_compute import (
-        RECENT_WINDOW_S,
-    )
+    from traceml_ai.renderers.shared.run_series import RECENT_WINDOW_S
 
     # 200 samples at 0.5 s: 100 s of history, of which 60 s is in window.
     for seq in range(1, 201):
@@ -543,47 +428,3 @@ def test_cuda_peaks_can_come_from_different_ranks_and_samples(process_db):
     assert out.metrics.gpu_allocated_peak_bytes == 24 * GB
     assert out.ranks[1].metrics.gpu_reserved_peak_bytes == 30 * GB
     assert out.ranks[1].gpu_reserved_p50_bytes == 2 * GB
-
-
-def test_the_total_sums_ranks_on_their_own_clocks(process_db):
-    """Ranks do not share a sample clock, so index-wise addition is wrong.
-
-    Each rank's last known value is carried forward to every timestamp in
-    the union and the sum is taken there, which is what a step function
-    does between samples.
-    """
-    # Two ranks, deliberately offset: rank 1 samples one second later.
-    for seq in range(1, 21):
-        for rank, offset, cpu in ((0, 0.0, 200.0), (1, 1.0, 400.0)):
-            process_db.insert(
-                observed_timestamp_unix_ns=int(
-                    (1_700_000_000 + seq * 2 + offset) * 1e9
-                ),
-                rank=rank,
-                global_rank=rank,
-                node_rank=0,
-                seq=seq,
-                timestamp_unix_ns=round(
-                    (1_700_000_000.0 + seq * 2 + offset) * 1_000_000_000
-                ),
-                cpu_percent=cpu,
-                cpu_logical_core_count=8,
-                ram_used_bytes=2.0 * GB,
-                ram_total_bytes=64.0 * GB,
-            )
-
-    chart = payload(process_db, sampler_interval_s=2.0).cpu_capacity_chart
-    assert chart.total is not None
-    # The union of two offset clocks has more points than either rank.
-    assert len(chart.total.timestamps) > max(
-        len(t.timestamps) for t in chart.traces
-    )
-    # 200% and 400% of 8 cores is 25% and 50% of the host, so 75% together.
-    assert max(chart.total.values) == pytest.approx(75.0, abs=0.5)
-
-
-def test_a_single_rank_has_no_total(process_db):
-    """A total identical to the only line is noise, not information."""
-    _run(process_db, ranks=1, samples=20)
-    chart = payload(process_db, sampler_interval_s=2.0).cpu_capacity_chart
-    assert chart.total is None

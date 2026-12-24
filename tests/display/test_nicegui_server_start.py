@@ -141,7 +141,10 @@ _SECTION_TITLES = [
     "GPU utilization",
     "CPU usage",
     "RAM usage",
-    "History",
+    "CPU usage",
+    "Process RAM",
+    "CUDA allocated",
+    "CUDA reserved",
 ]
 
 

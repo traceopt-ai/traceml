@@ -4,19 +4,17 @@
 # you may not use this file except in compliance with the License.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Trainer process cards, CPU and RAM history, and per-rank details."""
+"""Trainer process cards, selectable timelines, and per-rank details."""
 
 from __future__ import annotations
 
 import html
-import math
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, Optional, Sequence, Tuple
 
 from nicegui import ui
 
 from traceml_ai.renderers.process.dashboard_models import (
     ProcessDashboardPayload,
-    RankChart,
     RankSnapshot,
 )
 from traceml_ai.renderers.shared.run_series import RECENT_WINDOW_S
@@ -25,16 +23,17 @@ from . import charting, theme
 from .formatting import (
     NA,
     format_age,
-    format_elapsed,
     format_gb_pair,
     format_percent,
     num,
 )
-
-# The smallest range the memory graph draws, in GiB. A steady trainer moves
-# by kilobytes, and an axis fitted to that printed "0.586 GiB" on all three
-# ticks. A hundredth of a GiB is below any movement worth reading here.
-_MEMORY_MIN_SPAN_GB = 0.01
+from .resource_chart import (
+    build_metric_card,
+    build_resource_chart,
+    series_color,
+    trainer_chart_options,
+    update_resource_chart,
+)
 
 WAITING = "waiting for data"
 
@@ -45,38 +44,6 @@ _TRAINER_TILES = (
     ("reserved", "CUDA reserved", theme.MEMORY_ICON, "#ed862b"),
 )
 
-_CPU_TOOLTIP_ONE = (
-    "CPU used by the trainer process, as a share of the host's total CPU "
-    "capacity: 100% means every logical core busy. DataLoader workers are "
-    "separate processes and are not included, so host CPU high with this "
-    "low means the work is outside the trainer. On a hyperthreaded host, "
-    "logical capacity is reached before the cores saturate."
-)
-_CPU_TOOLTIP_MANY = (
-    "Each rank's trainer process, as a share of the host's total CPU "
-    "capacity: 100% means every logical core busy. DataLoader workers are "
-    "separate processes and are not included, so host CPU high with these "
-    "low means the work is outside the trainer. On a hyperthreaded host, "
-    "logical capacity is reached before the cores saturate."
-)
-_MEMORY_TOOLTIP_ONE = (
-    "Physical RAM held by the trainer process (its resident set). The "
-    "shape is the point: steady growth across the run is the signature of "
-    "a leak, which ends with the OS killing the process. It covers the "
-    "history retained for this run, not necessarily the whole run."
-)
-_MEMORY_TOOLTIP_MANY = (
-    "Physical RAM held by each rank's trainer process (its resident set). "
-    "The shape is the point: steady growth across the run is the signature "
-    "of a leak, which ends with the OS killing one rank. It covers the "
-    "history retained for this run, not necessarily the whole run."
-)
-
-# Hover values at the precision the tiles print, not rounded to a whole
-# unit: a CPU hover of "23%" beside a "22.9%" tile reads as a second
-# measurement.
-_CPU_HOVER = "v=>v.toFixed(1)+'%'"
-
 
 def build_process_section() -> Dict[str, Any]:
     """Build the block once; ``update_process_section`` fills it per tick."""
@@ -84,10 +51,6 @@ def build_process_section() -> Dict[str, Any]:
         "tiles": {},
         "tile_els": {},
         "_gpu_tiles": True,
-        # What ``_show`` last set; every one of these starts hidden.
-        "_rows_shown": False,
-        "_cpu_sub_shown": False,
-        "_rss_sub_shown": False,
     }
     with ui.element("section").classes("tml-resource-view") as card:
         with ui.element("div").classes("tml-system-head"):
@@ -99,45 +62,32 @@ def build_process_section() -> Dict[str, Any]:
         with ui.element("div").classes("tml-system-grid") as grid:
             panel["grid"] = grid
             for key, title, icon, color in _TRAINER_TILES:
-                tile = ui.element("article").classes("glass tml-resource")
+                tile, reading = build_metric_card(title, icon, color)
+                tile.props[":aria-pressed"] = (
+                    f"window.traceMLNavigation.trainerMetric === '{key}'"
+                )
+                tile.on(
+                    "click",
+                    js_handler=f"() => {{ window.traceMLNavigation.trainerMetric = '{key}' }}",
+                )
                 panel["tile_els"][key] = tile
-                with tile:
-                    with ui.element("div").classes("tml-resource-title"):
-                        ui.html(
-                            theme.resource_icon(icon, color), sanitize=False
-                        )
-                        ui.label(title)
-                    panel["tiles"][key] = ui.html(NA, sanitize=False).classes(
-                        "tml-reading"
-                    )
+                panel["tiles"][key] = reading
 
         details = ui.element("section").classes("glass tml-system-details")
     with details:
-        # The charts can retain more history than the cards.
-        with ui.element("div").classes("tml-system-head"):
-            ui.label("History").classes("ctitle")
-            panel["duration"] = ui.label("").classes("cmeta")
+        # The browser keeps the latest options for every metric. Only the
+        # selected chart mounts, including after the server exits.
+        with ui.element("q-tab-panels") as charts:
+            charts.props[":model-value"] = (
+                "window.traceMLNavigation.trainerMetric"
+            )
+            for key, title, _, _ in _TRAINER_TILES:
+                with ui.tab_panel(key):
+                    with ui.element("div").classes("tml-system-head"):
+                        ui.label(title).classes("ctitle")
+                    build_resource_chart(panel, key, legend=True)
 
-        for key, head, unit in (
-            ("cpu", "CPU usage", "%"),
-            ("rss", "Process memory", " GiB"),
-        ):
-            section, title = _section(head)
-            panel[f"{key}_section"] = section
-            panel[f"{key}_label"] = title
-            with title:
-                panel[f"{key}_tip"] = ui.tooltip("")
-            with section:
-                panel[f"{key}_sub"] = (
-                    ui.label("").classes("cmeta").style("display:none;")
-                )
-                panel[f"{key}_chart"] = ui.echart(
-                    charting.multi_line_options(unit)
-                ).style("height:92px; width:100%;")
-
-        # Hidden until more than one rank reports: one rank's details are
-        # the tiles above.
-        expansion, panel["rows_title"] = _section("Rank details", hidden=True)
+        expansion, panel["rows_title"] = _rank_details()
         # Rank details can auto-open before the Trainer tab is first mounted.
         expansion.props[":model-value"] = (
             "window.traceMLNavigation.trainerRanks ?? false"
@@ -152,35 +102,40 @@ def build_process_section() -> Dict[str, Any]:
                 "w-full overflow-x-auto"
             )
         panel["_was_open"] = False
-        panel["_signature"] = None
+
+    def on_error() -> None:
+        # Keep the last readings visible and retry even if the samples are unchanged.
+        panel["context"].text = "Trainer process unavailable"
+        panel.pop("_chart_samples", None)
+
+    panel["on_error"] = on_error
     panel["card"] = card
     return panel
 
 
-def _section(heading: str, *, hidden: bool = False) -> Tuple[Any, Any]:
-    """Build a collapsible history or rank section with a local toggle."""
+def _rank_details() -> Tuple[Any, Any]:
+    """Build the collapsible, browser-local rank details header."""
     element = (
         ui.element("q-expansion-item")
         .classes("w-full tml-exp")
         .props("dense dense-toggle")
-        .style("margin-top:6px;" + (" display:none;" if hidden else ""))
+        .style("margin-top:6px;")
     )
+    element.set_visibility(False)
     with element.add_slot("header"):
         with (
             ui.row()
             .classes("w-full items-center no-wrap")
             .style("gap:6px; min-width:0;")
         ):
-            title = ui.label(heading).classes(
+            title = ui.label("Rank details").classes(
                 "tml-exp-title whitespace-nowrap"
             )
             ui.label("·").classes("cmeta")
             ui.element("span").classes("cmeta tml-exp-hint").props(
                 "aria-hidden=true"
             )
-    # The header slot replaces Quasar's label, which still names the toggle
-    # for a screen reader ("Expand", "Collapse"); without it all three
-    # headers would read as a bare "Expand".
+    # The custom header still needs a label for screen readers.
     title.bind_text_to(element.props, "label")
     return element, title
 
@@ -217,34 +172,6 @@ def header_context(payload: ProcessDashboardPayload) -> str:
     return f"{lead} · one trainer process per rank"
 
 
-def rolling_words(chart: Optional[RankChart]) -> str:
-    """``rolling 30s averages`` for a whole-run graph, else nothing.
-
-    A point on whole-run history is not a sample, and a reader comparing
-    one with a tile needs to know that. The window is written the way the
-    header writes its span, so one line never mixes "5m 17s" with "30 s".
-    """
-    if chart is None or not chart.is_retained:
-        return ""
-    window = chart.window_s
-    if window is None or not math.isfinite(window) or window <= 0:
-        return "rolling averages"
-    return f"rolling {format_elapsed(window)} averages"
-
-
-def header_duration(span: Optional[float], rolled: Optional[RankChart]) -> str:
-    """The period the graphs cover, once, and what their points are.
-
-    Nothing until a span has been observed: one sample spans no time,
-    and the axis's one-second drawing floor is not an observation.
-    """
-    if span is None or span <= 0:
-        return ""
-    words = rolling_words(rolled)
-    last = f"Last {format_elapsed(span)}"
-    return f"{last} · {words}" if words else last
-
-
 def rows_facts(payload: ProcessDashboardPayload) -> str:
     """What the rank details found: coverage and spread, if any.
 
@@ -252,7 +179,6 @@ def rows_facts(payload: ProcessDashboardPayload) -> str:
     so no word here classifies it.
     """
     coverage = payload.coverage
-    # The table sits below history charts that can cover a longer period.
     parts = [f"{RECENT_WINDOW_S:g}s averages and peaks"]
     if coverage.stale and coverage.excluding_stale:
         parts.append(f"{coverage.stale} stale, excluded")
@@ -276,7 +202,6 @@ def _cell(text: str, colour: Optional[str] = None) -> str:
 
 def rows_html(
     ranks: Sequence[RankSnapshot],
-    chart: Optional[RankChart],
     *,
     gpu: bool = True,
     cpu_rank: Optional[int] = None,
@@ -291,16 +216,9 @@ def rows_html(
     Each row uses the same recent average and independent peaks as the cards.
     CPU-only hosts omit the CUDA columns.
 
-    Colour follows the graphs: ranks are not told apart by colour, and the
-    rank each graph highlights is marked in that graph's colour.
-
     ``facts`` (see :func:`rows_facts`) is a caption above the table, in
     the same markup so no layout gap opens between the two.
     """
-    trend = {
-        trace.global_rank: trace.values
-        for trace in (chart.traces if chart else ())
-    }
     columns = ["rank"] + (["gpu"] if gpu else [])
     columns += ["node", "avg CPU", "peak RAM", "cpu trend"]
     if gpu:
@@ -349,7 +267,7 @@ def rows_html(
         cells.append(
             _cell(
                 charting.sparkline_svg(
-                    trend.get(index, ()), cpu_colour or theme.MUTED
+                    [s.cpu_percent for s in rank.samples], series_color(index)
                 )
             )
         )
@@ -373,172 +291,6 @@ def rows_html(
     return caption + table
 
 
-def _rank_series(
-    chart: RankChart,
-    anchor: float,
-    scale: float,
-    *,
-    accent: str,
-    highlight: Optional[int],
-) -> List[Dict[str, Any]]:
-    """One line per rank, x in seconds before the shared anchor.
-
-    The highlighted rank is drawn in the graph's colour and on top; every
-    other rank is a thin muted line. With ``highlight`` ``None`` (one rank,
-    or no rank selected) every line is drawn in the graph's colour, so the
-    CPU and memory graphs stay distinguishable.
-
-    The highlighted rank is the LAST series, because ECharts paints later
-    series over earlier ones. ``z`` and the opacity are set on every
-    series, never only on the ones that differ: when the series count is
-    unchanged NiceGUI merges new options into the old by index, so a key
-    set on one tick outlives the rank it was set for. A ``z`` left behind
-    by an earlier highlight painted muted ranks over the accent line.
-    """
-    # A line through one point draws nothing, and the first ticks of every
-    # run are exactly that. Show the markers until there is a second
-    # sample to join them.
-    sparse = any(len(trace.timestamps) < 2 for trace in chart.traces)
-    series = []
-    for trace in sorted(
-        chart.traces, key=lambda t: int(t.global_rank) == highlight
-    ):
-        rank = int(trace.global_rank)
-        lead = highlight is None or rank == highlight
-        line = charting.line_series(
-            f"Rank {rank}",
-            accent if lead else theme.MUTED,
-            [
-                [stamp - anchor, value / scale]
-                for stamp, value in zip(trace.timestamps, trace.values)
-            ],
-            width=2.0 if lead else 1.0,
-        )
-        line["z"] = 3 if lead else 2
-        line["lineStyle"]["opacity"] = 1.0 if lead else 0.55
-        if sparse:
-            line["showSymbol"] = True
-            line["symbolSize"] = 4
-        series.append(line)
-    return series
-
-
-def _draw_chart(
-    element: Any,
-    *,
-    chart: Optional[RankChart],
-    aligned: Optional[Tuple[float, float]],
-    scale: float,
-    bounds_of: Any,
-    accent: str,
-    highlight: Optional[int],
-    unit: str,
-    hover: Optional[str] = None,
-) -> Optional[Tuple[str, str]]:
-    """Draw whichever history the payload carried.
-
-    Returns the y tick formatter and the widest label it writes, so the
-    caller can give both graphs the same label room; ``None`` when there
-    was nothing to draw. The caller sends the chart.
-    """
-    if chart is None or not chart.traces or aligned is None:
-        element.options["series"] = []
-        return None
-
-    anchor, span = aligned
-    element.options["series"] = _rank_series(
-        chart, anchor, scale, accent=accent, highlight=highlight
-    )
-    charting.apply_span_axis(element.options, span, anchor)
-
-    # The values, never the peaks. `peaks` are the rolling maxima and
-    # nothing draws them; fitting the axis to those put its floor above
-    # the drawn line, which clipped the early samples and understated the
-    # very drift this chart exists to show. The same holds for the total
-    # across ranks: it is not drawn, so it does not size the axis.
-    flat = [value / scale for trace in chart.traces for value in trace.values]
-    bounds = bounds_of(flat)
-    axis = element.options["yAxis"]
-    if isinstance(bounds, tuple):
-        low, high, tick = bounds
-        formatter = charting.value_axis_formatter(tick, unit)
-        widest = charting.value_axis_label(high, tick, unit)
-        axis["min"] = low
-        axis["max"] = high
-        axis["interval"] = tick
-    else:
-        formatter = charting.unit_axis_formatter(unit)
-        widest = charting.unit_axis_label(bounds, unit)
-        # Zero to the ceiling in two equal steps (0 / 15 / 30). With only
-        # the ceiling set, ECharts picked its own step and drew 0 / 20 / 30.
-        axis["min"] = 0
-        axis["max"] = bounds
-        axis["interval"] = bounds / 2.0
-    tooltip = element.options["tooltip"]
-    tooltip[":valueFormatter"] = f"v=>(v==null?'—':({hover or formatter})(v))"
-    return formatter, widest
-
-
-def _memory_bounds(values: Sequence[Any]) -> Tuple[float, float, float]:
-    return charting.drift_axis_bounds(values, min_span=_MEMORY_MIN_SPAN_GB)
-
-
-def _chart_signature(
-    payload: ProcessDashboardPayload,
-) -> Tuple[Any, ...]:
-    """What must change before the charts are worth re-sending.
-
-    The UI timer ticks faster than telemetry arrives, and a full options
-    dict per tick is pure websocket traffic. The highlighted ranks are
-    part of it because they decide each line's colour.
-    """
-    chart = payload.cpu_capacity_chart
-    return (
-        payload.window_len,
-        payload.coverage.total,
-        payload.coverage.stale,
-        payload.cpu_highlight_rank,
-        payload.ram_highlight_rank,
-        tuple(
-            trace.timestamps[-1] if trace.timestamps else None
-            for trace in (chart.traces if chart else ())
-        ),
-    )
-
-
-def _drawn(payload: ProcessDashboardPayload) -> List[RankChart]:
-    return [
-        chart
-        for chart in (payload.cpu_capacity_chart, payload.rss_chart)
-        if chart is not None and chart.traces
-    ]
-
-
-def _rolled(payload: ProcessDashboardPayload) -> Optional[RankChart]:
-    """The rolling window every drawn graph shares, if they share one.
-
-    Each metric picks its history from its own run statistics, so for a
-    tick one graph can draw whole-run averages while the other still draws
-    samples, or the two can average over different windows. The header
-    then names no window, and each whole-run graph names its own.
-    """
-    drawn = _drawn(payload)
-    if not drawn or not all(chart.is_retained for chart in drawn):
-        return None
-    if len({chart.window_s for chart in drawn}) != 1:
-        return None
-    return drawn[0]
-
-
-def _show(panel: Dict[str, Any], key: str, shown: bool) -> None:
-    """Show or hide one element, touching it only when that changes."""
-    flag = f"_{key}_shown"
-    if panel.get(flag) == shown:
-        return
-    panel[flag] = shown
-    panel[key].style(f"display:{'block' if shown else 'none'};")
-
-
 def _update_tiles(
     panel: Dict[str, Any], data: ProcessDashboardPayload, *, many: bool
 ) -> None:
@@ -552,8 +304,11 @@ def _update_tiles(
             )
         )
         for key in ("alloc", "reserved"):
-            panel["tile_els"][key].style(
-                f"display:{'block' if show_cuda else 'none'};"
+            panel["tile_els"][key].set_visibility(show_cuda)
+        if not show_cuda:
+            panel["grid"].client.run_javascript(
+                "if (['alloc','reserved'].includes(window.traceMLNavigation.trainerMetric)) "
+                "window.traceMLNavigation.trainerMetric = 'cpu'"
             )
 
     metrics = data.metrics
@@ -581,115 +336,25 @@ def update_process_section(panel: Dict[str, Any], data: Any) -> None:
     if not isinstance(data, ProcessDashboardPayload):
         return
 
-    signature = _chart_signature(data)
-    changed = signature != panel.get("_signature")
-    panel["_signature"] = signature
-
     count = len(data.ranks)
     many = count > 1
-    only = int(data.ranks[0].global_rank) if count == 1 else None
-    cpu_rank = data.cpu_highlight_rank
-    mem_rank = data.ram_highlight_rank
-    rolled = _rolled(data)
-
-    # Whole seconds, rounded up: the header and the leftmost tick then name
-    # the same span, and no sample falls off the left edge.
-    aligned = charting.shared_span(
-        data.cpu_capacity_chart.traces if data.cpu_capacity_chart else (),
-        data.rss_chart.traces if data.rss_chart else (),
-    )
-    if aligned is not None:
-        aligned = (aligned[0], float(math.ceil(aligned[1])))
-
     panel["window"].text = (
         f"Last {RECENT_WINDOW_S:g} seconds" if data.ranks else ""
     )
     panel["context"].text = header_context(data)
-    panel["duration"].text = header_duration(
-        aligned[1] if aligned is not None else None, rolled
-    )
-
     _update_tiles(panel, data, many=many)
 
-    if changed:
-        drawn = (
-            (
-                panel["cpu_chart"],
-                _draw_chart(
-                    panel["cpu_chart"],
-                    chart=data.cpu_capacity_chart,
-                    aligned=aligned,
-                    scale=1.0,
-                    bounds_of=charting.capacity_axis_max,
-                    accent=theme.C_CPU,
-                    highlight=cpu_rank if many else None,
-                    unit="%",
-                    hover=_CPU_HOVER,
-                ),
-            ),
-            (
-                panel["rss_chart"],
-                _draw_chart(
-                    panel["rss_chart"],
-                    chart=data.rss_chart,
-                    aligned=aligned,
-                    scale=float(1024**3),
-                    bounds_of=_memory_bounds,
-                    accent=theme.C_MEM,
-                    highlight=mem_rank if many else None,
-                    unit=" GiB",
-                ),
-            ),
-        )
-        # One label width for both graphs, so their plots start at the
-        # same x and a vertical read across the pair is one moment.
-        width = max(
-            (len(axis[1]) for _el, axis in drawn if axis is not None),
-            default=0,
-        )
-        for element, axis in drawn:
-            if axis is not None:
-                element.options["yAxis"]["axisLabel"][":formatter"] = (
-                    charting.pad_tick_labels(axis[0], width)
-                )
-            element.update()
+    # Changes in rank age alone do not require new chart data.
+    signature = tuple((rank.global_rank, rank.samples) for rank in data.ranks)
+    if signature != panel.get("_chart_samples"):
+        for key, _, _, color in _TRAINER_TILES:
+            options = trainer_chart_options(key, data.ranks, color)
+            update_resource_chart(
+                panel, key, options, has_data=bool(data.ranks)
+            )
+        panel["_chart_samples"] = signature
 
-    if many:
-        panel["cpu_label"].text = "CPU usage by rank"
-        panel["rss_label"].text = "Process memory by rank"
-        cpu_sub = (
-            f"Rank {cpu_rank} highlighted" if cpu_rank is not None else ""
-        )
-        rss_sub = (
-            f"Rank {mem_rank} highlighted" if mem_rank is not None else ""
-        )
-        panel["cpu_tip"].text = _CPU_TOOLTIP_MANY
-        panel["rss_tip"].text = _MEMORY_TOOLTIP_MANY
-    else:
-        panel["cpu_label"].text = "CPU usage"
-        panel["rss_label"].text = "Process memory"
-        cpu_sub = (
-            f"Rank {only} · share of host CPU" if only is not None else ""
-        )
-        rss_sub = (
-            f"Rank {only} · physical RAM used" if only is not None else ""
-        )
-        panel["cpu_tip"].text = _CPU_TOOLTIP_ONE
-        panel["rss_tip"].text = _MEMORY_TOOLTIP_ONE
-    for key, sub, chart in (
-        ("cpu", cpu_sub, data.cpu_capacity_chart),
-        ("rss", rss_sub, data.rss_chart),
-    ):
-        # The header names a rolling window only when both graphs share
-        # it; otherwise a whole-run graph names its own here.
-        note = ""
-        if rolled is None and chart is not None and chart.traces:
-            note = rolling_words(chart)
-        text = " · ".join(part for part in (sub, note) if part)
-        panel[f"{key}_sub"].text = text
-        _show(panel, f"{key}_sub", bool(text))
-
-    _show(panel, "rows", many)
+    panel["rows"].set_visibility(many)
     panel["rows_title"].text = (
         f"Rank details ({count})" if many else "Rank details"
     )
@@ -702,9 +367,8 @@ def update_process_section(panel: Dict[str, Any], data: Any) -> None:
     panel["_was_open"] = data.rows_open
     panel["rows_html"].content = rows_html(
         data.ranks,
-        data.cpu_capacity_chart,
         gpu=data.gpu_available,
-        cpu_rank=cpu_rank if many else only,
-        mem_rank=mem_rank if many else only,
+        cpu_rank=data.cpu_highlight_rank,
+        mem_rank=data.ram_highlight_rank,
         facts=rows_facts(data),
     )

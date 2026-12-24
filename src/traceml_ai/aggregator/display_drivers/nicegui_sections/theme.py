@@ -295,10 +295,10 @@ _SYSTEM_CSS = """
 .tml-resource-view{width:100%; min-width:0; padding:2px;}
 .tml-resource-view>.tml-system-head{margin-top:0;}
 .tml-resource-view .tml-system-window{margin-left:auto;}
-.tml-gpu-card{display:flex; flex-direction:column; cursor:pointer; text-align:left; font:inherit; color:var(--ink);}
-.tml-gpu-card:hover{border-color:var(--trace);}
-.tml-gpu-card[aria-pressed="true"]{border-color:var(--trace); box-shadow:0 0 0 1px var(--trace);}
-.tml-gpu-card:focus-visible{outline:2px solid var(--trace); outline-offset:2px;}
+.tml-metric-card{display:flex; flex-direction:column; cursor:pointer; text-align:left; font:inherit; color:var(--ink);}
+.tml-metric-card:hover{border-color:var(--trace);}
+.tml-metric-card[aria-pressed="true"]{border-color:var(--trace); box-shadow:0 0 0 1px var(--trace);}
+.tml-metric-card:focus-visible{outline:2px solid var(--trace); outline-offset:2px;}
 .tml-reading .kval .cmeta{font-weight:400; letter-spacing:normal; margin-top:6px; line-height:1.3;}
 .tml-reading .kval:only-child{max-width:100%;}
 .tml-resource-view>.tml-system-grid+.tml-system-details{margin-top:18px;}
@@ -311,10 +311,10 @@ _SYSTEM_CSS = """
   .tml-host-charts{grid-template-columns:1fr; gap:12px;}
   .tml-host-charts .tml-host-value{font-size:13px;}
 }
-.tml-gpu-legend{display:flex; flex-wrap:wrap; justify-content:center; gap:6px 18px; color:#51637e; font-size:var(--text-sm);}
-.tml-gpu-legend:not(:empty){margin-top:12px;}
-.tml-gpu-legend span{display:flex; align-items:center; gap:6px;}
-.tml-gpu-legend span::before,.tml-device-summary tbody th::before{content:""; display:inline-block; background:var(--trace); width:9px; height:9px; border-radius:50%;}
+.tml-resource-legend{display:flex; flex-wrap:wrap; justify-content:center; gap:6px 18px; color:#51637e; font-size:var(--text-sm);}
+.tml-resource-legend:not(:empty){margin-top:12px;}
+.tml-resource-legend span{display:flex; align-items:center; gap:6px;}
+.tml-resource-legend span::before,.tml-device-summary tbody th::before{content:""; display:inline-block; background:var(--trace); width:9px; height:9px; border-radius:50%;}
 .tml-device-summary{margin-top:18px; overflow-x:auto; padding-bottom:6px;}
 .tml-device-summary table{width:100%; border-collapse:collapse; text-align:right; font-size:var(--text-base); font-variant-numeric:tabular-nums;}
 .tml-device-summary caption{text-align:left; padding:16px 20px 14px;}
