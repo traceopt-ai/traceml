@@ -37,6 +37,8 @@ from traceml_ai.renderers.shared.run_series import (
     DEFAULT_RUN_SERIES_POLICY,
     RECENT_WINDOW_S,
     RunSeriesPolicy,
+    maximum,
+    mean,
     plan_run_series,
 )
 
@@ -52,6 +54,7 @@ from .dashboard_models import (
     RankCoverage,
     RankSnapshot,
     RankTrace,
+    TrainerMetrics,
 )
 from .reporting import RankClock
 from .reporting import opt_float as _opt_float
@@ -170,6 +173,38 @@ def _cpu_capacity_of(row: Any) -> Optional[float]:
     if used is None or cores is None or cores <= 0:
         return None
     return used / cores
+
+
+def _rank_metrics(
+    rows: Sequence[Any], gpu_rows: Sequence[Any]
+) -> TrainerMetrics:
+    """Summarize one rank's recent samples. CUDA peaks can occur separately."""
+    return TrainerMetrics(
+        cpu_avg_percent=mean(_cpu_capacity_of(row) for row in rows),
+        ram_peak_bytes=maximum(
+            _opt_float(row["ram_used_bytes"]) for row in rows
+        ),
+        gpu_allocated_peak_bytes=maximum(
+            _opt_float(row["gpu_mem_used_bytes"]) for row in gpu_rows
+        ),
+        gpu_reserved_peak_bytes=maximum(
+            _opt_float(row["gpu_mem_reserved_bytes"]) for row in gpu_rows
+        ),
+    )
+
+
+def _trainer_metrics(ranks: Sequence[TrainerMetrics]) -> TrainerMetrics:
+    """Give each reporting rank equal CPU weight, even at different cadences."""
+    return TrainerMetrics(
+        cpu_avg_percent=mean(rank.cpu_avg_percent for rank in ranks),
+        ram_peak_bytes=maximum(rank.ram_peak_bytes for rank in ranks),
+        gpu_allocated_peak_bytes=maximum(
+            rank.gpu_allocated_peak_bytes for rank in ranks
+        ),
+        gpu_reserved_peak_bytes=maximum(
+            rank.gpu_reserved_peak_bytes for rank in ranks
+        ),
+    )
 
 
 def _total_trace(traces: Sequence[RankTrace]) -> Optional[RankTrace]:

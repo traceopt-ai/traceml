@@ -77,6 +77,16 @@ class ProcessHistoryEntry:
 
 
 @dataclass(frozen=True)
+class TrainerMetrics:
+    """Mean host CPU share and sampled memory peaks for one or more ranks."""
+
+    cpu_avg_percent: Optional[float] = None
+    ram_peak_bytes: Optional[float] = None
+    gpu_allocated_peak_bytes: Optional[float] = None
+    gpu_reserved_peak_bytes: Optional[float] = None
+
+
+@dataclass(frozen=True)
 class RankSnapshot:
     """One rank's own state, on its own clock.
 
@@ -299,4 +309,5 @@ __all__ = [
     "RankCoverage",
     "RankSnapshot",
     "RankTrace",
+    "TrainerMetrics",
 ]

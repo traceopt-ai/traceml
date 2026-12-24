@@ -17,10 +17,13 @@ import pytest
 from tests.renderers.process.conftest import GB
 from traceml_ai.renderers.process.dashboard_compute import (
     ProcessDashboardComputer,
+    _rank_metrics,
+    _trainer_metrics,
 )
 from traceml_ai.renderers.process.dashboard_models import (
     ProcessDashboardPayload,
     RankSnapshot,
+    TrainerMetrics,
 )
 
 
@@ -64,6 +67,48 @@ def _run(
                 gpu_mem_reserved_bytes=(6.0 + rank * 2) * GB,
                 gpu_mem_total_bytes=40.0 * GB,
             )
+
+
+def test_rank_metrics_keep_independent_peaks_through_teardown():
+    rows = [
+        {
+            "cpu_percent": cpu,
+            "cpu_logical_core_count": 8,
+            "ram_used_bytes": ram,
+            "gpu_mem_used_bytes": allocated,
+            "gpu_mem_reserved_bytes": reserved,
+        }
+        for cpu, ram, allocated, reserved in (
+            (80, 8, 12, 14),
+            (400, 6, 9, 18),
+            (0, 1, None, None),
+        )
+    ]
+    assert _rank_metrics(rows, rows[:2]) == TrainerMetrics(
+        cpu_avg_percent=20.0,
+        ram_peak_bytes=8,
+        gpu_allocated_peak_bytes=12,
+        gpu_reserved_peak_bytes=18,
+    )
+
+
+def test_trainer_metrics_weight_ranks_equally_and_take_each_peak():
+    ranks = [
+        TrainerMetrics(10, 8, 12, 14),
+        TrainerMetrics(20, 6, 9, 18),
+        TrainerMetrics(),
+    ]
+    assert _trainer_metrics(ranks) == TrainerMetrics(15, 8, 12, 18)
+
+
+def test_missing_readings_stay_distinct_from_zero_on_cpu_only_runs():
+    row = {"cpu_percent": 0, "cpu_logical_core_count": 8, "ram_used_bytes": 0}
+    missing = dict.fromkeys(row)
+    assert _rank_metrics([row, missing], []) == TrainerMetrics(
+        cpu_avg_percent=0, ram_peak_bytes=0
+    )
+    assert _rank_metrics([missing], []) == TrainerMetrics()
+    assert _trainer_metrics([]) == TrainerMetrics()
 
 
 # --- per-rank history ----------------------------------------------------
