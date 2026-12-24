@@ -313,8 +313,10 @@ class DiagnosisRegressionRule:
         if (
             lhs_step
             and rhs_step
-            and step_time_status_rank(rhs_step)
-            > step_time_status_rank(lhs_step)
+            # Rank 0 means no diagnosis, so it cannot get worse.
+            and 0
+            < step_time_status_rank(lhs_step)
+            < step_time_status_rank(rhs_step)
         ):
             return CompareFinding(
                 status="REGRESSION",
@@ -334,8 +336,10 @@ class DiagnosisRegressionRule:
         if (
             lhs_mem
             and rhs_mem
-            and step_memory_status_rank(rhs_mem)
-            > step_memory_status_rank(lhs_mem)
+            # Rank 0 means no diagnosis, so it cannot get worse.
+            and 0
+            < step_memory_status_rank(lhs_mem)
+            < step_memory_status_rank(rhs_mem)
         ):
             return CompareFinding(
                 status="REGRESSION",
