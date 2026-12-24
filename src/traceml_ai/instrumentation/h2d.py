@@ -13,6 +13,10 @@ def device_type(value: Any) -> Optional[str]:
     if isinstance(value, torch.Tensor):
         return value.device.type
 
+    if isinstance(value, int) and not isinstance(value, bool):
+        # A device ordinal, as in x.to(rank), names a CUDA device.
+        return "cuda" if torch.cuda.is_available() else None
+
     if isinstance(value, str):
         try:
             return torch.device(value).type
@@ -30,6 +34,7 @@ def is_cuda_target(args: tuple[Any, ...], kwargs: dict[str, Any]) -> bool:
       x.to("cuda")
       x.to(torch.device("cuda"))
       x.to(device="cuda")
+      x.to(0)
       x.to(other_cuda_tensor)
     """
     first = args[0] if args else None

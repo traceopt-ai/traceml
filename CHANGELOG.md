@@ -7,6 +7,10 @@ which carry the full historical notes for versions predating this file.
 
 ## [Unreleased]
 
+- Host-to-device timing now records transfers that name the GPU by its
+  ordinal, such as `batch.to(rank)` or `batch.to(device=0)`. These calls
+  were not timed before, so `h2d_ms` can now be higher for such scripts.
+
 - Live Step Time now shares the final report's one-step startup policy.
   Startup step IDs are excluded after rank alignment, before calculating
   timing metrics and trends. A window containing only one step keeps it;
