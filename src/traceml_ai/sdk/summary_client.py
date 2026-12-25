@@ -104,6 +104,7 @@ def final_summary(
     poll_interval_sec: float = 0.1,
     print_text: bool = False,
     rank0_only: bool = True,
+    through_step: Optional[int] = None,
 ) -> Optional[Dict[str, Any]]:
     """
     Request and return the full final_summary.json payload for this session.
@@ -121,6 +122,12 @@ def final_summary(
         If True, print the final summary text artifact after it is generated.
     rank0_only:
         If True, return ``None`` on non-zero ranks.
+    through_step:
+        Last training step to include. The report then ends at that step and
+        has a ``step_coverage`` entry that says whether every expected rank
+        completed it, with the steps and ranks included. The call does not
+        wait for missing measurements. By default the report covers whatever
+        data has arrived.
 
     Returns
     -------
@@ -133,7 +140,16 @@ def final_summary(
     RuntimeError
         If TraceML session context is unavailable, history is disabled, the
         aggregator reports an error, or the request times out.
+    ValueError
+        If ``through_step`` is not a non-negative integer.
     """
+    if through_step is not None and (
+        isinstance(through_step, bool)
+        or not isinstance(through_step, int)
+        or through_step < 0
+    ):
+        raise ValueError("through_step must be a non-negative integer")
+
     if rank0_only and not is_primary_rank():
         return None
 
@@ -147,9 +163,13 @@ def final_summary(
     handle = _live_runtime_handle()
     if handle is None:
         # No training runs in this process, so a saved report can answer.
-        existing = _load_existing_final_summary(
-            ctx.session_root,
-            print_text=print_text,
+        existing = (
+            _load_existing_final_summary(
+                ctx.session_root,
+                print_text=print_text,
+            )
+            if through_step is None
+            else None
         )
         if existing is not None:
             return existing
@@ -165,7 +185,7 @@ def final_summary(
                 file=sys.stderr,
             )
 
-    request = build_final_summary_request()
+    request = build_final_summary_request(through_step)
     request_path = get_final_summary_request_path(ctx.session_root)
     response_path = get_final_summary_response_path(ctx.session_root)
 
@@ -201,6 +221,8 @@ def final_summary(
                 print(f"[TraceML] WARNING: {warning}", file=sys.stderr)
 
             if print_text:
+                if through_step is not None:
+                    print(summary.get("text", ""))
                 summary_txt_path = response.get("summary_txt_path")
                 if summary_txt_path:
                     text = _read_text_or_empty(Path(summary_txt_path))

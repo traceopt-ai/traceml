@@ -62,6 +62,8 @@ class FinalSummaryRequest:
     global_rank: int
     local_rank: int
     node_rank: int
+    # Last step the report should include; None asks for a best-effort report.
+    through_step: Optional[int] = None
 
 
 @dataclass(frozen=True)
@@ -183,6 +185,16 @@ def get_final_summary_html_path(session_root: Path) -> Path:
     return Path(session_root).resolve() / "final_summary.html"
 
 
+def get_step_summary_json_path(session_root: Path, through_step: int) -> Path:
+    """
+    Return the JSON artifact path of a summary requested through one step.
+    """
+    return (
+        Path(session_root).resolve()
+        / f"final_summary_step_{int(through_step)}.json"
+    )
+
+
 def load_json_or_none(path: Path) -> Optional[Dict[str, Any]]:
     """
     Load JSON from disk if possible, otherwise return None.
@@ -194,7 +206,9 @@ def load_json_or_none(path: Path) -> Optional[Dict[str, Any]]:
         return None
 
 
-def build_final_summary_request() -> FinalSummaryRequest:
+def build_final_summary_request(
+    through_step: Optional[int] = None,
+) -> FinalSummaryRequest:
     """
     Build a final-summary request payload from the current process context.
     """
@@ -207,6 +221,7 @@ def build_final_summary_request() -> FinalSummaryRequest:
         global_rank=identity.global_rank,
         local_rank=identity.local_rank,
         node_rank=identity.node_rank,
+        through_step=through_step,
     )
 
 

@@ -43,6 +43,7 @@ def final_summary(
     poll_interval_sec: float = 0.1,
     print_text: bool = False,
     rank0_only: bool = True,
+    through_step: Optional[int] = None,
 ) -> Optional[Dict[str, Any]]:
     """Return the full final-summary payload for the active session.
 
@@ -56,6 +57,12 @@ def final_summary(
         Print the matching ``final_summary.txt`` artifact when available.
     rank0_only:
         Return ``None`` on non-primary ranks when true.
+    through_step:
+        Last training step to include. The report then ends at that step and
+        has a ``step_coverage`` entry that says whether every expected rank
+        completed it, with the steps and ranks included. The call does not
+        wait for missing measurements. By default the report covers whatever
+        data has arrived.
 
     Returns
     -------
@@ -68,12 +75,15 @@ def final_summary(
     RuntimeError
         If session history is unavailable, the aggregator returns an error, or
         the request times out.
+    ValueError
+        If ``through_step`` is not a non-negative integer.
     """
     return _final_summary(
         timeout_sec=timeout_sec,
         poll_interval_sec=poll_interval_sec,
         print_text=print_text,
         rank0_only=rank0_only,
+        through_step=through_step,
     )
 
 
