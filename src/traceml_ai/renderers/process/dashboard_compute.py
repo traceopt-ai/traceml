@@ -4,22 +4,10 @@
 # you may not use this file except in compliance with the License.
 # SPDX-License-Identifier: Apache-2.0
 
-"""What the Process numbers mean.
+"""Build trainer metrics and chart series from process samples.
 
-This layer turns rows into the facts the card states. It owns the
-metric decisions and nothing else: the SQL is in ``repository.py`` and the
-drawing is in ``process_section.py``.
-
-Semantics, unchanged from 0.3.7:
-- seq-aligned across ranks, one entry per globally committed seq
-- CPU and RAM are the max across ranks for that step
-- the GPU entry comes from the rank with least headroom
-- imbalance is the used-bytes spread across reporting ranks
-- the card describes the last ``DASHBOARD_WINDOW`` committed steps
-
-The window bound and the percentiles moved here from the section, where
-they used to run on every tick inside the view. They are statements about
-the metric, so they belong on this side of the boundary.
+Cards and rank details share the recent window. The committed step history
+and retained CPU and RAM charts have their own time ranges.
 """
 
 from __future__ import annotations
@@ -27,7 +15,7 @@ from __future__ import annotations
 import time
 from collections import deque
 from dataclasses import replace
-from typing import Any, Deque, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Deque, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from traceml_ai.renderers.shared.freshness import (
     CachedPayloadTTL,
@@ -37,13 +25,14 @@ from traceml_ai.renderers.shared.run_series import (
     DEFAULT_RUN_SERIES_POLICY,
     RECENT_WINDOW_S,
     RunSeriesPolicy,
+    maximum,
+    mean,
     plan_run_series,
 )
 
 from .dashboard_models import (
     ChartSeries,
     ChartTrace,
-    CudaHeadroomSample,
     GpuSnapshot,
     MetricRollup,
     ProcessDashboardPayload,
@@ -52,14 +41,14 @@ from .dashboard_models import (
     RankCoverage,
     RankSnapshot,
     RankTrace,
+    TrainerMetrics,
 )
 from .reporting import RankClock
 from .reporting import opt_float as _opt_float
 from .reporting import read_rank_clock
 from .repository import ProcessRepository
 
-# How many committed steps the card describes. Kept at the value the
-# section applied to its own history slice on 0.3.7.
+# Committed history only. Trainer cards use the recent time window.
 DASHBOARD_WINDOW = 100
 
 # A rolling mean over minutes cannot visibly change between two ticks, so
@@ -117,47 +106,6 @@ def _gpu_reported(row: Any) -> bool:
         return False
 
 
-def _least_headroom_sample(
-    rows: Sequence[Any],
-) -> Optional[CudaHeadroomSample]:
-    """The least-headroom row, kept whole so CUDA tile values stay paired.
-
-    Equal-headroom samples resolve to the newest usable row. This makes the
-    result deterministic while preferring the most recent view of live
-    allocations when reserved capacity is unchanged.
-    """
-    candidates = []
-    for row in rows:
-        reserved = _opt_float(row["gpu_mem_reserved_bytes"])
-        total = _opt_float(row["gpu_mem_total_bytes"])
-        if reserved is None or total is None or total <= 0:
-            continue
-        stamp = _optional_int(row["timestamp_unix_ns"])
-        seq = _opt_float(row["seq"])
-        row_id = _opt_float(row["id"])
-        candidates.append(
-            (
-                row,
-                total - reserved,
-                stamp if stamp is not None else float("-inf"),
-                seq if seq is not None else float("-inf"),
-                row_id if row_id is not None else float("-inf"),
-            )
-        )
-    if not candidates:
-        return None
-
-    chosen, _headroom, _stamp, _seq, _row_id = min(
-        candidates,
-        key=lambda item: (item[1], -item[2], -item[3], -item[4]),
-    )
-    return CudaHeadroomSample(
-        allocated_bytes=_opt_float(chosen["gpu_mem_used_bytes"]),
-        reserved_bytes=float(chosen["gpu_mem_reserved_bytes"]),
-        total_bytes=float(chosen["gpu_mem_total_bytes"]),
-    )
-
-
 def _cpu_capacity_of(row: Any) -> Optional[float]:
     """CPU as a share of the host's cores, not a sum across them.
 
@@ -170,6 +118,50 @@ def _cpu_capacity_of(row: Any) -> Optional[float]:
     if used is None or cores is None or cores <= 0:
         return None
     return used / cores
+
+
+def _rank_metrics(
+    rows: Sequence[Any], gpu_rows: Sequence[Any]
+) -> TrainerMetrics:
+    """Summarize one rank's recent samples. CUDA peaks can occur separately."""
+    return TrainerMetrics(
+        cpu_avg_percent=mean(_cpu_capacity_of(row) for row in rows),
+        ram_peak_bytes=maximum(
+            _opt_float(row["ram_used_bytes"]) for row in rows
+        ),
+        gpu_allocated_peak_bytes=maximum(
+            _opt_float(row["gpu_mem_used_bytes"]) for row in gpu_rows
+        ),
+        gpu_reserved_peak_bytes=maximum(
+            _opt_float(row["gpu_mem_reserved_bytes"]) for row in gpu_rows
+        ),
+    )
+
+
+def _trainer_metrics(ranks: Sequence[TrainerMetrics]) -> TrainerMetrics:
+    """Give each reporting rank equal CPU weight, even at different cadences."""
+    return TrainerMetrics(
+        cpu_avg_percent=mean(rank.cpu_avg_percent for rank in ranks),
+        ram_peak_bytes=maximum(rank.ram_peak_bytes for rank in ranks),
+        gpu_allocated_peak_bytes=maximum(
+            rank.gpu_allocated_peak_bytes for rank in ranks
+        ),
+        gpu_reserved_peak_bytes=maximum(
+            rank.gpu_reserved_peak_bytes for rank in ranks
+        ),
+    )
+
+
+def _highlight_rank(
+    values: Iterable[Tuple[int, Optional[float]]],
+) -> Optional[int]:
+    """Highlight the highest reading, keeping the first rank on ties."""
+    highest = None
+    selected = None
+    for rank, value in values:
+        if value is not None and (highest is None or value > highest):
+            highest, selected = value, rank
+    return selected
 
 
 def _total_trace(traces: Sequence[RankTrace]) -> Optional[RankTrace]:
@@ -336,10 +328,7 @@ class ProcessDashboardComputer:
         clock: RankClock,
     ) -> RankSnapshot:
         reported = [row for row in rows if _gpu_reported(row)]
-        # The newest row is not always a reading: the last samples of a run
-        # land during teardown, after torch has released the device, so
-        # anchoring the GPU facts on it blanks them exactly when someone
-        # inspects a finished run.
+        # Teardown can clear the device fields in the last sample.
         newest_gpu = reported[-1] if reported else None
 
         reporting = clock.reporting_of(rank_id)
@@ -347,29 +336,10 @@ class ProcessDashboardComputer:
         return RankSnapshot(
             global_rank=rank_id,
             node_rank=_optional_int(newest_row["node_rank"]),
-            # Same teardown reasoning as the byte fields below: a
-            # rank's last sample lands after torch released the
-            # device, so its device index is NULL there.
             gpu_index=_optional_int(
                 (newest_gpu or newest_row)["gpu_device_index"]
             ),
-            cpu_capacity_percent=_median(
-                [
-                    value
-                    for value in (_cpu_capacity_of(r) for r in rows)
-                    if value is not None
-                ]
-            ),
-            ram_used_bytes=_opt_float(newest_row["ram_used_bytes"]),
-            ram_used_p50_bytes=_median(
-                [
-                    value
-                    for value in (
-                        _opt_float(r["ram_used_bytes"]) for r in rows
-                    )
-                    if value is not None
-                ]
-            ),
+            metrics=_rank_metrics(rows, reported),
             ram_total_bytes=_opt_float(newest_row["ram_total_bytes"]),
             gpu_reserved_p50_bytes=_median(
                 [
@@ -381,7 +351,6 @@ class ProcessDashboardComputer:
                     if value is not None
                 ]
             ),
-            cuda_least_headroom_sample=_least_headroom_sample(reported),
             gpu_total_bytes=(
                 _opt_float(newest_gpu["gpu_mem_total_bytes"])
                 if newest_gpu is not None
@@ -413,29 +382,33 @@ class ProcessDashboardComputer:
         )
 
         imbalance = self._reserved_imbalance(aggregate_over)
-        rows_open = self._rows_trigger(aggregate_over, imbalance)
+        payload = ProcessDashboardPayload(
+            ranks=ranks,
+            coverage=coverage,
+            metrics=_trainer_metrics([r.metrics for r in aggregate_over]),
+            cpu_highlight_rank=_highlight_rank(
+                (r.global_rank, r.metrics.cpu_avg_percent)
+                for r in aggregate_over
+            ),
+            ram_highlight_rank=_highlight_rank(
+                (r.global_rank, r.metrics.ram_peak_bytes)
+                for r in aggregate_over
+            ),
+            reserved_imbalance_percent=imbalance,
+            rows_open=self._rows_trigger(aggregate_over, imbalance),
+        )
 
-        history = tuple(self._dashboard_rollup)
-        if not history:
-            return ProcessDashboardPayload(
-                ranks=ranks,
-                coverage=coverage,
-                cpu_capacity=self._cpu_rollup(aggregate_over),
-                rss_worst=self._rss_rollup(aggregate_over),
-                gpu_reserved=self._cuda_rollup(aggregate_over),
-                gpu_allocated=self._alloc_rollup(aggregate_over),
-                reserved_imbalance_percent=imbalance,
-                rows_open=rows_open,
-            )
-
-        window = history[-DASHBOARD_WINDOW:]
+        window = tuple(self._dashboard_rollup)[-DASHBOARD_WINDOW:]
+        if not window:
+            return payload
         latest = window[-1]
 
         cpu_values = [e.cpu_percent_max for e in window]
         ram_values = [e.ram_used_bytes_max for e in window]
         gpu_values = [e.gpu.used_bytes for e in window if e.gpu is not None]
 
-        return ProcessDashboardPayload(
+        return replace(
+            payload,
             history=window,
             window_len=len(window),
             cpu=MetricRollup(
@@ -467,126 +440,6 @@ class ProcessDashboardComputer:
                 else None
             ),
             chart=_build_chart(window),
-            ranks=ranks,
-            coverage=coverage,
-            reserved_imbalance_percent=imbalance,
-            rows_open=rows_open,
-            cpu_capacity=self._cpu_rollup(aggregate_over),
-            rss_worst=self._rss_rollup(aggregate_over),
-            gpu_reserved=self._cuda_rollup(aggregate_over),
-            gpu_allocated=self._alloc_rollup(aggregate_over),
-        )
-
-    # --- rollups ---------------------------------------------------------
-    def _cpu_rollup(
-        self, ranks: Sequence[RankSnapshot]
-    ) -> Optional[MetricRollup]:
-        """CPU led by the WORST rank, named.
-
-        A bottleneck finder has to answer "which rank", so the headline is
-        the worst one rather than the cohort median, and the median rides
-        alongside as the context that says whether it is an outlier.
-        """
-        pairs = [
-            (r.global_rank, r.cpu_capacity_percent)
-            for r in ranks
-            if r.cpu_capacity_percent is not None
-        ]
-        if not pairs:
-            return None
-        worst_rank, worst = max(pairs, key=lambda item: item[1])
-        return MetricRollup(
-            now=float(worst),
-            p50=_median([value for _r, value in pairs]),
-            worst_rank=int(worst_rank),
-        )
-
-    def _rss_rollup(
-        self, ranks: Sequence[RankSnapshot]
-    ) -> Optional[MetricRollup]:
-        """RSS of the worst rank, chosen on its median, shown at its newest.
-
-        Which rank is worst is a judgement about its typical state, so it
-        is made on the window median; the number displayed is still the
-        newest value that rank actually sent.
-        """
-        pairs = [
-            (r, r.ram_used_p50_bytes)
-            for r in ranks
-            if r.ram_used_p50_bytes is not None
-        ]
-        if not pairs:
-            return None
-        worst, worst_p50 = max(pairs, key=lambda item: item[1])
-        # The median, not the newest sample. The newest reading of a
-        # finished run lands after teardown, so the tile used to show a
-        # collapsed value beside a chart still drawn at the run's real
-        # level. One rule for the whole section: each rank's median over
-        # the recent window, then the highest of those.
-        return MetricRollup(
-            now=float(worst_p50),
-            p50=_median([value for _r, value in pairs]),
-            total=worst.ram_total_bytes,
-            worst_rank=worst.global_rank,
-        )
-
-    def _cuda_rollup(
-        self, ranks: Sequence[RankSnapshot]
-    ) -> Optional[MetricRollup]:
-        """Reserved memory from the window's least-headroom rank and row."""
-        worst = self._least_headroom_rank(ranks)
-        if worst is None or worst.cuda_least_headroom_sample is None:
-            return None
-        sample = worst.cuda_least_headroom_sample
-        return MetricRollup(
-            now=sample.reserved_bytes,
-            total=sample.total_bytes,
-            worst_rank=worst.global_rank,
-        )
-
-    @staticmethod
-    def _least_headroom_rank(
-        ranks: Sequence[RankSnapshot],
-    ) -> Optional[RankSnapshot]:
-        """Select across each rank's least-headroom sample."""
-        candidates = [
-            r for r in ranks if r.cuda_least_headroom_sample is not None
-        ]
-        if not candidates:
-            return None
-        return min(
-            candidates,
-            key=lambda rank: rank.cuda_least_headroom_sample.headroom_bytes,
-        )
-
-    def _alloc_rollup(
-        self, ranks: Sequence[RankSnapshot]
-    ) -> Optional[MetricRollup]:
-        """Live tensors on the rank the reserved tile chose.
-
-        The SAME rank, so the two GPU tiles describe one device rather than
-        two. Read side by side they answer "how close is the tightest rank
-        to filling its card, and how much of what it holds is live tensors"
-        rather than mixing a worst case with a cohort median.
-
-        Read from the ranks, not from the aggregated step history. The
-        history's newest step carries no GPU snapshot once a run tears
-        down, which left this tile reading "n/a" directly above rows that
-        listed each rank's allocated bytes.
-        """
-        chosen = self._least_headroom_rank(ranks)
-        if chosen is None or chosen.cuda_least_headroom_sample is None:
-            return None
-        # Reserved and allocated deliberately come from this exact rank and
-        # row. Pairing the rank's reserved peak with its allocated median
-        # would describe two different moments as though they were one.
-        sample = chosen.cuda_least_headroom_sample
-        if sample.allocated_bytes is None:
-            return None
-        return MetricRollup(
-            now=sample.allocated_bytes,
-            total=sample.total_bytes,
-            worst_rank=chosen.global_rank,
         )
 
     def _reserved_imbalance(

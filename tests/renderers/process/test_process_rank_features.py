@@ -17,10 +17,13 @@ import pytest
 from tests.renderers.process.conftest import GB
 from traceml_ai.renderers.process.dashboard_compute import (
     ProcessDashboardComputer,
+    _rank_metrics,
+    _trainer_metrics,
 )
 from traceml_ai.renderers.process.dashboard_models import (
     ProcessDashboardPayload,
     RankSnapshot,
+    TrainerMetrics,
 )
 
 
@@ -66,12 +69,54 @@ def _run(
             )
 
 
+def test_rank_metrics_keep_independent_peaks_through_teardown():
+    rows = [
+        {
+            "cpu_percent": cpu,
+            "cpu_logical_core_count": 8,
+            "ram_used_bytes": ram,
+            "gpu_mem_used_bytes": allocated,
+            "gpu_mem_reserved_bytes": reserved,
+        }
+        for cpu, ram, allocated, reserved in (
+            (80, 8, 12, 14),
+            (400, 6, 9, 18),
+            (0, 1, None, None),
+        )
+    ]
+    assert _rank_metrics(rows, rows[:2]) == TrainerMetrics(
+        cpu_avg_percent=20.0,
+        ram_peak_bytes=8,
+        gpu_allocated_peak_bytes=12,
+        gpu_reserved_peak_bytes=18,
+    )
+
+
+def test_trainer_metrics_weight_ranks_equally_and_take_each_peak():
+    ranks = [
+        TrainerMetrics(10, 8, 12, 14),
+        TrainerMetrics(20, 6, 9, 18),
+        TrainerMetrics(),
+    ]
+    assert _trainer_metrics(ranks) == TrainerMetrics(15, 8, 12, 18)
+
+
+def test_missing_readings_stay_distinct_from_zero_on_cpu_only_runs():
+    row = {"cpu_percent": 0, "cpu_logical_core_count": 8, "ram_used_bytes": 0}
+    missing = dict.fromkeys(row)
+    assert _rank_metrics([row, missing], []) == TrainerMetrics(
+        cpu_avg_percent=0, ram_peak_bytes=0
+    )
+    assert _rank_metrics([missing], []) == TrainerMetrics()
+    assert _trainer_metrics([]) == TrainerMetrics()
+
+
 # --- per-rank history ----------------------------------------------------
 def test_every_rank_appears_with_its_own_facts(process_db):
     _run(process_db, ranks=4, samples=30)
     out = payload(process_db, sampler_interval_s=2.0)
     assert [r.global_rank for r in out.ranks] == [0, 1, 2, 3]
-    assert all(r.cpu_capacity_percent is not None for r in out.ranks)
+    assert all(r.metrics.cpu_avg_percent is not None for r in out.ranks)
 
 
 def test_cpu_is_normalized_against_the_core_count(process_db):
@@ -82,7 +127,7 @@ def test_cpu_is_normalized_against_the_core_count(process_db):
     """
     _run(process_db, ranks=1, samples=30, cores=8)
     rank = payload(process_db, sampler_interval_s=2.0).ranks[0]
-    assert rank.cpu_capacity_percent == pytest.approx(25.0)
+    assert rank.metrics.cpu_avg_percent == pytest.approx(25.0)
 
 
 def test_a_rank_that_stopped_is_kept_and_marked_stale(process_db):
@@ -153,22 +198,12 @@ def test_a_healthy_run_is_not_marked_as_excluding_anything(process_db):
 
 
 # --- rollups -------------------------------------------------------------
-def test_cpu_leads_with_the_worst_rank_and_names_it(process_db):
-    """A bottleneck finder has to answer "which rank"."""
+def test_cards_average_cpu_and_take_independent_memory_peaks(process_db):
     _run(process_db, ranks=4, samples=30, hot_rank=2)
-    cpu = payload(process_db, sampler_interval_s=2.0).cpu_capacity
-    assert cpu.worst_rank == 2
-    assert cpu.now == pytest.approx(87.5)
-    assert cpu.p50 == pytest.approx(25.0)
-
-
-def test_cuda_reports_the_least_headroom_rank_not_the_largest_user(
-    process_db,
-):
-    _run(process_db, ranks=4, samples=30)
-    gpu = payload(process_db, sampler_interval_s=2.0).gpu_reserved
-    assert gpu.worst_rank == 3  # reserved 12 GB of 40, least headroom
-    assert gpu.now == pytest.approx(12.0 * GB)
+    out = payload(process_db, sampler_interval_s=2.0)
+    assert out.metrics == TrainerMetrics(40.625, 3.5 * GB, 7 * GB, 12 * GB)
+    assert out.cpu_highlight_rank == 2
+    assert out.ram_highlight_rank == 3
 
 
 def test_reserved_imbalance_is_a_spread_across_ranks(process_db):
@@ -190,7 +225,9 @@ def test_aggregates_describe_the_live_ranks(process_db):
     """A dead rank keeps its row but does not drag a headline."""
     _run(process_db, ranks=4, samples=200, hot_rank=3, dies=(3, 20))
     out = payload(process_db, sampler_interval_s=2.0)
-    assert out.cpu_capacity.worst_rank != 3
+    assert out.metrics.cpu_avg_percent == 25.0
+    assert out.metrics.ram_peak_bytes == 3 * GB
+    assert out.cpu_highlight_rank != 3
     assert any(r.global_rank == 3 for r in out.ranks)
 
 
@@ -448,16 +485,11 @@ def test_the_recent_window_is_a_duration_not_a_sample_count(process_db):
     assert span > RECENT_WINDOW_S / 2
 
 
-def test_the_rss_tile_shows_the_median_not_the_newest_sample(process_db):
-    """Teardown makes the newest sample unrepresentative.
-
-    The last rows of a finished run land after the process released its
-    memory, so a tile reading the newest value showed a collapsed number
-    beside a chart still drawn at the run's real level.
-    """
-    for seq in range(1, 31):
-        # Steady at 8 GB, then one teardown sample at 1 GB.
-        used = 1.0 * GB if seq == 30 else 8.0 * GB
+def test_recent_ram_peak_excludes_old_samples_and_survives_teardown(
+    process_db,
+):
+    for seq in range(1, 41):
+        used = {1: 20.0, 25: 8.0, 40: 0.0}.get(seq, 3.0) * GB
         process_db.insert(
             observed_timestamp_unix_ns=int((1_700_000_000 + seq * 2) * 1e9),
             rank=0,
@@ -473,21 +505,16 @@ def test_the_rss_tile_shows_the_median_not_the_newest_sample(process_db):
             ram_total_bytes=64.0 * GB,
         )
 
-    rss = payload(process_db, sampler_interval_s=2.0).rss_worst
-    assert rss is not None
-    assert rss.now == pytest.approx(8.0 * GB)
+    out = payload(process_db, sampler_interval_s=2.0)
+    assert out.metrics.ram_peak_bytes == 8.0 * GB
+    assert out.ranks[0].metrics.ram_peak_bytes == out.metrics.ram_peak_bytes
 
 
-def test_reserved_selects_on_each_rank_s_peak_not_its_newest(process_db):
-    """The tile asks which rank came closest to filling its card.
-
-    That is a high-water mark. Rank 1 peaks higher than rank 0 but ends
-    lower, so selecting on the newest sample would name the wrong rank.
-    """
+def test_cuda_peaks_can_come_from_different_ranks_and_samples(process_db):
     for seq in range(1, 21):
-        for rank, reserved in (
-            (0, 8.0 * GB),
-            (1, 30.0 * GB if seq < 15 else 2.0 * GB),
+        for rank, reserved, alloc in (
+            (0, 26.0, 24.0 if seq == 10 else 1.0),
+            (1, 30.0 if seq == 15 else 2.0, 1.0),
         ):
             process_db.insert(
                 observed_timestamp_unix_ns=int(
@@ -506,64 +533,16 @@ def test_reserved_selects_on_each_rank_s_peak_not_its_newest(process_db):
                 ram_total_bytes=64.0 * GB,
                 gpu_available=1,
                 gpu_device_index=rank,
-                gpu_mem_used_bytes=1.0 * GB,
-                gpu_mem_reserved_bytes=reserved,
+                gpu_mem_used_bytes=alloc * GB,
+                gpu_mem_reserved_bytes=reserved * GB,
                 gpu_mem_total_bytes=40.0 * GB,
             )
 
     out = payload(process_db, sampler_interval_s=2.0)
-    assert out.gpu_reserved is not None
-    assert out.gpu_reserved.worst_rank == 1
-    assert out.gpu_reserved.now == pytest.approx(30.0 * GB)
-
-
-def test_allocated_and_reserved_come_from_the_same_rank_and_row(process_db):
-    """Two GPU tiles describe one device at one least-headroom sample."""
-    for seq in range(1, 21):
-        for rank in range(3):
-            reserved, alloc = {
-                0: (5.0 * GB, 1.0 * GB),
-                1: (
-                    30.0 * GB if seq in (10, 15) else 10.0 * GB,
-                    (
-                        24.0 * GB
-                        if seq == 15
-                        else (22.0 * GB if seq == 10 else 3.0 * GB)
-                    ),
-                ),
-                2: (6.0 * GB, 2.0 * GB),
-            }[rank]
-            process_db.insert(
-                observed_timestamp_unix_ns=int(
-                    (1_700_000_000 + seq * 2) * 1e9
-                ),
-                rank=rank,
-                global_rank=rank,
-                node_rank=0,
-                seq=seq,
-                timestamp_unix_ns=round(
-                    (1_700_000_000.0 + seq * 2) * 1_000_000_000
-                ),
-                cpu_percent=200.0,
-                cpu_logical_core_count=8,
-                ram_used_bytes=2.0 * GB,
-                ram_total_bytes=64.0 * GB,
-                gpu_available=1,
-                gpu_device_index=rank,
-                gpu_mem_used_bytes=alloc,
-                gpu_mem_reserved_bytes=reserved,
-                gpu_mem_total_bytes=40.0 * GB,
-            )
-
-    out = payload(process_db, sampler_interval_s=2.0)
-    assert out.gpu_reserved.worst_rank == 1
-    assert out.gpu_reserved.now == pytest.approx(30.0 * GB)
-    assert out.gpu_allocated is not None
-    assert out.gpu_allocated.worst_rank == 1
-    # R1's median allocation is 3 GB. The allocated tile instead uses the
-    # exact row chosen for reserved; of equal peaks, the newest row wins.
-    assert out.gpu_allocated.now == pytest.approx(24.0 * GB)
-    assert out.gpu_allocated.total == out.gpu_reserved.total
+    assert out.metrics.gpu_reserved_peak_bytes == 30 * GB
+    assert out.metrics.gpu_allocated_peak_bytes == 24 * GB
+    assert out.ranks[1].metrics.gpu_reserved_peak_bytes == 30 * GB
+    assert out.ranks[1].gpu_reserved_p50_bytes == 2 * GB
 
 
 def test_the_total_sums_ranks_on_their_own_clocks(process_db):

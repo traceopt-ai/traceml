@@ -31,17 +31,9 @@ from .formatting import (
 )
 from .resource_chart import gpu_color, resource_chart_options
 
-_GPU_ICON = (
-    "M2 5h20v13H2z M7 18v2h9v-2 M12.5 11.5a3 3 0 1 1-6 0 3 3 0 1 1 6 0 M17 9v5"
-)
-_MEMORY_ICON = (
-    "M2 6h20v11H2z M5 17v2m4-2v2m6-2v2m4-2v2 M6 10v3m4-3v3m4-3v3m4-3v3"
-)
-_CPU_ICON = "M5 5h14v14H5z M9 9h6v6H9z M9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3m14-6h3m-3 6h3"
-
 _GPU_TILES = {
-    "util": ("GPU utilization", _GPU_ICON, "#0d9e91"),
-    "mem": ("GPU memory", _MEMORY_ICON, "#ed862b"),
+    "util": ("GPU utilization", theme.GPU_ICON, "#0d9e91"),
+    "mem": ("GPU memory", theme.MEMORY_ICON, "#ed862b"),
     "power": ("GPU power", "M14 2 4 14h7l-1 8 10-12h-7z", "#8854da"),
     "temp": (
         "Temperature",
@@ -51,8 +43,8 @@ _GPU_TILES = {
 }
 
 _HOST_TILES = {
-    "cpu": ("CPU usage", _CPU_ICON, "#3569ed"),
-    "ram": ("RAM usage", _MEMORY_ICON, "#8854da"),
+    "cpu": ("CPU usage", theme.CPU_ICON, "#3569ed"),
+    "ram": ("RAM usage", theme.MEMORY_ICON, "#8854da"),
 }
 
 _SYSTEM_TILES = (
@@ -201,15 +193,6 @@ def _device_summary(devices: Sequence[GpuDeviceMetrics]) -> str:
 
 
 # --- build / update --------------------------------------------------------
-def _tile_title(title: str, icon: str, color: str) -> None:
-    ui.html(
-        f'<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" '
-        f'fill="none" stroke="{color}" stroke-width="1.7"><path d="{icon}"/></svg>',
-        sanitize=False,
-    )
-    ui.label(title)
-
-
 def _build_overview(panel: Dict[str, Any]) -> None:
     """Create the four cards once. Only readings and status change on each tick."""
     with ui.element("div").classes("tml-system-head"):
@@ -230,7 +213,8 @@ def _build_overview(panel: Dict[str, Any]) -> None:
             panel["tile_els"][key] = tile
             with tile:
                 with ui.element("div").classes("tml-resource-title"):
-                    _tile_title(title, icon, color)
+                    ui.html(theme.resource_icon(icon, color), sanitize=False)
+                    ui.label(title)
                     info = (
                         ui.element("button")
                         .classes("tml-info")
@@ -326,9 +310,7 @@ def _build_gpu_details(panel: Dict[str, Any]) -> None:
     panel["gpu_metric"] = "util"
     panel["gpu_cards"] = {}
     panel["gpu_readings"] = {}
-    with ui.element("section").classes(
-        "tml-resource-view tml-gpu-view"
-    ) as container:
+    with ui.element("section").classes("tml-resource-view") as container:
         panel["gpu_container"] = container
         _resource_header(panel, "gpu")
         with ui.element("div").classes("tml-system-grid"):
@@ -344,7 +326,10 @@ def _build_gpu_details(panel: Dict[str, Any]) -> None:
                 panel["gpu_cards"][key] = card
                 with card:
                     with ui.element("div").classes("tml-resource-title"):
-                        _tile_title(title, icon, color)
+                        ui.html(
+                            theme.resource_icon(icon, color), sanitize=False
+                        )
+                        ui.label(title)
                     panel["gpu_readings"][key] = ui.html(
                         NA, sanitize=False
                     ).classes("tml-reading")
@@ -459,8 +444,7 @@ def _metric_content(
     trend = overview_sparkline(
         timestamps, metric.values, svg_id, min_span=min_span
     )
-    label = f'<div class="cmeta">{caption}</div>' if caption else ""
-    return f'<div class="kval">{theme.kval(number, unit)}{label}</div>{trend}'
+    return theme.resource_value(number, unit, caption) + trend
 
 
 def _update_system_tiles(
