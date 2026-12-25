@@ -113,7 +113,6 @@ class FinalSummaryService:
         The canonical artifacts are left alone: they describe the whole run,
         and later calls may reuse them.
         """
-        self._last_request_id = request_id
         response_path = get_final_summary_response_path(self._session_root)
         try:
             step = int(through_step)
@@ -149,6 +148,7 @@ class FinalSummaryService:
                 error=str(exc),
             )
         write_json_atomic(response_path, response_to_json(response))
+        self._last_request_id = request_id
 
     def _handle_request_locked(self, *, request_id: str) -> None:
         """
