@@ -15,6 +15,9 @@ from traceml_ai.instrumentation.patches.dataloader_patch import (
 from traceml_ai.instrumentation.patches.forward_auto_timer_patch import (
     _enabled as _in_traced_step,
 )
+from traceml_ai.instrumentation.patches.h2d_auto_timer_patch import (
+    _enabled as _in_h2d_scope,
+)
 from traceml_ai.instrumentation.step_events import TimeScope
 from traceml_ai.sdk.instrumentation_policy import (
     manual_instrumentation_active,
@@ -289,7 +292,11 @@ class _WrappedH2D:
         self._obj = obj
 
     def to(self, *args: Any, **kwargs: Any) -> Any:
-        if not should_time_h2d(self._obj, args, kwargs):
+        if (
+            not _in_h2d_scope()
+            or not manual_instrumentation_active("h2d")
+            or not should_time_h2d(self._obj, args, kwargs)
+        ):
             return self._obj.to(*args, **kwargs)
 
         with timed_region(
@@ -330,7 +337,8 @@ def wrap_h2d(obj: Any) -> Any:
     .. code-block:: python
 
         x = traceml.wrap_h2d(x)
-        x = x.to(device)           # timed as _traceml_internal:h2d_time
+        with traceml.trace_step(model):
+            x = x.to(device)       # timed as _traceml_internal:h2d_time
 
     Notes
     -----
