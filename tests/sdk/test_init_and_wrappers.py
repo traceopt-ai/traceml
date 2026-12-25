@@ -1,3 +1,4 @@
+import copy
 import importlib
 import inspect
 import re
@@ -1091,6 +1092,71 @@ def test_wrap_optimizer_preserves_identity_and_times_step(monkeypatch):
     assert result == "ok"
     assert optimizer.called is True
     assert calls == [("_traceml_internal:optimizer_step", "step", True)]
+
+
+def _allow_wrap_optimizer_and_record_timing(monkeypatch):
+    wrappers = _reload_wrappers_module()
+    _set_wrapper_config(monkeypatch)
+
+    calls = []
+
+    @contextmanager
+    def fake_timed_region(name, scope, record_gpu_events):
+        calls.append(name)
+        yield
+
+    monkeypatch.setattr(wrappers, "timed_region", fake_timed_region)
+    monkeypatch.setattr(
+        torch.optim.Optimizer,
+        "_traceml_opt_hooks_installed",
+        False,
+        raising=False,
+    )
+    return wrappers, calls
+
+
+@pytest.mark.parametrize("wrap_first", [True, False])
+def test_wrap_optimizer_works_with_lr_scheduler(monkeypatch, wrap_first):
+    wrappers, calls = _allow_wrap_optimizer_and_record_timing(monkeypatch)
+
+    parameter = nn.Parameter(torch.zeros(1))
+    parameter.grad = torch.ones(1)
+    optimizer = torch.optim.SGD([parameter], lr=1.0)
+
+    if wrap_first:
+        wrappers.wrap_optimizer(optimizer)
+    scheduler = torch.optim.lr_scheduler.StepLR(
+        optimizer, step_size=1, gamma=0.5
+    )
+    if not wrap_first:
+        wrappers.wrap_optimizer(optimizer)
+
+    optimizer.step()
+    scheduler.step()
+
+    assert parameter.item() == -1.0
+    assert scheduler.get_last_lr() == [0.5]
+    assert calls == ["_traceml_internal:optimizer_step"]
+
+
+def test_wrap_optimizer_deepcopy_steps_the_copy(monkeypatch):
+    wrappers, calls = _allow_wrap_optimizer_and_record_timing(monkeypatch)
+
+    # Like Accelerate's optimizer, this copies its instance attributes.
+    # torch.optim.Optimizer drops them, so a plain one can't show the bug.
+    class DummyOptimizer:
+        def __init__(self):
+            self.steps = 0
+
+        def step(self):
+            self.steps += 1
+
+    optimizer = wrappers.wrap_optimizer(DummyOptimizer())
+    clone = copy.deepcopy(optimizer)
+    clone.step()
+
+    assert (optimizer.steps, clone.steps) == (0, 1)
+    assert calls == ["_traceml_internal:optimizer_step"]
 
 
 def test_public_api_page_documents_every_public_symbol():
