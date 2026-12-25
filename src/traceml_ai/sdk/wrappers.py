@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import functools
-from typing import Any, Iterator
+from typing import Any, Callable, Iterator
 
 import torch.nn as nn
 from torch.utils.data import DataLoader
@@ -12,8 +12,12 @@ from traceml_ai.instrumentation.h2d import should_time_h2d
 from traceml_ai.instrumentation.patches.dataloader_patch import (
     is_traceml_dataloader_iterator,
 )
+from traceml_ai.instrumentation.patches.forward_auto_timer_patch import (
+    _enabled as _in_traced_step,
+)
 from traceml_ai.instrumentation.step_events import TimeScope
 from traceml_ai.sdk.instrumentation_policy import (
+    manual_instrumentation_active,
     manual_wrapper_disabled,
     require_manual_wrapper_allowed,
 )
@@ -142,6 +146,20 @@ def wrap_dataloader_fetch(obj: Any) -> Any:
     return _WrappedDataLoaderFetch(obj)
 
 
+def _timed_forward(
+    original_forward: Callable[..., Any], /, *args: Any, **kwargs: Any
+) -> Any:
+    if not _in_traced_step() or not manual_instrumentation_active("forward"):
+        return original_forward(*args, **kwargs)
+
+    with timed_region(
+        name="_traceml_internal:forward_time",
+        scope=TimeScope.STEP,
+        record_gpu_events=True,
+    ):
+        return original_forward(*args, **kwargs)
+
+
 def wrap_forward(model: nn.Module) -> nn.Module:
     """
     Wrap one model instance's `forward(...)` for step-scoped timing.
@@ -165,17 +183,14 @@ def wrap_forward(model: nn.Module) -> nn.Module:
     if not require_manual_wrapper_allowed("forward", "wrap_forward"):
         return model
 
-    @functools.wraps(original_forward)
-    def _wrapped_forward(*args: Any, **kwargs: Any) -> Any:
-        with timed_region(
-            name="_traceml_internal:forward_time",
-            scope=TimeScope.STEP,
-            record_gpu_events=True,
-        ):
-            return original_forward(*args, **kwargs)
+    # A partial, unlike a closure, is deep-copied and pickled together with
+    # its bound method, so a copied model runs its own forward.
+    wrapped_forward = functools.update_wrapper(
+        functools.partial(_timed_forward, original_forward), original_forward
+    )
 
     try:
-        model.forward = _wrapped_forward  # type: ignore[method-assign]
+        model.forward = wrapped_forward  # type: ignore[method-assign]
         model._traceml_forward_instance_wrapped = True  # type: ignore[attr-defined]
         model._traceml_original_forward = original_forward  # type: ignore[attr-defined]
     except Exception as exc:
