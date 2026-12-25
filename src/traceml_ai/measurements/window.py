@@ -9,8 +9,9 @@
 from __future__ import annotations
 
 import sqlite3
+import sys
 from dataclasses import dataclass
-from typing import Optional
+from typing import Any, Optional
 
 from traceml_ai.telemetry.retention import (
     DEFAULT_HISTORY_RETENTION_S,
@@ -40,10 +41,18 @@ def resolve_analysis_window(
     connection: sqlite3.Connection,
     *,
     retention_s: float = DEFAULT_HISTORY_RETENTION_S,
+    through_step: Optional[int] = None,
 ) -> AnalysisWindow:
-    """Resolve one completed-step window, with a periodic-data fallback."""
+    """
+    Resolve one completed-step window, with a periodic-data fallback.
+
+    ``through_step`` drops later steps, so the window ends at the last step at
+    or before it that every rank completed.
+    """
     retention = parse_history_retention(retention_s)
     steps = _common_completed_steps(connection)
+    if through_step is not None:
+        steps = [item for item in steps if item[0] <= through_step]
     if steps:
         end_step, end_time_unix_ns = steps[-1]
         cutoff = end_time_unix_ns - round(retention * 1_000_000_000)
@@ -58,14 +67,18 @@ def resolve_analysis_window(
             end_step=end_step,
         )
 
-    bounds = _periodic_bounds(connection, retention_s=retention)
+    bounds = _periodic_bounds(
+        connection, retention_s=retention, through_step=through_step
+    )
     if bounds is None:
-        return AnalysisWindow(retention_s=retention)
+        return AnalysisWindow(retention_s=retention, end_step=through_step)
     return AnalysisWindow(
         retention_s=retention,
         anchor="periodic_telemetry",
         start_time_unix_ns=bounds[0],
         end_time_unix_ns=bounds[1],
+        # No shared step: still keep steps after the requested one out.
+        end_step=through_step,
     )
 
 
@@ -112,12 +125,130 @@ def _common_completed_steps(
     return [(int(row[0]), int(row[1])) for row in rows]
 
 
+def read_step_coverage(
+    connection: sqlite3.Connection,
+    window: AnalysisWindow,
+    *,
+    through_step: int,
+    expected_world_size: Optional[int] = None,
+) -> dict[str, Any]:
+    """
+    Report which ranks completed ``through_step`` and which steps were used.
+
+    ``expected_world_size`` is the launched rank count. Without it, the world
+    size recorded with the samples is used, then the number of ranks seen.
+    """
+    try:
+        rows = connection.execute(
+            """
+            SELECT
+                COALESCE(global_rank, rank) AS rank_id,
+                MAX(world_size),
+                MAX(CASE WHEN step <= ? THEN step END),
+                MAX(step = ?)
+            FROM step_time_samples
+            WHERE COALESCE(global_rank, rank) IS NOT NULL
+              AND step IS NOT NULL
+              AND timestamp_unix_ns IS NOT NULL
+              AND events_json IS NOT NULL
+              AND events_json != ''
+            GROUP BY rank_id
+            ORDER BY rank_id;
+            """,
+            (through_step, through_step),
+        ).fetchall()
+    except sqlite3.Error as exc:
+        _report_read_failure("step coverage", exc)
+        rows = []
+
+    expected = expected_world_size or max(
+        (int(row[1]) for row in rows if row[1]), default=len(rows)
+    )
+    last_steps = {int(row[0]): row[2] for row in rows}
+    covered = {int(row[0]) for row in rows if row[3]}
+    ranks = sorted(set(range(expected)) | set(last_steps))
+    has_steps = window.start_step is not None
+    return {
+        "requested_step": through_step,
+        "complete": bool(ranks)
+        and has_steps
+        and window.end_step == through_step
+        and covered.issuperset(ranks),
+        "included_start_step": window.start_step if has_steps else None,
+        "included_end_step": window.end_step if has_steps else None,
+        "expected_ranks": expected,
+        "ranks": [
+            {
+                "global_rank": rank,
+                "covered": rank in covered,
+                "last_step": last_steps.get(rank),
+            }
+            for rank in ranks
+        ],
+    }
+
+
+def _report_read_failure(what: str, exc: Exception) -> None:
+    """Name a failed read on stderr without ever raising."""
+    try:
+        print(
+            f"[TraceML] WARNING: could not read {what} ({exc})",
+            file=sys.stderr,
+        )
+    except Exception:
+        pass
+
+
+def _requested_step_bounds(
+    connection: sqlite3.Connection,
+    through_step: int,
+) -> Optional[tuple[Optional[int], Optional[int]]]:
+    """
+    Return the times that bound periodic samples for a requested step.
+
+    The end is when the first rank to go past ``through_step`` finished its
+    last step up to it, so no sample comes from later work on any rank. It is
+    None while no rank has gone past. The whole result is None when no such
+    time is known.
+    """
+    try:
+        rows = connection.execute(
+            """
+            SELECT
+                MIN(CASE WHEN step <= ? THEN timestamp_unix_ns END),
+                MAX(CASE WHEN step <= ? THEN timestamp_unix_ns END),
+                MAX(step > ?)
+            FROM step_time_samples
+            WHERE COALESCE(global_rank, rank) IS NOT NULL
+              AND step IS NOT NULL
+              AND timestamp_unix_ns IS NOT NULL
+            GROUP BY COALESCE(global_rank, rank);
+            """,
+            (through_step, through_step, through_step),
+        ).fetchall()
+    except sqlite3.Error as exc:
+        _report_read_failure("step times", exc)
+        return None
+    ends = [row[1] for row in rows if row[2]]
+    if not rows or None in ends:
+        return None
+    if not ends:
+        return None, None
+    return min(row[0] for row in rows if row[0] is not None), min(ends)
+
+
 def _periodic_bounds(
     connection: sqlite3.Connection,
     *,
     retention_s: float,
+    through_step: Optional[int] = None,
 ) -> Optional[tuple[int, int]]:
-    """Return up-to-retention bounds from available System/Process samples."""
+    """
+    Return up-to-retention bounds from available System/Process samples.
+
+    With ``through_step``, later samples are left out. When the recorded
+    steps cannot tell which samples are later, the bounds select none.
+    """
     values: list[int] = []
     for table in ("system_samples", "process_samples"):
         try:
@@ -131,6 +262,15 @@ def _periodic_bounds(
     if not values:
         return None
     end_time_unix_ns = max(values)
+    if through_step is not None:
+        step_bounds = _requested_step_bounds(connection, through_step)
+        if step_bounds is None:
+            before_samples = min(values) - 1
+            return before_samples, before_samples
+        first_step_ns, last_step_ns = step_bounds
+        if first_step_ns is not None and last_step_ns is not None:
+            values.append(first_step_ns)
+            end_time_unix_ns = last_step_ns
     return (
         max(
             min(values), end_time_unix_ns - round(retention_s * 1_000_000_000)
@@ -139,4 +279,8 @@ def _periodic_bounds(
     )
 
 
-__all__ = ["AnalysisWindow", "resolve_analysis_window"]
+__all__ = [
+    "AnalysisWindow",
+    "read_step_coverage",
+    "resolve_analysis_window",
+]

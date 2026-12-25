@@ -7,6 +7,10 @@ which carry the full historical notes for versions predating this file.
 
 ## [Unreleased]
 
+- `traceml.final_summary(through_step=N)` reports on the steps up to N and adds
+  `step_coverage`, which says whether every expected rank completed step N and
+  lists the steps and ranks included. Calls without it are unchanged. (#646)
+
 ## [0.5.2] - 2026-12-03
 
 - Run information and Diagnostics share one panel at the top of the

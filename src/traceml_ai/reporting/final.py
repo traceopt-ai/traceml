@@ -20,6 +20,7 @@ from traceml_ai.loggers.error_log import get_error_logger
 from traceml_ai.measurements.reader import read_recent
 from traceml_ai.measurements.window import (
     AnalysisWindow,
+    read_step_coverage,
     resolve_analysis_window,
 )
 from traceml_ai.reporting.analysis_window import (
@@ -251,7 +252,11 @@ def _build_final_summary_text(
             build_fallback_card(
                 profile=profile,
                 primary_diagnosis=payload.get("primary_diagnosis") or {},
-                **card_hints(session_root, write_html=write_html),
+                **card_hints(
+                    session_root,
+                    write_html=write_html,
+                    step_coverage=payload.get("step_coverage"),
+                ),
             )
         )
     except Exception as exc:
@@ -350,6 +355,7 @@ class FinalReportGenerator:
         session_root: Optional[str],
         profile: str,
         write_html: bool,
+        step_coverage: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         """Assemble the unchanged public report from built sections."""
         system_summary = dict(
@@ -394,6 +400,8 @@ class FinalReportGenerator:
             "step_memory": step_memory_summary,
             "text": "",
         }
+        if step_coverage is not None:
+            payload["step_coverage"] = step_coverage
         payload["text"] = _build_final_summary_text(
             payload,
             profile=profile,
@@ -430,9 +438,15 @@ def build_summary_payload(
     history_retention_s: float = DEFAULT_HISTORY_RETENTION_S,
     profile: str = DEFAULT_PROFILE,
     write_html: bool = False,
+    through_step: Optional[int] = None,
+    expected_world_size: Optional[int] = None,
 ) -> Dict[str, Any]:
     """
     Build the structured final summary payload for one session database.
+
+    ``through_step`` leaves out later steps and adds ``step_coverage``, which
+    says whether each of ``expected_world_size`` ranks completed that step.
+    A custom ``generator`` selects its own data and ignores both.
     """
     if generator is not None:
         return generator.generate(
@@ -448,6 +462,17 @@ def build_summary_payload(
             analysis_window = resolve_analysis_window(
                 connection,
                 retention_s=history_retention_s,
+                through_step=through_step,
+            )
+            step_coverage = (
+                read_step_coverage(
+                    connection,
+                    analysis_window,
+                    through_step=through_step,
+                    expected_world_size=expected_world_size,
+                )
+                if through_step is not None
+                else None
             )
             measurements = read_recent(connection, analysis_window)
             analysis_window_payload = (
@@ -488,6 +513,7 @@ def build_summary_payload(
         session_root=session_root,
         profile=profile,
         write_html=write_html,
+        step_coverage=step_coverage,
     )
 
 

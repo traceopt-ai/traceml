@@ -385,6 +385,7 @@ class TraceMLAggregator:
                 history_retention_s=float(settings.history_retention_s),
                 summary_lock=self._summary_lock,
                 summary_finalized=self._summary_finalized,
+                expected_world_size=self._expected_world_size,
             )
 
         # Display driver owns renderer selection and layout mapping.
