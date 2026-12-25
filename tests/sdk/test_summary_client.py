@@ -196,7 +196,7 @@ def test_final_summary_still_requests_generation_when_artifact_missing(
     monkeypatch.setattr(
         summary_client,
         "build_final_summary_request",
-        lambda: FinalSummaryRequest(
+        lambda through_step=None: FinalSummaryRequest(
             request_id=next(request_ids),
             created_at="",
             pid=1,
@@ -372,3 +372,32 @@ def test_completed_recording_requests_without_a_flush_warning(
     finally:
         runtime.stop()
         configure_trace_recording()
+
+
+def test_through_step_is_requested_despite_existing_artifact(
+    monkeypatch,
+    tmp_path,
+):
+    session_root = _configure_session(monkeypatch, tmp_path)
+    session_root.mkdir(parents=True)
+    get_final_summary_json_path(session_root).write_text(
+        json.dumps({"schema_version": "final"}),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(lifecycle, "get_active_runtime_handle", lambda: None)
+    calls = []
+    _answer_requests_like_the_aggregator(monkeypatch, session_root, calls)
+
+    result = summary_client.final_summary(timeout_sec=5.0, through_step=400)
+
+    assert result == {"schema_version": "fresh"}
+    request = json.loads(
+        get_final_summary_request_path(session_root).read_text()
+    )
+    assert request["through_step"] == 400
+
+
+@pytest.mark.parametrize("step", [-1, 1.5, True, "400"])
+def test_invalid_through_step_is_rejected(step):
+    with pytest.raises(ValueError, match="through_step"):
+        summary_client.final_summary(through_step=step)

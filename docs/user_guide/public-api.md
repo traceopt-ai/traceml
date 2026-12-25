@@ -51,6 +51,22 @@ measurements from the calling rank first. For example, a call at step 400
 might report 395 steps analyzed if CUDA events for the last five steps are
 still pending or their measurements have yet to reach the aggregator.
 
+To ask about one step, pass `through_step`:
+
+```python
+report = traceml.final_summary(through_step=400)
+coverage = report["step_coverage"]
+if not coverage["complete"]:
+    print(coverage["included_end_step"], coverage["ranks"])
+```
+
+The report leaves out later steps. `complete` is true only when every expected
+rank completed step 400 and it is still in the retained history. Otherwise
+`included_start_step` and `included_end_step` give the steps used, and `ranks`
+gives each rank's last completed step up to 400. The call does not wait for
+missing measurements. It saves `final_summary_step_400.json` and leaves
+`final_summary.json` unchanged.
+
 Each session shares one request and response file, so call it from one rank,
 as the default `rank0_only=True` does. Regenerating the report adds overhead,
 so request it outside the training loop.

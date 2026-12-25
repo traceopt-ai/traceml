@@ -10,13 +10,17 @@ import threading
 from pathlib import Path
 from typing import Any, Callable, Optional
 
-from traceml_ai.reporting.final import generate_summary
+from traceml_ai.reporting.final import (
+    build_summary_payload,
+    generate_summary,
+)
 from traceml_ai.sdk.protocol import (
     FinalSummaryResponse,
     get_final_summary_json_path,
     get_final_summary_request_path,
     get_final_summary_response_path,
     get_final_summary_txt_path,
+    get_step_summary_json_path,
     load_json_or_none,
     response_to_json,
     utc_now_iso,
@@ -42,6 +46,7 @@ class FinalSummaryService:
         profile: str = "run",
         summary_lock: Optional[threading.Lock] = None,
         summary_finalized: Optional[Callable[[], bool]] = None,
+        expected_world_size: Optional[int] = None,
     ) -> None:
         self._logger = logger
         self._session_root = Path(session_root).resolve()
@@ -58,6 +63,7 @@ class FinalSummaryService:
         # True once the end-of-run summary has been written. None keeps the
         # older behaviour of always reusing an existing artifact.
         self._summary_finalized = summary_finalized
+        self._expected_world_size = expected_world_size
 
     def poll(self) -> None:
         """
@@ -72,14 +78,77 @@ class FinalSummaryService:
         if not request_id or request_id == self._last_request_id:
             return
 
-        self._handle_request(request_id=request_id)
+        self._handle_request(
+            request_id=request_id,
+            through_step=request.get("through_step"),
+        )
 
-    def _handle_request(self, *, request_id: str) -> None:
+    def _handle_request(
+        self,
+        *,
+        request_id: str,
+        through_step: Optional[int] = None,
+    ) -> None:
         """
         Handle one request while holding the shared summary lock.
         """
         with self._summary_lock:
+            if through_step is not None:
+                self._handle_step_request_locked(
+                    request_id=request_id,
+                    through_step=through_step,
+                )
+                return
             self._handle_request_locked(request_id=request_id)
+
+    def _handle_step_request_locked(
+        self,
+        *,
+        request_id: str,
+        through_step: int,
+    ) -> None:
+        """
+        Publish a summary through one step in its own JSON artifact.
+
+        The canonical artifacts are left alone: they describe the whole run,
+        and later calls may reuse them.
+        """
+        self._last_request_id = request_id
+        response_path = get_final_summary_response_path(self._session_root)
+        try:
+            step = int(through_step)
+            if not self._settle_before_generation(5.0):
+                raise RuntimeError(
+                    "Timed out while waiting for TraceML telemetry to settle."
+                )
+            payload = build_summary_payload(
+                self._db_path,
+                session_root=str(self._session_root),
+                history_retention_s=self._history_retention_s,
+                profile=self._profile,
+                through_step=step,
+                expected_world_size=self._expected_world_size,
+            )
+            path = get_step_summary_json_path(self._session_root, step)
+            write_json_atomic(path, payload)
+            response = FinalSummaryResponse(
+                request_id=request_id,
+                status="ok",
+                completed_at=utc_now_iso(),
+                summary_json_path=str(path),
+            )
+        except Exception as exc:
+            try:
+                self._logger.exception("[TraceML] Step summary request failed")
+            except Exception:
+                pass
+            response = FinalSummaryResponse(
+                request_id=request_id,
+                status="error",
+                completed_at=utc_now_iso(),
+                error=str(exc),
+            )
+        write_json_atomic(response_path, response_to_json(response))
 
     def _handle_request_locked(self, *, request_id: str) -> None:
         """

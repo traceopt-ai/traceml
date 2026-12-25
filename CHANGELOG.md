@@ -7,6 +7,10 @@ which carry the full historical notes for versions predating this file.
 
 ## [Unreleased]
 
+- `traceml.final_summary(through_step=N)` reports on the steps up to N and adds
+  `step_coverage`, which says whether every expected rank completed step N and
+  lists the steps and ranks included. Calls without it are unchanged. (#646)
+
 - Host-to-device timing now records transfers that name the GPU by its
   ordinal, such as `batch.to(rank)` or `batch.to(device=0)`. These calls
   were not timed before, so `h2d_ms` can now be higher for such scripts.
