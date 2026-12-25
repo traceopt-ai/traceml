@@ -145,6 +145,12 @@ class TestIsCudaTarget:
     def test_keyword_device_torch_device(self):
         assert self._fn((), {"device": torch.device("cuda", 0)}) is True
 
+    def test_device_ordinal_is_true(self, monkeypatch):
+        # torch reads a bare int as an ordinal of the CUDA device.
+        monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+        assert self._fn((0,), {}) is True
+        assert self._fn((), {"device": 1}) is True
+
     def test_cpu_string_is_false(self):
         assert self._fn(("cpu",), {}) is False
 
