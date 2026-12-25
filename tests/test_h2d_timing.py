@@ -500,19 +500,35 @@ class TestWrapH2D:
         wrapped = wrap_h2d(tensor)
         assert hasattr(wrapped, "to")
 
-    def test_wrap_h2d_to_records_event(self, monkeypatch):
-        _set_wrapper_config(monkeypatch)
+    @pytest.mark.parametrize("mode", ["manual", "selective"])
+    def test_wrap_h2d_times_only_transfers_in_scope(self, monkeypatch, mode):
+        _set_wrapper_config(monkeypatch, mode=mode)
         tensor = torch.ones(4)
         wrapped = wrap_h2d(tensor)
 
         with _fresh_step_capture() as buf:
-            with patch.object(torch.Tensor, "to", return_value=tensor):
+            with patch.object(torch.Tensor, "to", return_value=tensor) as move:
+                for _ in range(10):
+                    assert wrapped.to("cuda:0", non_blocking=True) is tensor
+                move.assert_called_with("cuda:0", non_blocking=True)
+                assert not buf
+
+                with h2d_auto_timer():
+                    wrapped.to("cuda:0")
                 wrapped.to("cuda:0")
 
-            events = _recorded_h2d_events(buf)
+            assert len(_recorded_h2d_events(buf)) == 1
 
-        assert len(events) == 1
-        assert events[0].name == "_traceml_internal:h2d_time"
+    def test_wrap_h2d_rechecks_ownership_at_transfer(self, monkeypatch):
+        _set_wrapper_config(monkeypatch)
+        tensor = torch.ones(4)
+        wrapped = wrap_h2d(tensor)
+        _set_wrapper_config(monkeypatch, mode="auto", patch_h2d=True)
+
+        with _fresh_step_capture() as buf, h2d_auto_timer():
+            with patch.object(torch.Tensor, "to", return_value=tensor):
+                assert wrapped.to("cuda:0") is tensor
+            assert not buf
 
     def test_wrap_h2d_forwards_attributes(self, monkeypatch):
         _set_wrapper_config(monkeypatch)
@@ -544,7 +560,7 @@ class TestWrapH2D:
         batch = FakeBatch()
         wrapped = wrap_h2d(batch)
 
-        with _fresh_step_capture() as buf:
+        with _fresh_step_capture() as buf, h2d_auto_timer():
             wrapped.to("cuda:0")
             events = _recorded_h2d_events(buf)
 
