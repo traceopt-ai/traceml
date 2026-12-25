@@ -4,6 +4,7 @@ import inspect
 import pickle
 import re
 import sys
+import types
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -19,9 +20,14 @@ if str(SRC) not in sys.path:
 from traceml_ai.instrumentation.patches import (  # noqa: E402
     forward_auto_timer_patch as forward_patch,
 )
+from traceml_ai.instrumentation.patches.backward_auto_timer_patch import (  # noqa: E402
+    backward_auto_timer,
+)
 from traceml_ai.instrumentation.patches.forward_auto_timer_patch import (  # noqa: E402
     forward_auto_timer,
 )
+from traceml_ai.instrumentation.step_events import TimeScope  # noqa: E402
+from traceml_ai.utils.timing import timed_region  # noqa: E402
 
 
 def _reload_initialization_module():
@@ -1174,7 +1180,8 @@ def test_wrap_backward_times_backward(monkeypatch):
 
     loss = DummyLoss()
     wrapped = wrappers.wrap_backward(loss)
-    wrapped.backward()
+    with backward_auto_timer():
+        wrapped.backward()
 
     assert loss.called is True
     assert calls == [("_traceml_internal:backward_time", "step", True)]
@@ -1209,7 +1216,8 @@ def test_wrap_optimizer_preserves_identity_and_times_step(monkeypatch):
 
     optimizer = DummyOptimizer()
     wrapped = wrappers.wrap_optimizer(optimizer)
-    result = optimizer.step()
+    with timed_region("_traceml_internal:step_time", scope=TimeScope.STEP):
+        result = optimizer.step()
 
     assert wrapped is optimizer
     assert result == "ok"
@@ -1248,17 +1256,30 @@ def test_wrap_optimizer_works_with_lr_scheduler(monkeypatch, wrap_first):
 
     if wrap_first:
         wrappers.wrap_optimizer(optimizer)
+        assert isinstance(optimizer.step, types.MethodType)
+        assert callable(optimizer.step.__func__)
     scheduler = torch.optim.lr_scheduler.StepLR(
         optimizer, step_size=1, gamma=0.5
     )
     if not wrap_first:
         wrappers.wrap_optimizer(optimizer)
+        assert isinstance(optimizer.step, types.MethodType)
+        assert callable(optimizer.step.__func__)
 
+    # Outside a traced step: updates parameter and scheduler without timing.
     optimizer.step()
     scheduler.step()
-
     assert parameter.item() == -1.0
     assert scheduler.get_last_lr() == [0.5]
+    assert calls == []
+
+    # Inside an active step region: updates parameter, advances scheduler, and times.
+    with timed_region("_traceml_internal:step_time", scope=TimeScope.STEP):
+        optimizer.step()
+    scheduler.step()
+
+    assert parameter.item() == -1.5
+    assert scheduler.get_last_lr() == [0.25]
     assert calls == ["_traceml_internal:optimizer_step"]
 
 
@@ -1276,9 +1297,17 @@ def test_wrap_optimizer_deepcopy_steps_the_copy(monkeypatch):
 
     optimizer = wrappers.wrap_optimizer(DummyOptimizer())
     clone = copy.deepcopy(optimizer)
-    clone.step()
 
+    # Outside a traced step: still steps the copy (never the original) with zero timing.
+    clone.step()
     assert (optimizer.steps, clone.steps) == (0, 1)
+    assert calls == []
+
+    # Inside an active step region: steps the copy and records optimizer timing.
+    with timed_region("_traceml_internal:step_time", scope=TimeScope.STEP):
+        clone.step()
+
+    assert (optimizer.steps, clone.steps) == (0, 2)
     assert calls == ["_traceml_internal:optimizer_step"]
 
 
