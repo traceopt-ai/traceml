@@ -55,9 +55,10 @@ To ask about one step, pass `through_step`:
 
 ```python
 report = traceml.final_summary(through_step=400)
-coverage = report["step_coverage"]
-if not coverage["complete"]:
-    print(coverage["included_end_step"], coverage["ranks"])
+if report is not None:  # None on ranks other than 0
+    coverage = report["step_coverage"]
+    if not coverage["complete"]:
+        print(coverage["included_end_step"], coverage["ranks"])
 ```
 
 The report leaves out later steps. `complete` is true only when every expected
@@ -71,7 +72,9 @@ Each session shares one request and response file, so call it from one rank,
 as the default `rank0_only=True` does. Regenerating the report adds overhead,
 so request it outside the training loop.
 
-After shutdown, calls reuse the saved `final_summary.json` when available.
+After shutdown, calls without `through_step` reuse the saved
+`final_summary.json` when available. Calls with `through_step` always ask the
+aggregator, so make them before the run ends.
 
 ::: traceml_ai.api.summary
     options:
