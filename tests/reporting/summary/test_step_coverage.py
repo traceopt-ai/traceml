@@ -6,6 +6,8 @@
 
 """Tests for summaries requested through a specific step."""
 
+import sqlite3
+
 import pytest
 
 from tests.sqlite_fixtures import (
@@ -13,6 +15,10 @@ from tests.sqlite_fixtures import (
     insert_step_time_sample,
     insert_system_sample,
     summary_database,
+)
+from traceml_ai.measurements.window import (
+    read_step_coverage,
+    resolve_analysis_window,
 )
 from traceml_ai.reporting.final import build_summary_payload
 from traceml_ai.sdk.protocol import get_step_summary_json_path
@@ -201,3 +207,55 @@ def test_card_names_the_step_artifact(tmp_path):
 
     assert get_step_summary_json_path(tmp_path, 10).name in payload["text"]
     assert "final_summary.json" not in payload["text"]
+
+
+def test_periodic_data_stops_at_the_first_rank_to_finish_the_step(tmp_path):
+    """Rank 1 is slower: its step 10 falls after rank 0's step 12."""
+    db_path = tmp_path / "telemetry.db"
+    with summary_database(db_path) as conn:
+        for row_id, (rank, step) in enumerate(
+            [(rank, step) for rank in (0, 1) for step in range(1, 13)], start=1
+        ):
+            insert_step_time_sample(
+                conn,
+                row_id=row_id,
+                rank=rank,
+                step=step,
+                ts=1000.0 + step * (rank + 1),
+                world_size=3,
+                traced_step_time=10.0,
+            )
+    _add_system_samples(db_path, [1000.0 + i for i in range(1, 25)])
+
+    payload, coverage = _coverage(str(db_path), 10, expected_world_size=3)
+
+    assert coverage["included_end_step"] is None
+    assert payload["analysis_window"]["sections"]["system"]["samples"] == 10
+
+
+def test_periodic_data_needs_step_times_to_be_bounded(tmp_path):
+    db_path = _database(tmp_path, {})
+    _add_system_samples(db_path, [1001.0, 1002.0])
+
+    bounded, _ = _coverage(db_path, 10, expected_world_size=1)
+    unbounded = build_summary_payload(db_path)
+
+    def samples(payload):
+        return payload["analysis_window"]["sections"]["system"]["samples"]
+
+    assert samples(bounded) == 0
+    assert samples(unbounded) == 2
+
+
+def test_failed_step_reads_are_reported(tmp_path, capsys):
+    db_path = _database(tmp_path, {})
+    _add_system_samples(db_path, [1001.0])
+    with sqlite3.connect(db_path) as conn:
+        conn.execute("DROP TABLE step_time_samples")
+        window = resolve_analysis_window(conn, through_step=10)
+        coverage = read_step_coverage(conn, window, through_step=10)
+
+    assert coverage["complete"] is False
+    err = capsys.readouterr().err
+    assert "[TraceML] WARNING: could not read step times" in err
+    assert "[TraceML] WARNING: could not read step coverage" in err

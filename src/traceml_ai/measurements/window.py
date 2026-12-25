@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import sqlite3
+import sys
 from dataclasses import dataclass
 from typing import Any, Optional
 
@@ -156,7 +157,8 @@ def read_step_coverage(
             """,
             (through_step, through_step),
         ).fetchall()
-    except sqlite3.Error:
+    except sqlite3.Error as exc:
+        _report_read_failure("step coverage", exc)
         rows = []
 
     expected = expected_world_size or max(
@@ -186,32 +188,53 @@ def read_step_coverage(
     }
 
 
-def _step_time_bounds(
-    connection: sqlite3.Connection,
-    through_step: Optional[int],
-) -> tuple[Optional[int], Optional[int], bool]:
-    """
-    Return the first and last sample times of steps up to ``through_step``.
-
-    The last item says whether any rank recorded a later step.
-    """
-    if through_step is None:
-        return None, None, False
+def _report_read_failure(what: str, exc: Exception) -> None:
+    """Name a failed read on stderr without ever raising."""
     try:
-        row = connection.execute(
+        print(
+            f"[TraceML] WARNING: could not read {what} ({exc})",
+            file=sys.stderr,
+        )
+    except Exception:
+        pass
+
+
+def _requested_step_bounds(
+    connection: sqlite3.Connection,
+    through_step: int,
+) -> Optional[tuple[Optional[int], Optional[int]]]:
+    """
+    Return the times that bound periodic samples for a requested step.
+
+    The end is when the first rank to go past ``through_step`` finished its
+    last step up to it, so no sample comes from later work on any rank. It is
+    None while no rank has gone past. The whole result is None when no such
+    time is known.
+    """
+    try:
+        rows = connection.execute(
             """
             SELECT
                 MIN(CASE WHEN step <= ? THEN timestamp_unix_ns END),
                 MAX(CASE WHEN step <= ? THEN timestamp_unix_ns END),
                 MAX(step > ?)
             FROM step_time_samples
-            WHERE timestamp_unix_ns IS NOT NULL;
+            WHERE COALESCE(global_rank, rank) IS NOT NULL
+              AND step IS NOT NULL
+              AND timestamp_unix_ns IS NOT NULL
+            GROUP BY COALESCE(global_rank, rank);
             """,
             (through_step, through_step, through_step),
-        ).fetchone()
-    except sqlite3.Error:
-        return None, None, False
-    return row[0], row[1], bool(row[2])
+        ).fetchall()
+    except sqlite3.Error as exc:
+        _report_read_failure("step times", exc)
+        return None
+    ends = [row[1] for row in rows if row[2]]
+    if not rows or None in ends:
+        return None
+    if not ends:
+        return None, None
+    return min(row[0] for row in rows if row[0] is not None), min(ends)
 
 
 def _periodic_bounds(
@@ -223,8 +246,8 @@ def _periodic_bounds(
     """
     Return up-to-retention bounds from available System/Process samples.
 
-    Once a rank has gone past ``through_step``, the bounds end at the last
-    recorded step up to it. Without such a step, they select no sample.
+    With ``through_step``, later samples are left out. When the recorded
+    steps cannot tell which samples are later, the bounds select none.
     """
     values: list[int] = []
     for table in ("system_samples", "process_samples"):
@@ -239,15 +262,15 @@ def _periodic_bounds(
     if not values:
         return None
     end_time_unix_ns = max(values)
-    first_step_ns, last_step_ns, went_past = _step_time_bounds(
-        connection, through_step
-    )
-    if went_past:
-        if first_step_ns is None or last_step_ns is None:
+    if through_step is not None:
+        step_bounds = _requested_step_bounds(connection, through_step)
+        if step_bounds is None:
             before_samples = min(values) - 1
             return before_samples, before_samples
-        values.append(first_step_ns)
-        end_time_unix_ns = last_step_ns
+        first_step_ns, last_step_ns = step_bounds
+        if first_step_ns is not None and last_step_ns is not None:
+            values.append(first_step_ns)
+            end_time_unix_ns = last_step_ns
     return (
         max(
             min(values), end_time_unix_ns - round(retention_s * 1_000_000_000)

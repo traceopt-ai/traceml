@@ -126,6 +126,12 @@ before the requested one, or `null` when it has none. When the ranks share no
 completed step, `included_start_step` and `included_end_step` are `null`, and
 `analysis_window.end_step` holds the requested step as an upper bound.
 
+System and Process samples are then cut at one time for the whole report: when
+the first rank to go past `requested_step` finished its last step up to it.
+This leaves out later work on every rank, and also what slower ranks did after
+that time. While no rank has gone past the step, all samples in the retention
+window count. When the recorded steps cannot give such a time, none do.
+
 Each section reports its sample count and source-sample timestamp bounds. The
 same analysis bounds also appear in every section's `metadata`. All of these
 bounds are integer Unix nanoseconds.
