@@ -31,6 +31,9 @@ from traceml_ai.utils.atomic_io import write_json_atomic
 # publish its pending steps before it asks the aggregator.
 _FLUSH_TIMEOUT_SEC = 2.0
 
+# Largest step number the telemetry database can store (SQLite INTEGER).
+_MAX_STEP = 2**63 - 1
+
 
 def _read_text_or_empty(path: Path) -> str:
     """
@@ -65,6 +68,20 @@ def _print_summary_text(
     except Exception:
         pass
     print(text)
+
+
+def _print_step_summary_text(summary: Dict[str, Any]) -> None:
+    """Print a step summary; a broken stdout must not stop training."""
+    try:
+        print(summary.get("text", ""), flush=True)
+    except Exception as exc:
+        try:
+            print(
+                f"[TraceML] WARNING: could not print the summary ({exc})",
+                file=sys.stderr,
+            )
+        except Exception:
+            pass
 
 
 def _live_runtime_handle() -> Any:
@@ -141,14 +158,16 @@ def final_summary(
         If TraceML session context is unavailable, history is disabled, the
         aggregator reports an error, or the request times out.
     ValueError
-        If ``through_step`` is not a non-negative integer.
+        If ``through_step`` is not an integer from 0 to 2**63 - 1.
     """
     if through_step is not None and (
         isinstance(through_step, bool)
         or not isinstance(through_step, int)
-        or through_step < 0
+        or not 0 <= through_step <= _MAX_STEP
     ):
-        raise ValueError("through_step must be a non-negative integer")
+        raise ValueError(
+            "through_step must be a non-negative integer up to 2**63 - 1"
+        )
 
     if rank0_only and not is_primary_rank():
         return None
@@ -222,7 +241,7 @@ def final_summary(
 
             if print_text:
                 if through_step is not None:
-                    print(summary.get("text", ""))
+                    _print_step_summary_text(summary)
                 summary_txt_path = response.get("summary_txt_path")
                 if summary_txt_path:
                     text = _read_text_or_empty(Path(summary_txt_path))
