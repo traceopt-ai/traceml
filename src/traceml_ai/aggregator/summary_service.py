@@ -57,6 +57,8 @@ class FinalSummaryService:
         self._write_html = bool(write_html)
         self._profile = str(profile)
         self._last_request_id: Optional[str] = None
+        # Built answer whose write failed, so a retry does not rebuild it.
+        self._unsent_step_response: Optional[FinalSummaryResponse] = None
         # Shared with the aggregator's end-of-run generation, so it cannot run
         # between this service's existence check and its generation.
         self._summary_lock = summary_lock or threading.Lock()
@@ -113,7 +115,23 @@ class FinalSummaryService:
         The canonical artifacts are left alone: they describe the whole run,
         and later calls may reuse them.
         """
-        response_path = get_final_summary_response_path(self._session_root)
+        response = self._unsent_step_response
+        if response is None or response.request_id != request_id:
+            response = self._build_step_response(request_id, through_step)
+            self._unsent_step_response = response
+        write_json_atomic(
+            get_final_summary_response_path(self._session_root),
+            response_to_json(response),
+        )
+        self._unsent_step_response = None
+        self._last_request_id = request_id
+
+    def _build_step_response(
+        self,
+        request_id: str,
+        through_step: int,
+    ) -> FinalSummaryResponse:
+        """Write the step's JSON artifact and return the answer to publish."""
         try:
             step = int(through_step)
             if not self._settle_before_generation(5.0):
@@ -130,7 +148,7 @@ class FinalSummaryService:
             )
             path = get_step_summary_json_path(self._session_root, step)
             write_json_atomic(path, payload)
-            response = FinalSummaryResponse(
+            return FinalSummaryResponse(
                 request_id=request_id,
                 status="ok",
                 completed_at=utc_now_iso(),
@@ -141,14 +159,12 @@ class FinalSummaryService:
                 self._logger.exception("[TraceML] Step summary request failed")
             except Exception:
                 pass
-            response = FinalSummaryResponse(
+            return FinalSummaryResponse(
                 request_id=request_id,
                 status="error",
                 completed_at=utc_now_iso(),
                 error=str(exc),
             )
-        write_json_atomic(response_path, response_to_json(response))
-        self._last_request_id = request_id
 
     def _handle_request_locked(self, *, request_id: str) -> None:
         """

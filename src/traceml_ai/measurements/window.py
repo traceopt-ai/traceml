@@ -66,7 +66,9 @@ def resolve_analysis_window(
             end_step=end_step,
         )
 
-    bounds = _periodic_bounds(connection, retention_s=retention)
+    bounds = _periodic_bounds(
+        connection, retention_s=retention, through_step=through_step
+    )
     if bounds is None:
         return AnalysisWindow(retention_s=retention, end_step=through_step)
     return AnalysisWindow(
@@ -184,12 +186,46 @@ def read_step_coverage(
     }
 
 
+def _step_time_bounds(
+    connection: sqlite3.Connection,
+    through_step: Optional[int],
+) -> tuple[Optional[int], Optional[int], bool]:
+    """
+    Return the first and last sample times of steps up to ``through_step``.
+
+    The last item says whether any rank recorded a later step.
+    """
+    if through_step is None:
+        return None, None, False
+    try:
+        row = connection.execute(
+            """
+            SELECT
+                MIN(CASE WHEN step <= ? THEN timestamp_unix_ns END),
+                MAX(CASE WHEN step <= ? THEN timestamp_unix_ns END),
+                MAX(step > ?)
+            FROM step_time_samples
+            WHERE timestamp_unix_ns IS NOT NULL;
+            """,
+            (through_step, through_step, through_step),
+        ).fetchone()
+    except sqlite3.Error:
+        return None, None, False
+    return row[0], row[1], bool(row[2])
+
+
 def _periodic_bounds(
     connection: sqlite3.Connection,
     *,
     retention_s: float,
+    through_step: Optional[int] = None,
 ) -> Optional[tuple[int, int]]:
-    """Return up-to-retention bounds from available System/Process samples."""
+    """
+    Return up-to-retention bounds from available System/Process samples.
+
+    Once a rank has gone past ``through_step``, the bounds end at the last
+    recorded step up to it. Without such a step, they select no sample.
+    """
     values: list[int] = []
     for table in ("system_samples", "process_samples"):
         try:
@@ -203,6 +239,15 @@ def _periodic_bounds(
     if not values:
         return None
     end_time_unix_ns = max(values)
+    first_step_ns, last_step_ns, went_past = _step_time_bounds(
+        connection, through_step
+    )
+    if went_past:
+        if first_step_ns is None or last_step_ns is None:
+            before_samples = min(values) - 1
+            return before_samples, before_samples
+        values.append(first_step_ns)
+        end_time_unix_ns = last_step_ns
     return (
         max(
             min(values), end_time_unix_ns - round(retention_s * 1_000_000_000)

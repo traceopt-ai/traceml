@@ -246,3 +246,43 @@ def test_failed_step_request_reports_the_error(monkeypatch, tmp_path):
     response = load_json_or_none(get_final_summary_response_path(tmp_path))
     assert response["status"] == "error"
     assert "settle" in response["error"]
+
+
+def test_unwritten_step_response_is_retried_without_a_rebuild(
+    monkeypatch, tmp_path
+):
+    builds = []
+
+    def fake_build(db_path, **kwargs):
+        builds.append(kwargs["through_step"])
+        return {}
+
+    monkeypatch.setattr(summary_service, "build_summary_payload", fake_build)
+    response_path = get_final_summary_response_path(tmp_path)
+    failures = [OSError("busy"), OSError("busy")]
+
+    def flaky_write(path, payload):
+        if path == response_path and failures:
+            raise failures.pop()
+        write_json_atomic(path, payload)
+
+    monkeypatch.setattr(summary_service, "write_json_atomic", flaky_write)
+    write_json_atomic(
+        get_final_summary_request_path(tmp_path),
+        {"request_id": "request-1", "through_step": 400},
+    )
+    service = FinalSummaryService(
+        logger=_Logger(),
+        session_root=tmp_path,
+        db_path="db",
+        flush_history=lambda timeout: True,
+    )
+
+    for _ in range(2):
+        with pytest.raises(OSError):
+            service.poll()
+    service.poll()
+    service.poll()
+
+    assert load_json_or_none(response_path)["status"] == "ok"
+    assert builds == [400]

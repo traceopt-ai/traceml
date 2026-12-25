@@ -581,11 +581,23 @@ def artifact_hint(session_root: Optional[str], name: str) -> str:
 
 
 def card_hints(
-    session_root: Optional[str], *, write_html: bool = False
+    session_root: Optional[str],
+    *,
+    write_html: bool = False,
+    step_coverage: Optional[Mapping[str, Any]] = None,
 ) -> Dict[str, Optional[str]]:
-    """Return the JSON and optional HTML artifact hints for the footer."""
+    """
+    Return the JSON and optional HTML artifact hints for the footer.
+
+    A report requested through one step is stored in that step's own file.
+    """
+    json_name = FINAL_SUMMARY_JSON_NAME
+    if step_coverage:
+        json_name = (
+            f"final_summary_step_{step_coverage['requested_step']}.json"
+        )
     return {
-        "artifact_hint": artifact_hint(session_root, FINAL_SUMMARY_JSON_NAME),
+        "artifact_hint": artifact_hint(session_root, json_name),
         "html_hint": (
             artifact_hint(session_root, FINAL_SUMMARY_HTML_NAME)
             if write_html
@@ -622,7 +634,11 @@ def build_card_from_payload(
         step_memory_summary=payload.get("step_memory") or {},
         duration_s=payload.get("duration_s"),
         meta=payload.get("meta") or {},
-        **card_hints(session_root, write_html=write_html),
+        **card_hints(
+            session_root,
+            write_html=write_html,
+            step_coverage=payload.get("step_coverage"),
+        ),
     )
 
 

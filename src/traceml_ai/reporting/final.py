@@ -252,7 +252,11 @@ def _build_final_summary_text(
             build_fallback_card(
                 profile=profile,
                 primary_diagnosis=payload.get("primary_diagnosis") or {},
-                **card_hints(session_root, write_html=write_html),
+                **card_hints(
+                    session_root,
+                    write_html=write_html,
+                    step_coverage=payload.get("step_coverage"),
+                ),
             )
         )
     except Exception as exc:

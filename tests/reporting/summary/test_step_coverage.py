@@ -15,6 +15,7 @@ from tests.sqlite_fixtures import (
     summary_database,
 )
 from traceml_ai.reporting.final import build_summary_payload
+from traceml_ai.sdk.protocol import get_step_summary_json_path
 
 
 def _database(tmp_path, last_steps):
@@ -140,3 +141,63 @@ def test_default_summary_has_no_step_coverage(tmp_path):
 
     assert "step_coverage" not in payload
     assert payload["analysis_window"]["end_step"] == 5
+
+
+def _add_system_samples(db_path, times):
+    with summary_database(db_path) as conn:
+        for row_id, ts in enumerate(times, start=1):
+            insert_system_sample(
+                conn,
+                row_id=row_id,
+                rank=0,
+                ts=ts,
+                gpu_available=False,
+                gpu_count=0,
+            )
+
+
+@pytest.mark.parametrize(
+    "last_steps, step, system_samples, step_samples",
+    [
+        # Nothing was recorded up to step 0, so nothing is eligible.
+        ({0: 12, 1: 12}, 0, 0, 0),
+        # Rank 1 is silent: stop at rank 0's step 10.
+        ({0: 12}, 10, 10, 10),
+        # No rank went past step 20: keep every periodic sample.
+        ({0: 12}, 20, 12, 12),
+    ],
+)
+def test_no_shared_step_still_leaves_later_data_out(
+    tmp_path, last_steps, step, system_samples, step_samples
+):
+    db_path = _database(tmp_path, last_steps)
+    _add_system_samples(db_path, [1000.0 + i for i in range(1, 13)])
+
+    payload, coverage = _coverage(db_path, step, expected_world_size=2)
+
+    assert coverage["complete"] is False
+    sections = payload["analysis_window"]["sections"]
+    assert sections["system"]["samples"] == system_samples
+    assert sections["step_time"]["samples"] == step_samples
+    assert sections["step_memory"]["samples"] == step_samples
+
+
+def test_step_observations_do_not_depend_on_periodic_times(tmp_path):
+    """The readers use steps 1-10, so the observations count them too."""
+    db_path = _database(tmp_path, {0: 10})
+    _add_system_samples(db_path, [1001.0, 1005.0])
+
+    payload, _ = _coverage(db_path, 10, expected_world_size=2)
+
+    sections = payload["analysis_window"]["sections"]
+    assert sections["step_time"]["samples"] == 10
+    assert sections["step_memory"]["samples"] == 10
+
+
+def test_card_names_the_step_artifact(tmp_path):
+    db_path = _database(tmp_path, {0: 12, 1: 12})
+
+    payload, _ = _coverage(db_path, 10, session_root=str(tmp_path))
+
+    assert get_step_summary_json_path(tmp_path, 10).name in payload["text"]
+    assert "final_summary.json" not in payload["text"]

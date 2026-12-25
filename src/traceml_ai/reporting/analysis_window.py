@@ -69,12 +69,23 @@ def _section_observation(
     table: str,
     window: AnalysisWindow,
 ) -> dict[str, Any]:
-    if window.start_time_unix_ns is None or window.end_time_unix_ns is None:
+    params: tuple[Any, ...]
+    if (
+        section in _STEP_SECTIONS
+        and window.start_step is None
+        and window.end_step is not None
+    ):
+        # The step readers' rules for a window that only has a last step.
+        where = "step <= ?"
+        params = (window.end_step,)
+        if section == "step_memory" and window.start_time_unix_ns is not None:
+            where += " AND timestamp_unix_ns >= ?"
+            params += (window.start_time_unix_ns,)
+    elif window.start_time_unix_ns is None or window.end_time_unix_ns is None:
         return _empty_observation()
-
-    if section in _STEP_SECTIONS and window.start_step is not None:
+    elif section in _STEP_SECTIONS and window.start_step is not None:
         where = "step BETWEEN ? AND ?"
-        params: tuple[Any, ...] = (window.start_step, window.end_step)
+        params = (window.start_step, window.end_step)
     else:
         where = "timestamp_unix_ns BETWEEN ? AND ?"
         params = (window.start_time_unix_ns, window.end_time_unix_ns)

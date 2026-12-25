@@ -1,4 +1,5 @@
 import json
+import sys
 
 import pytest
 
@@ -397,7 +398,32 @@ def test_through_step_is_requested_despite_existing_artifact(
     assert request["through_step"] == 400
 
 
-@pytest.mark.parametrize("step", [-1, 1.5, True, "400"])
+@pytest.mark.parametrize("step", [-1, 1.5, True, "400", 2**63])
 def test_invalid_through_step_is_rejected(step):
     with pytest.raises(ValueError, match="through_step"):
         summary_client.final_summary(through_step=step)
+
+
+def test_broken_stdout_does_not_lose_the_step_summary(
+    monkeypatch,
+    tmp_path,
+    capsys,
+):
+    class _ClosedPipe:
+        def write(self, text):
+            raise BrokenPipeError("closed")
+
+        def flush(self):
+            raise BrokenPipeError("closed")
+
+    session_root = _configure_session(monkeypatch, tmp_path)
+    monkeypatch.setattr(lifecycle, "get_active_runtime_handle", lambda: None)
+    _answer_requests_like_the_aggregator(monkeypatch, session_root, [])
+    monkeypatch.setattr(sys, "stdout", _ClosedPipe())
+
+    result = summary_client.final_summary(
+        timeout_sec=5.0, through_step=400, print_text=True
+    )
+
+    assert result == {"schema_version": "fresh"}
+    assert "[TraceML] WARNING: could not print" in capsys.readouterr().err
