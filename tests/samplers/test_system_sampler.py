@@ -3,6 +3,10 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
+import pytest
+
 import traceml_ai.samplers.system_sampler as system_module
 from traceml_ai.samplers.schema.system import GPUMetrics, SystemSample
 from traceml_ai.samplers.system_sampler import SystemSampler
@@ -57,6 +61,59 @@ def test_collection_failures_are_unavailable_not_zero(monkeypatch) -> None:
     sampler.sample()
 
     assert sent[0]["timestamp_unix_ns"] == timestamp_unix_ns
+
+
+@pytest.mark.parametrize(
+    "query, unavailable",
+    [
+        ("nvmlDeviceGetUtilizationRates", {"util"}),
+        ("nvmlDeviceGetMemoryInfo", {"mem_used", "mem_total"}),
+        ("nvmlDeviceGetTemperature", {"temperature"}),
+        ("nvmlDeviceGetPowerUsage", {"power_usage"}),
+        ("nvmlDeviceGetPowerManagementLimit", {"power_limit"}),
+    ],
+)
+def test_unsupported_nvml_query_keeps_other_gpu_readings(
+    monkeypatch, query, unavailable
+) -> None:
+    sampler = SystemSampler.__new__(SystemSampler)
+    sampler.logger = _Logger()
+    sampler.gpu_available = True
+    sampler.gpu_count = 2
+
+    queries = {
+        "nvmlDeviceGetUtilizationRates": SimpleNamespace(gpu=97),
+        "nvmlDeviceGetMemoryInfo": SimpleNamespace(used=6e9, total=8e9),
+        "nvmlDeviceGetTemperature": 71,
+        "nvmlDeviceGetPowerUsage": 80_000,
+        "nvmlDeviceGetPowerManagementLimit": 250_000,
+    }
+    monkeypatch.setattr(
+        system_module, "nvmlDeviceGetHandleByIndex", lambda index: index
+    )
+    for name, value in queries.items():
+
+        def fake(handle, *args, _name=name, _value=value):
+            if handle == 0 and _name == query:
+                _raise_unavailable()
+            return _value
+
+        monkeypatch.setattr(system_module, name, fake)
+
+    first, second = sampler._sample_gpus()
+
+    complete = {
+        "util": 97.0,
+        "mem_used": 6e9,
+        "mem_total": 8e9,
+        "temperature": 71.0,
+        "power_usage": 80.0,
+        "power_limit": 250.0,
+    }
+    assert first == GPUMetrics(
+        **{k: None if k in unavailable else v for k, v in complete.items()}
+    )
+    assert second == GPUMetrics(**complete)
 
 
 def test_nullable_system_sample_round_trips_through_wire_schema() -> None:

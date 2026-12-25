@@ -144,11 +144,12 @@ def test_an_unread_host_is_not_an_idle_host(system_db):
 def test_memory_used_and_total_describe_the_same_devices(system_db):
     """One count, not one per metric.
 
-    The sampler reads a device's metrics under a single try, so they
-    arrive together or not at all. Counting each metric separately let
-    memory USED be summed over one set of devices and memory TOTAL over
-    another, and the card renders their ratio, which would then describe
-    no real machine. Both abstain on the same count now.
+    The sampler reads memory used and total in one NVML query, so the
+    pair arrives together or not at all; other readings can be missing
+    on their own. Counting each metric separately let memory USED be
+    summed over one set of devices and memory TOTAL over another, and
+    the card renders their ratio, which would then describe no real
+    machine. Both abstain on the same count now.
     """
     path = system_db(
         ticks=5,
