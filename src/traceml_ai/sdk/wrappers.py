@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import functools
+import types
 from typing import Any, Callable, Iterator
 
 import torch.nn as nn
@@ -245,19 +246,21 @@ def wrap_optimizer(optimizer: Any) -> Any:
     if getattr(optimizer, "_traceml_step_instance_wrapped", False):
         return optimizer
 
-    @functools.wraps(step_fn)
-    def _wrapped_step(*args: Any, **kwargs: Any) -> Any:
+    # Bind the wrapper as a method instead of closing over step_fn. PyTorch
+    # schedulers read step.__func__, and deepcopy rebinds a method to the copy.
+    @functools.wraps(getattr(step_fn, "__func__", step_fn))
+    def _wrapped_step(self: Any, /, *args: Any, **kwargs: Any) -> Any:
         with timed_region(
             name="_traceml_internal:optimizer_step",
             scope=TimeScope.STEP,
             record_gpu_events=True,
         ):
-            return step_fn(*args, **kwargs)
+            return self._traceml_original_step(*args, **kwargs)
 
     try:
-        optimizer.step = _wrapped_step  # type: ignore[method-assign]
-        optimizer._traceml_step_instance_wrapped = True  # type: ignore[attr-defined]
         optimizer._traceml_original_step = step_fn  # type: ignore[attr-defined]
+        optimizer.step = types.MethodType(_wrapped_step, optimizer)  # type: ignore[method-assign]
+        optimizer._traceml_step_instance_wrapped = True  # type: ignore[attr-defined]
     except Exception as exc:
         raise RuntimeError(
             "TraceML failed to wrap optimizer.step() in place. "
