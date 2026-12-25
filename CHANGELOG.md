@@ -7,6 +7,12 @@ which carry the full historical notes for versions predating this file.
 
 ## [Unreleased]
 
+- DataLoader loops that run after a Lightning `fit`, `validate`, `test` or
+  `predict` (for example plain inference) no longer pile up timing events that
+  are never published. Once `TraceMLCallback` has run, fetches on that thread
+  are timed only during Lightning training, also in a later manual
+  `trace_step` loop.
+
 - Live Step Time now shares the final report's one-step startup policy.
   Startup step IDs are excluded after rank alignment, before calculating
   timing metrics and trends. A window containing only one step keeps it;
