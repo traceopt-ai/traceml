@@ -16,6 +16,13 @@ SRC = ROOT / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
+from traceml_ai.instrumentation.patches import (  # noqa: E402
+    forward_auto_timer_patch as forward_patch,
+)
+from traceml_ai.instrumentation.patches.forward_auto_timer_patch import (  # noqa: E402
+    forward_auto_timer,
+)
+
 
 def _reload_initialization_module():
     import traceml_ai.sdk.initial as initialization
@@ -922,9 +929,9 @@ def test_auto_dataloader_patch_records_gpu_events(monkeypatch):
 
 
 def test_dataloader_patch_recognizes_only_its_own_generator():
-    import traceml_ai.instrumentation.patches.dataloader_patch as dataloader_patch
-
     from torch.utils.data import DataLoader
+
+    import traceml_ai.instrumentation.patches.dataloader_patch as dataloader_patch
 
     loader = DataLoader([1, 2, 3], batch_size=1)
     patched_iterator = dataloader_patch._traceml_dataloader_iter(loader)
@@ -1018,7 +1025,8 @@ def test_wrap_forward_times_model_instance(monkeypatch):
     wrapped = wrappers.wrap_forward(model)
 
     x = torch.randn(3, 4)
-    _ = wrapped(x)
+    with forward_auto_timer(model):
+        _ = wrapped(x)
 
     assert wrapped is model
     assert calls == [("_traceml_internal:forward_time", "step", True)]
@@ -1055,8 +1063,9 @@ def test_wrap_forward_deepcopy_uses_copied_weights(monkeypatch):
     nn.init.constant_(clone.weight, 10.0)
     x = torch.ones(1, 1)
 
-    assert clone(x).item() == 10.0
-    assert model(x).item() == 2.0
+    with forward_auto_timer(model):
+        assert clone(x).item() == 10.0
+        assert model(x).item() == 2.0
     assert calls == ["_traceml_internal:forward_time"] * 2
 
 
@@ -1067,9 +1076,55 @@ def test_wrap_forward_model_survives_pickle(monkeypatch):
     nn.init.constant_(restored.weight, 10.0)
     x = torch.ones(1, 1)
 
-    assert restored(x).item() == 10.0
-    assert model(x).item() == 2.0
+    with forward_auto_timer(model):
+        assert restored(x).item() == 10.0
+        assert model(x).item() == 2.0
     assert calls == ["_traceml_internal:forward_time"] * 2
+
+
+def test_restored_model_is_not_timed_without_init(monkeypatch):
+    model, calls = _wrap_linear_with_recorded_timing(monkeypatch)
+    restored = pickle.loads(pickle.dumps(model))
+
+    import traceml_ai.sdk.initial as initialization
+
+    monkeypatch.setattr(initialization, "get_init_config", lambda: None)
+    with forward_auto_timer(restored):
+        assert restored(torch.ones(1, 1)).item() == 2.0
+
+    assert calls == []
+
+
+def test_restored_model_is_timed_once_in_auto_mode(monkeypatch):
+    model, manual_calls = _wrap_linear_with_recorded_timing(monkeypatch)
+    restored = pickle.loads(pickle.dumps(model))
+
+    auto_calls = []
+
+    @contextmanager
+    def fake_timed_region(name, scope, record_gpu_events):
+        auto_calls.append(name)
+        yield
+
+    _set_wrapper_config(monkeypatch, "auto", patch_forward=True)
+    monkeypatch.setattr(forward_patch, "timed_region", fake_timed_region)
+    monkeypatch.setattr(forward_patch, "is_tracing_armed", lambda: True)
+    monkeypatch.setattr(
+        nn.Module, "__call__", forward_patch._traceml_module_call
+    )
+    with forward_auto_timer(restored):
+        assert restored(torch.ones(1, 1)).item() == 2.0
+
+    assert auto_calls == ["_traceml_internal:forward_time"]
+    assert manual_calls == []
+
+
+def test_wrapped_model_is_not_timed_outside_traced_step(monkeypatch):
+    model, calls = _wrap_linear_with_recorded_timing(monkeypatch)
+
+    assert model(torch.ones(1, 1)).item() == 2.0
+
+    assert calls == []
 
 
 def test_wrap_forward_passes_original_forward_keyword(monkeypatch):

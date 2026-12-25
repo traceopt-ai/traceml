@@ -12,8 +12,12 @@ from traceml_ai.instrumentation.h2d import should_time_h2d
 from traceml_ai.instrumentation.patches.dataloader_patch import (
     is_traceml_dataloader_iterator,
 )
+from traceml_ai.instrumentation.patches.forward_auto_timer_patch import (
+    _enabled as _in_traced_step,
+)
 from traceml_ai.instrumentation.step_events import TimeScope
 from traceml_ai.sdk.instrumentation_policy import (
+    manual_instrumentation_active,
     manual_wrapper_disabled,
     require_manual_wrapper_allowed,
 )
@@ -145,6 +149,9 @@ def wrap_dataloader_fetch(obj: Any) -> Any:
 def _timed_forward(
     original_forward: Callable[..., Any], /, *args: Any, **kwargs: Any
 ) -> Any:
+    if not _in_traced_step() or not manual_instrumentation_active("forward"):
+        return original_forward(*args, **kwargs)
+
     with timed_region(
         name="_traceml_internal:forward_time",
         scope=TimeScope.STEP,
