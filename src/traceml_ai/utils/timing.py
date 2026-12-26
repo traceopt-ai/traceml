@@ -7,6 +7,7 @@ resolution and aggregation. Global timing is currently not persisted.
 
 import os
 import sys
+import threading
 import time
 from contextlib import contextmanager
 from queue import Full, Queue
@@ -27,6 +28,17 @@ def _traceml_disabled() -> bool:
 
 
 _GLOBAL_TIME_QUEUE: Queue = Queue(maxsize=2048)
+_STEP_REGION_NAME = "_traceml_internal:step_time"
+_ACTIVE_STEP_TLS = threading.local()
+
+
+def _active_step_depth() -> int:
+    return int(getattr(_ACTIVE_STEP_TLS, "_traceml_active_step_depth", 0))
+
+
+def in_active_step_region() -> bool:
+    """Return whether this thread is inside an active step-time region."""
+    return _active_step_depth() > 0
 
 
 def get_global_time_queue() -> Queue:
@@ -109,10 +121,18 @@ def timed_region(
         start_evt = end_evt = None
         device = "cpu"
 
+    is_step_region = name == _STEP_REGION_NAME and scope == TimeScope.STEP
+    if is_step_region:
+        _ACTIVE_STEP_TLS._traceml_active_step_depth = _active_step_depth() + 1
+
     try:
         # User code ALWAYS runs
         yield
     finally:
+        if is_step_region:
+            _ACTIVE_STEP_TLS._traceml_active_step_depth = max(
+                0, _active_step_depth() - 1
+            )
         try:
             cpu_end = time.time()
 

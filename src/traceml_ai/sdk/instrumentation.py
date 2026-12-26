@@ -24,6 +24,7 @@ import torch.nn as nn
 
 from traceml_ai.instrumentation.hooks.optimizer_hooks import (
     ensure_optimizer_timing_installed,
+    optimizer_auto_timer,
 )
 from traceml_ai.instrumentation.patches.backward_auto_timer_patch import (
     backward_auto_timer,
@@ -179,12 +180,14 @@ def trace_step(model: nn.Module):
             scope="step",
             record_gpu_events=True,
         ):
+            auto_optimizer = _should_auto_install_optimizer_timing()
             with (
                 forward_auto_timer(model),
                 backward_auto_timer(),
                 h2d_auto_timer(),
+                optimizer_auto_timer(enabled=auto_optimizer),
             ):
-                if _should_auto_install_optimizer_timing():
+                if auto_optimizer:
                     ensure_optimizer_timing_installed()
                 yield
     except BaseException:
