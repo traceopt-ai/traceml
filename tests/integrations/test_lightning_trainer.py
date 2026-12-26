@@ -559,6 +559,23 @@ def test_lightning_trainer_second_fit_does_not_inherit_pending_events(L):
     assert _counts(second, FORWARD) == [1, 1]
 
 
+def test_lightning_inference_after_fit_records_no_fetches(L):
+    traceml_lightning.init()
+    train, val = _loaders()
+    model = _module_class(L)()
+    _trainer(L, [traceml_lightning.TraceMLCallback()], max_steps=2).fit(
+        model, train_dataloaders=train
+    )
+    drain_step_time_batches()
+
+    model.eval()
+    with torch.inference_mode():
+        for x, _ in val:
+            model(x)
+
+    assert begin_step_capture().timing_events == []
+
+
 def test_lightning_trainer_standalone_validate_publishes_nothing(L):
     traceml_lightning.init()
     _, val = _loaders()
