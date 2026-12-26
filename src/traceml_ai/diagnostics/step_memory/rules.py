@@ -23,6 +23,7 @@ from traceml_ai.diagnostics.step_memory.policy import (
 )
 
 from .adapters import StepMemorySummaryMetricSignals
+from .trend import format_step_memory_creep_note
 
 
 def _severity(value: float, crit_threshold: float) -> str:
@@ -37,23 +38,20 @@ def _format_creep_note(
     metric: StepMemorySummaryMetricSignals,
 ) -> Optional[str]:
     trend = metric.trend
-    parts = []
-    if (
-        trend.baseline_avg_bytes is not None
-        and trend.recent_avg_bytes is not None
-    ):
-        parts.append(
-            f"baseline {trend.baseline_avg_bytes:.0f} B -> "
-            f"recent {trend.recent_avg_bytes:.0f} B"
-        )
-    if trend.overall_abs_delta_bytes is not None:
-        sign = "+" if trend.overall_abs_delta_bytes >= 0.0 else "-"
-        parts.append(f"{sign}{abs(trend.overall_abs_delta_bytes):.0f} B")
-    if trend.overall_worst_growth_pct is not None:
-        parts.append(f"(~{trend.overall_worst_growth_pct * 100.0:.0f}%)")
-    if not parts:
-        return None
-    return ", ".join(parts)
+    return format_step_memory_creep_note(
+        metric=metric.metric,
+        eligible=trend.eligible,
+        early=trend.early,
+        confirmed=trend.confirmed,
+        baseline_avg_bytes=trend.baseline_avg_bytes,
+        recent_avg_bytes=trend.recent_avg_bytes,
+        overall_abs_delta_bytes=trend.overall_abs_delta_bytes,
+        overall_worst_growth_pct=trend.overall_worst_growth_pct,
+        avg_growth_bytes_per_step=trend.avg_growth_bytes_per_step,
+        observation_count=trend.observation_count,
+        step_span=trend.step_span,
+        gap_count=trend.gap_count,
+    )
 
 
 @dataclass(frozen=True)

@@ -46,10 +46,16 @@ class StepMemoryRichFormatter(Formatter[StepMemoryCombinedResult, Panel]):
 
         metrics = self._sort_metrics(payload.metrics)
 
+        is_stale = str(
+            payload.status_message or ""
+        ).strip().upper().startswith("STALE") or any(
+            rank.is_stale for rank in (payload.rank_reporting or ())
+        )
         diag = build_step_memory_diagnosis(
             metrics,
             gpu_total_bytes=payload.gpu_total_bytes,
             thresholds=LIVE_STEP_MEMORY_POLICY.thresholds,
+            stale=is_stale,
         )
         diag_text = format_cli_diagnosis(diag)
 

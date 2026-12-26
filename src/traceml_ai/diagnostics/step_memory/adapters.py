@@ -48,6 +48,10 @@ class StepMemorySummaryTrendSignals:
     early: bool
     confirmed: bool
     score: float
+    observation_count: Optional[int] = None
+    step_span: Optional[int] = None
+    gap_count: Optional[int] = None
+    avg_growth_bytes_per_step: Optional[float] = None
 
 
 @dataclass(frozen=True)
@@ -102,6 +106,7 @@ def _build_trend_signals(
         median_series_bytes=metric.series.median,
         steps_used=int(metric.summary.steps_used or 0),
         thresholds=thresholds,
+        steps=metric.series.steps,
     )
     return _trend_evidence_to_summary_signals(evidence)
 
@@ -121,6 +126,10 @@ def _trend_evidence_to_summary_signals(
         early=evidence.early,
         confirmed=evidence.confirmed,
         score=evidence.score,
+        observation_count=evidence.observation_count,
+        step_span=evidence.step_span,
+        gap_count=evidence.gap_count,
+        avg_growth_bytes_per_step=evidence.avg_growth_bytes_per_step,
     )
 
 

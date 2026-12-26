@@ -72,6 +72,7 @@ class ModelDiagnosticsRenderer(BaseRenderer):
             payload: ModelDiagnosticsPayload = build_model_diagnostics_payload(
                 step_time_window=step_time.analysis.window,
                 step_time_diagnosis=step_time.analysis.diagnosis.primary,
+                step_time_freshness=step_time.freshness,
                 step_memory_metrics=step_memory_metrics,
                 step_memory_status_message=step_memory_status,
                 gpu_total_bytes=step_memory_gpu_total_bytes,

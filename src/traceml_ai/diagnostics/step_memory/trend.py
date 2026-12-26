@@ -18,12 +18,15 @@ All functions never raise to callers.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from typing import Optional, Sequence
 
 import numpy as np
 
-from traceml_ai.diagnostics.trends import compute_trend_evidence
+from traceml_ai.analytics.trends import TrendBand, compute_trend_evidence
+from traceml_ai.diagnostics.common import apply_note_freshness
+from traceml_ai.utils.formatting import fmt_mem_new
 
 from .policy import StepMemoryDiagnosisThresholds
 
@@ -100,6 +103,9 @@ class StepMemoryWindowCreepEvidence:
     early: bool
     confirmed: bool
     score: float
+    observation_count: Optional[int] = None
+    step_span: Optional[int] = None
+    gap_count: Optional[int] = None
 
 
 def evaluate_step_memory_creep(
@@ -200,12 +206,64 @@ def evaluate_step_memory_creep(
         )
 
 
+def _band_slice_steps(values: Sequence[int], band: TrendBand) -> list[int]:
+    """Slice step IDs with the exact index bounds used by trend bands."""
+    n = len(values)
+    if n <= 0:
+        return []
+
+    start = int(math.floor(n * float(band.start_frac)))
+    end = int(math.ceil(n * float(band.end_frac)))
+
+    start = max(0, min(start, n - 1))
+    end = max(start + 1, min(end, n))
+    return list(values[start:end])
+
+
+def _aligned_trend_steps(
+    steps: Optional[Sequence[int]],
+    *,
+    expected_len: int,
+    thresholds: StepMemoryDiagnosisThresholds,
+) -> Optional[list[int]]:
+    """Validate strictly increasing step IDs and slice to the trend window."""
+    if steps is None or len(steps) != expected_len:
+        return None
+
+    parsed: list[int] = []
+    for raw in steps:
+        if isinstance(raw, (bool, np.bool_)):
+            return None
+        if isinstance(raw, float) and not raw.is_integer():
+            return None
+        try:
+            step = int(raw)
+        except Exception:
+            return None
+        if parsed and step <= parsed[-1]:
+            return None
+        parsed.append(step)
+
+    cfg = thresholds.trend
+    if cfg.history_limit is not None and len(parsed) > int(cfg.history_limit):
+        parsed = parsed[-int(cfg.history_limit) :]
+    if len(parsed) < int(cfg.min_points):
+        return None
+
+    warmup_n = int(math.floor(len(parsed) * float(cfg.bands.warmup_frac)))
+    stable_steps = parsed[warmup_n:] if warmup_n > 0 else parsed
+    if len(stable_steps) < int(cfg.min_points):
+        return None
+    return stable_steps
+
+
 def evaluate_step_memory_window_creep(
     *,
     worst_series_bytes: Sequence[float],
     median_series_bytes: Sequence[float],
     steps_used: int,
     thresholds: StepMemoryDiagnosisThresholds,
+    steps: Optional[Sequence[int]] = None,
 ) -> StepMemoryWindowCreepEvidence:
     """
     Evaluate summary-window creep evidence for one memory metric.
@@ -254,12 +312,35 @@ def evaluate_step_memory_window_creep(
         + max(0.0, float(median_growth or 0.0)) * 6.0
     )
 
-    trend_window_steps = min(len(worst), 1000)
-    avg_growth_bytes_per_step = None
-    if trend_window_steps >= 2:
-        tail = worst[-trend_window_steps:]
-        total_delta = float(tail[-1] - tail[0])
-        avg_growth_bytes_per_step = total_delta / float(trend_window_steps - 1)
+    stable_steps = _aligned_trend_steps(
+        steps,
+        expected_len=len(worst),
+        thresholds=thresholds,
+    )
+    points_used = int(worst_ev.points_used)
+    warmup_n = int(
+        math.floor(points_used * float(thresholds.trend.bands.warmup_frac))
+    )
+    observation_count = max(0, points_used - warmup_n)
+    step_span: Optional[int] = None
+    gap_count: Optional[int] = None
+    avg_growth_bytes_per_step: Optional[float] = None
+    if stable_steps is not None:
+        observation_count = len(stable_steps)
+        step_span = int(stable_steps[-1] - stable_steps[0])
+        gap_count = max(0, step_span + 1 - observation_count)
+        baseline_steps = _band_slice_steps(
+            stable_steps, thresholds.trend.bands.baseline
+        )
+        recent_steps = _band_slice_steps(
+            stable_steps, thresholds.trend.bands.recent
+        )
+        if baseline_steps and recent_steps:
+            baseline_center = sum(baseline_steps) / len(baseline_steps)
+            recent_center = sum(recent_steps) / len(recent_steps)
+            band_step_span = recent_center - baseline_center
+            if band_step_span > 0.0:
+                avg_growth_bytes_per_step = abs_delta / band_step_span
 
     return StepMemoryWindowCreepEvidence(
         eligible=True,
@@ -269,12 +350,83 @@ def evaluate_step_memory_window_creep(
         overall_abs_delta_bytes=abs_delta,
         overall_worst_growth_pct=worst_growth,
         overall_median_growth_pct=median_growth,
-        trend_window_steps=trend_window_steps,
+        trend_window_steps=step_span,
         avg_growth_bytes_per_step=avg_growth_bytes_per_step,
         early=early,
         confirmed=confirmed,
         score=score,
+        observation_count=observation_count,
+        step_span=step_span,
+        gap_count=gap_count,
     )
+
+
+def format_step_memory_creep_note(
+    *,
+    metric: str,
+    eligible: bool,
+    early: bool,
+    confirmed: bool,
+    baseline_avg_bytes: Optional[float],
+    recent_avg_bytes: Optional[float],
+    overall_abs_delta_bytes: Optional[float],
+    overall_worst_growth_pct: Optional[float],
+    avg_growth_bytes_per_step: Optional[float],
+    observation_count: Optional[int],
+    step_span: Optional[int],
+    gap_count: Optional[int],
+    stale: bool = False,
+) -> Optional[str]:
+    """
+    Format one canonical creep note from the triggering band evidence.
+
+    Live CLI, dashboard, and final-summary diagnostics share this formatter so
+    metric, trend bands, step-ID rate, observations/gaps, binary memory units,
+    and freshness never drift across surfaces.
+    """
+    if not eligible or (not early and not confirmed):
+        return None
+    if overall_abs_delta_bytes is None or overall_abs_delta_bytes <= 0.0:
+        return None
+
+    metric_label = str(metric or "memory").replace("_", " ").strip()
+    change_parts = [f"+{fmt_mem_new(abs(overall_abs_delta_bytes))}"]
+    if overall_worst_growth_pct is not None:
+        sign = "+" if overall_worst_growth_pct >= 0.0 else ""
+        change_parts.append(f"{sign}{overall_worst_growth_pct * 100.0:.1f}%")
+    if (
+        avg_growth_bytes_per_step is not None
+        and avg_growth_bytes_per_step > 0.0
+    ):
+        change_parts.append(f"~{fmt_mem_new(avg_growth_bytes_per_step)}/step")
+
+    if baseline_avg_bytes is not None and recent_avg_bytes is not None:
+        headline = (
+            f"{metric_label}: {fmt_mem_new(baseline_avg_bytes)} -> "
+            f"{fmt_mem_new(recent_avg_bytes)} ({', '.join(change_parts)})"
+        )
+    else:
+        headline = f"{metric_label}: {', '.join(change_parts)}"
+
+    if (
+        observation_count is not None
+        and step_span is not None
+        and gap_count is not None
+    ):
+        span_noun = "step" if int(step_span) == 1 else "steps"
+        gap_noun = "gap" if int(gap_count) == 1 else "gaps"
+        window_part = (
+            f"{int(observation_count)} obs, "
+            f"span {int(step_span)} {span_noun}, "
+            f"{int(gap_count)} {gap_noun}"
+        )
+        text = f"{headline}; {window_part}"
+    elif observation_count is not None:
+        text = f"{headline}; {int(observation_count)} obs, step span unknown"
+    else:
+        text = headline
+
+    return apply_note_freshness(text, stale=stale)
 
 
 def _empty_window_creep_evidence() -> StepMemoryWindowCreepEvidence:
@@ -291,6 +443,9 @@ def _empty_window_creep_evidence() -> StepMemoryWindowCreepEvidence:
         early=False,
         confirmed=False,
         score=0.0,
+        observation_count=None,
+        step_span=None,
+        gap_count=None,
     )
 
 
@@ -373,4 +528,5 @@ __all__ = [
     "StepMemoryWindowCreepEvidence",
     "evaluate_step_memory_creep",
     "evaluate_step_memory_window_creep",
+    "format_step_memory_creep_note",
 ]

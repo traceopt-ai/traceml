@@ -8,12 +8,15 @@ Behavior:
 
 import math
 import shutil
+from dataclasses import replace
 
 from rich.console import Group
+from rich.markup import escape as rich_escape
 from rich.panel import Panel
 from rich.table import Table
 
 from traceml_ai.aggregator.display_drivers.layout import MODEL_COMBINED_LAYOUT
+from traceml_ai.diagnostics.common import apply_note_freshness
 from traceml_ai.diagnostics.step_time.api import StepDiagnosis
 from traceml_ai.diagnostics.trends import (
     DEFAULT_TREND_CONFIG,
@@ -49,6 +52,9 @@ TABLE_METRIC_ORDER = (
 )
 
 
+_MAX_CLI_NOTE_CHARS = 130
+
+
 def format_cli_diagnosis(diagnosis: StepDiagnosis) -> str:
     """Render one concise Rich-friendly diagnosis block."""
     if diagnosis.kind == "BALANCED":
@@ -73,13 +79,19 @@ def format_cli_diagnosis(diagnosis: StepDiagnosis) -> str:
             "info": "bold",
         }.get(diagnosis.severity, "bold")
 
+    status = rich_escape(str(diagnosis.status))
+    reason = rich_escape(str(diagnosis.reason or "").strip())
+    action = rich_escape(str(diagnosis.action or "").strip())
     lines = [
-        f"[bold]Issue:[/bold] [{style}]{diagnosis.status}[/{style}]",
-        f"[bold]Why:[/bold] {diagnosis.reason}",
-        f"[bold]Next:[/bold] {diagnosis.action}",
+        f"[bold]Issue:[/bold] [{style}]{status}[/{style}]",
+        f"[bold]Why:[/bold] {reason}",
+        f"[bold]Next:[/bold] {action}",
     ]
-    if diagnosis.note:
-        lines.append(f"[bold]Note:[/bold] {diagnosis.note}")
+    note = str(diagnosis.note or "").strip()
+    if len(note) > _MAX_CLI_NOTE_CHARS:
+        note = note[: _MAX_CLI_NOTE_CHARS - 3] + "…"
+    if note:
+        lines.append(f"[bold]Note:[/bold] {rich_escape(note)}")
     return "\n".join(lines)
 
 
@@ -108,7 +120,13 @@ class StepTimeRenderer(BaseRenderer):
                 title="Model Step Summary",
             )
 
-        diag_text = format_cli_diagnosis(payload.analysis.diagnosis.primary)
+        primary = payload.analysis.diagnosis.primary
+        if payload.freshness == "bridged":
+            primary = replace(
+                primary,
+                note=apply_note_freshness(primary.note, stale=True),
+            )
+        diag_text = format_cli_diagnosis(primary)
         metrics = _table_metrics(window.metrics)
 
         if not metrics:

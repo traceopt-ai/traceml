@@ -120,6 +120,20 @@ def validate_confidence(confidence: Optional[float]) -> None:
         raise ValueError("confidence must be between 0.0 and 1.0")
 
 
+def apply_note_freshness(
+    note: Optional[str],
+    *,
+    stale: bool,
+) -> Optional[str]:
+    """Normalize a diagnosis note and label it when backing metrics are stale."""
+    text = str(note or "").strip()
+    if not text:
+        return None
+    if stale and not text.startswith("Stale metrics:"):
+        return f"Stale metrics: {text}"
+    return text
+
+
 def diagnosis_to_issue(diagnosis: Any) -> DiagnosticIssue:
     """
     Convert a primary diagnosis into the shared issue/finding shape.
@@ -205,6 +219,7 @@ __all__ = [
     "DiagnosticIssue",
     "DiagnosticResult",
     "DiagnosticRule",
+    "apply_note_freshness",
     "severity_rank",
     "validate_confidence",
     "diagnosis_to_issue",

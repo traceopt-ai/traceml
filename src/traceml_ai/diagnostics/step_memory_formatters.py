@@ -7,7 +7,21 @@ memory-specific.
 
 from __future__ import annotations
 
+from typing import Optional
+
+from rich.markup import escape as rich_escape
+
 from .step_memory import StepMemoryDiagnosis
+
+_MAX_LINE_CHARS = 130
+
+
+def _clip_line(value: Optional[str]) -> str:
+    """Trim whitespace and truncate over-length text before escaping."""
+    text = str(value or "").strip()
+    if len(text) > _MAX_LINE_CHARS:
+        text = text[: _MAX_LINE_CHARS - 3] + "…"
+    return text
 
 
 def _styled_status(diagnosis: StepMemoryDiagnosis) -> str:
@@ -29,19 +43,22 @@ def _styled_status(diagnosis: StepMemoryDiagnosis) -> str:
             "info": "bold",
         }.get(diagnosis.severity, "bold")
 
-    return f"[{style}]{diagnosis.status}[/{style}]"
+    return f"[{style}]{rich_escape(str(diagnosis.status))}[/{style}]"
 
 
 def format_cli_diagnosis(diagnosis: StepMemoryDiagnosis) -> str:
     """Render a compact Rich-friendly diagnosis block for terminal output."""
     status = _styled_status(diagnosis)
+    reason = rich_escape(str(diagnosis.reason or "").strip())
+    action = rich_escape(str(diagnosis.action or "").strip())
     lines = [
         f"[bold]Issue:[/bold] {status}",
-        f"[bold]Why:[/bold] {diagnosis.reason}",
-        f"[bold]Next:[/bold] {diagnosis.action}",
+        f"[bold]Why:[/bold] {reason}",
+        f"[bold]Next:[/bold] {action}",
     ]
-    if diagnosis.note:
-        lines.append(f"[bold]Stats:[/bold] {diagnosis.note}")
+    note = _clip_line(diagnosis.note)
+    if note:
+        lines.append(f"[bold]Stats:[/bold] {rich_escape(note)}")
     return "\n".join(lines)
 
 
@@ -58,6 +75,7 @@ def format_dashboard_diagnosis(diagnosis: StepMemoryDiagnosis) -> str:
         f"**Next:** {diagnosis.action}  \n"
         f"{meta}"
     )
-    if diagnosis.note:
-        text += f"  \n*Stats:* {diagnosis.note}"
+    note = _clip_line(diagnosis.note)
+    if note:
+        text += f"  \n*Stats:* {note}"
     return text

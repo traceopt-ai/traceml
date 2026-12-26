@@ -4,6 +4,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Sequence
 
+from traceml_ai.diagnostics.common import apply_note_freshness
 from traceml_ai.diagnostics.registry import (
     DiagnosticDomainRegistry,
     DiagnosticDomainSpec,
@@ -14,10 +15,7 @@ from traceml_ai.diagnostics.step_memory import (
     build_step_memory_diagnosis,
 )
 from traceml_ai.diagnostics.step_time.api import StepDiagnosis
-from traceml_ai.diagnostics.trends import (
-    DEFAULT_TREND_CONFIG,
-    compute_trend_pct,
-)
+from traceml_ai.diagnostics.trends import TrendConfig, compute_trend_pct
 from traceml_ai.loggers.error_log import get_error_logger
 from traceml_ai.measurements.step_memory import StepMemoryCombinedMetric
 from traceml_ai.step_time.model import StepTimeMetric, StepTimeWindow
@@ -97,6 +95,7 @@ def build_model_diagnostics_payload(
     *,
     step_time_window: Optional[StepTimeWindow] = None,
     step_time_diagnosis: Optional[StepDiagnosis] = None,
+    step_time_freshness: Optional[str] = None,
     step_memory_metrics: Sequence[StepMemoryCombinedMetric],
     step_memory_status_message: Optional[str] = None,
     gpu_total_bytes: Optional[float] = None,
@@ -113,6 +112,7 @@ def build_model_diagnostics_payload(
     context = ModelDiagnosticContext(
         step_time_window=step_time_window,
         step_time_diagnosis=step_time_diagnosis,
+        step_time_freshness=step_time_freshness,
         step_memory_metrics=step_memory_metrics,
         step_memory_status_message=step_memory_status_message,
         gpu_total_bytes=gpu_total_bytes,
@@ -161,6 +161,10 @@ def _build_step_time_item(
             reason="Step Time diagnosis is unavailable on this tick.",
             action="Wait for more complete samples.",
         )
+    note = apply_note_freshness(
+        getattr(step_time_diag, "note", None),
+        stale=(context.step_time_freshness == "bridged"),
+    )
     return ModelDiagnosisItem(
         source="step_time",
         title="Step Time",
@@ -169,7 +173,7 @@ def _build_step_time_item(
         status=str(step_time_diag.status),
         reason=str(step_time_diag.reason),
         action=str(step_time_diag.action),
-        note=getattr(step_time_diag, "note", None),
+        note=note,
         confidence=getattr(step_time_diag, "confidence", None),
         confidence_label=_confidence_label(
             getattr(step_time_diag, "confidence", None)
@@ -202,10 +206,16 @@ def _build_step_memory_item(
             action="",
         )
 
+    is_stale = isinstance(
+        context.step_memory_status_message, str
+    ) and context.step_memory_status_message.strip().upper().startswith(
+        "STALE"
+    )
     step_memory_diag = build_step_memory_diagnosis(
         context.step_memory_metrics,
         gpu_total_bytes=context.gpu_total_bytes,
         thresholds=LIVE_STEP_MEMORY_POLICY.thresholds,
+        stale=is_stale,
     )
     return ModelDiagnosisItem(
         source="step_memory",
@@ -225,6 +235,7 @@ def _build_step_memory_item(
         evidence=_build_step_memory_evidence(
             context.step_memory_metrics,
             gpu_total_bytes=context.gpu_total_bytes,
+            selected_metric=getattr(step_memory_diag, "metric", None),
         ),
     )
 
@@ -320,11 +331,12 @@ def _build_step_memory_evidence(
     metrics: Sequence[StepMemoryCombinedMetric],
     *,
     gpu_total_bytes: Optional[float] = None,
+    selected_metric: Optional[str] = None,
 ) -> Dict[str, str]:
     """
     Build compact evidence fields for the step-memory diagnosis card.
     """
-    metric = _select_memory_metric(metrics)
+    metric = _select_memory_metric(metrics, preferred=selected_metric)
     if metric is None:
         return {}
 
@@ -350,7 +362,7 @@ def _build_step_memory_evidence(
 
     try:
         evidence["trend"] = (
-            f"{_series_trend_pct(metric.series.worst) * 100.0:.1f}%"
+            f"{_series_trend_pct(metric.series.worst, config=LIVE_STEP_MEMORY_POLICY.thresholds.trend) * 100.0:.1f}%"
         )
     except Exception:
         pass
@@ -402,11 +414,15 @@ def _dominant_step_component(
 
 def _select_memory_metric(
     metrics: Sequence[StepMemoryCombinedMetric],
+    *,
+    preferred: Optional[str] = None,
 ) -> Optional[StepMemoryCombinedMetric]:
     """
-    Prefer reserved memory as the operational signal, then allocated memory.
+    Select the metric chosen by diagnosis, or prefer reserved then allocated.
     """
     by_key = {metric.metric: metric for metric in metrics}
+    if preferred and preferred in by_key:
+        return by_key[preferred]
     if "peak_reserved" in by_key:
         return by_key["peak_reserved"]
     if "peak_allocated" in by_key:
@@ -416,7 +432,11 @@ def _select_memory_metric(
     return None
 
 
-def _series_trend_pct(values: Optional[Sequence[float]]) -> float:
+def _series_trend_pct(
+    values: Optional[Sequence[float]],
+    *,
+    config: Optional[TrendConfig] = None,
+) -> float:
     """
     Compute canonical trend percentage for dashboard metadata.
 
@@ -426,7 +446,10 @@ def _series_trend_pct(values: Optional[Sequence[float]]) -> float:
     if not values:
         return 0.0
 
-    pct = compute_trend_pct(values, config=DEFAULT_TREND_CONFIG)
+    pct = compute_trend_pct(
+        values,
+        config=config or LIVE_STEP_MEMORY_POLICY.thresholds.trend,
+    )
     return float(pct) if pct is not None else 0.0
 
 

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import html
 import json
 import re
 import sqlite3
@@ -709,19 +710,80 @@ def test_diagnostics_rail_row_renders_action_and_note() -> None:
     from traceml_ai.aggregator.display_drivers.nicegui_sections import (
         model_diagnostics_section as mds,
     )
-
-    row = mds._row_html(
-        {
-            "source": "step_memory",
-            "status": "MEMORY-CREEP",
-            "reason": "Allocated memory grows across the window.",
-            "action": "Check for retained tensors between steps.",
-            "note": "peak 12.4 GB on rank 3",
-        }
+    from traceml_ai.measurements.step_memory import (
+        StepMemoryCombinedCoverage,
+        StepMemoryCombinedMetric,
+        StepMemoryCombinedSeries,
+        StepMemoryCombinedSummary,
     )
 
-    assert "Next: Check for retained tensors between steps." in row
-    assert "peak 12.4 GB on rank 3" in row
+    gib = float(1024**3)
+    steps = list(range(60))
+    worst = [4.0 * gib + (1.6 * gib) * (idx / 59.0) for idx in range(60)]
+    median = [val * 0.8 for val in worst]
+    metric = StepMemoryCombinedMetric(
+        metric="peak_allocated",
+        device="cuda:0",
+        series=StepMemoryCombinedSeries(
+            steps=steps,
+            median=median,
+            worst=worst,
+        ),
+        summary=StepMemoryCombinedSummary(
+            window_size=60,
+            steps_used=60,
+            median_peak=max(median),
+            worst_peak=max(worst),
+            worst_rank=3,
+            skew_ratio=0.25,
+            skew_pct=0.25,
+        ),
+        coverage=StepMemoryCombinedCoverage(
+            expected_steps=60,
+            steps_used=60,
+            completed_step=59,
+            world_size=4,
+            ranks_present=4,
+            incomplete=False,
+        ),
+    )
+    payload = build_model_diagnostics_payload(
+        step_memory_metrics=[metric],
+        gpu_total_bytes=32.0 * gib,
+    ).to_dict()
+    item = next(
+        entry for entry in payload["items"] if entry["source"] == "step_memory"
+    )
+
+    assert item["kind"] == "CREEP_CONFIRMED"
+    assert item["note"] is not None
+    assert "GiB" in item["note"]
+    assert " GB" not in item["note"]
+
+    row = mds._row_html(item)
+
+    assert f"Next: {item['action']}" in row
+    assert html.escape(item["note"]) in row
+
+
+@pytest.mark.parametrize("note", (None, "", "   "))
+def test_diagnostics_rail_row_omits_empty_note(note: str | None) -> None:
+    from traceml_ai.aggregator.display_drivers.nicegui_sections import (
+        model_diagnostics_section as mds,
+    )
+
+    item = {
+        "source": "step_memory",
+        "status": "BALANCED",
+        "reason": "No clear pressure, imbalance, or creep signal.",
+        "action": "Keep monitoring.",
+    }
+    if note is not None:
+        item["note"] = note
+
+    row = mds._row_html(item)
+
+    assert "font-size:11px;" not in row
 
 
 @pytest.mark.parametrize("action", (None, "", "   "))
