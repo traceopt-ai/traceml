@@ -1,5 +1,7 @@
+import copy
 import importlib
 import inspect
+import pickle
 import re
 import sys
 from contextlib import contextmanager
@@ -13,6 +15,13 @@ ROOT = Path(__file__).resolve().parents[2]
 SRC = ROOT / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
+
+from traceml_ai.instrumentation.patches import (  # noqa: E402
+    forward_auto_timer_patch as forward_patch,
+)
+from traceml_ai.instrumentation.patches.forward_auto_timer_patch import (  # noqa: E402
+    forward_auto_timer,
+)
 
 
 def _reload_initialization_module():
@@ -920,9 +929,9 @@ def test_auto_dataloader_patch_records_gpu_events(monkeypatch):
 
 
 def test_dataloader_patch_recognizes_only_its_own_generator():
-    import traceml_ai.instrumentation.patches.dataloader_patch as dataloader_patch
-
     from torch.utils.data import DataLoader
+
+    import traceml_ai.instrumentation.patches.dataloader_patch as dataloader_patch
 
     loader = DataLoader([1, 2, 3], batch_size=1)
     patched_iterator = dataloader_patch._traceml_dataloader_iter(loader)
@@ -1016,10 +1025,125 @@ def test_wrap_forward_times_model_instance(monkeypatch):
     wrapped = wrappers.wrap_forward(model)
 
     x = torch.randn(3, 4)
-    _ = wrapped(x)
+    with forward_auto_timer(model):
+        _ = wrapped(x)
 
     assert wrapped is model
     assert calls == [("_traceml_internal:forward_time", "step", True)]
+
+
+def _wrap_linear_with_recorded_timing(monkeypatch):
+    wrappers = _reload_wrappers_module()
+    _set_wrapper_config(monkeypatch)
+
+    calls = []
+
+    @contextmanager
+    def fake_timed_region(name, scope, record_gpu_events):
+        calls.append(name)
+        yield
+
+    monkeypatch.setattr(wrappers, "timed_region", fake_timed_region)
+    monkeypatch.setattr(
+        nn.Module,
+        "_traceml_forward_patched",
+        False,
+        raising=False,
+    )
+
+    model = nn.Linear(1, 1, bias=False)
+    nn.init.constant_(model.weight, 2.0)
+    return wrappers.wrap_forward(model), calls
+
+
+def test_wrap_forward_deepcopy_uses_copied_weights(monkeypatch):
+    model, calls = _wrap_linear_with_recorded_timing(monkeypatch)
+
+    clone = copy.deepcopy(model)
+    nn.init.constant_(clone.weight, 10.0)
+    x = torch.ones(1, 1)
+
+    with forward_auto_timer(model):
+        assert clone(x).item() == 10.0
+        assert model(x).item() == 2.0
+    assert calls == ["_traceml_internal:forward_time"] * 2
+
+
+def test_wrap_forward_model_survives_pickle(monkeypatch):
+    model, calls = _wrap_linear_with_recorded_timing(monkeypatch)
+
+    restored = pickle.loads(pickle.dumps(model))
+    nn.init.constant_(restored.weight, 10.0)
+    x = torch.ones(1, 1)
+
+    with forward_auto_timer(model):
+        assert restored(x).item() == 10.0
+        assert model(x).item() == 2.0
+    assert calls == ["_traceml_internal:forward_time"] * 2
+
+
+def test_restored_model_is_not_timed_without_init(monkeypatch):
+    model, calls = _wrap_linear_with_recorded_timing(monkeypatch)
+    restored = pickle.loads(pickle.dumps(model))
+
+    import traceml_ai.sdk.initial as initialization
+
+    monkeypatch.setattr(initialization, "get_init_config", lambda: None)
+    with forward_auto_timer(restored):
+        assert restored(torch.ones(1, 1)).item() == 2.0
+
+    assert calls == []
+
+
+def test_restored_model_is_timed_once_in_auto_mode(monkeypatch):
+    model, manual_calls = _wrap_linear_with_recorded_timing(monkeypatch)
+    restored = pickle.loads(pickle.dumps(model))
+
+    auto_calls = []
+
+    @contextmanager
+    def fake_timed_region(name, scope, record_gpu_events):
+        auto_calls.append(name)
+        yield
+
+    _set_wrapper_config(monkeypatch, "auto", patch_forward=True)
+    monkeypatch.setattr(forward_patch, "timed_region", fake_timed_region)
+    monkeypatch.setattr(forward_patch, "is_tracing_armed", lambda: True)
+    monkeypatch.setattr(
+        nn.Module, "__call__", forward_patch._traceml_module_call
+    )
+    with forward_auto_timer(restored):
+        assert restored(torch.ones(1, 1)).item() == 2.0
+
+    assert auto_calls == ["_traceml_internal:forward_time"]
+    assert manual_calls == []
+
+
+def test_wrapped_model_is_not_timed_outside_traced_step(monkeypatch):
+    model, calls = _wrap_linear_with_recorded_timing(monkeypatch)
+
+    assert model(torch.ones(1, 1)).item() == 2.0
+
+    assert calls == []
+
+
+def test_wrap_forward_passes_original_forward_keyword(monkeypatch):
+    wrappers = _reload_wrappers_module()
+    _set_wrapper_config(monkeypatch)
+    monkeypatch.setattr(
+        nn.Module,
+        "_traceml_forward_patched",
+        False,
+        raising=False,
+    )
+
+    class Model(nn.Module):
+        def forward(self, original_forward):
+            return original_forward
+
+    model = wrappers.wrap_forward(Model())
+
+    assert model(original_forward=3) == 3
 
 
 def test_wrap_backward_times_backward(monkeypatch):
@@ -1091,6 +1215,71 @@ def test_wrap_optimizer_preserves_identity_and_times_step(monkeypatch):
     assert result == "ok"
     assert optimizer.called is True
     assert calls == [("_traceml_internal:optimizer_step", "step", True)]
+
+
+def _allow_wrap_optimizer_and_record_timing(monkeypatch):
+    wrappers = _reload_wrappers_module()
+    _set_wrapper_config(monkeypatch)
+
+    calls = []
+
+    @contextmanager
+    def fake_timed_region(name, scope, record_gpu_events):
+        calls.append(name)
+        yield
+
+    monkeypatch.setattr(wrappers, "timed_region", fake_timed_region)
+    monkeypatch.setattr(
+        torch.optim.Optimizer,
+        "_traceml_opt_hooks_installed",
+        False,
+        raising=False,
+    )
+    return wrappers, calls
+
+
+@pytest.mark.parametrize("wrap_first", [True, False])
+def test_wrap_optimizer_works_with_lr_scheduler(monkeypatch, wrap_first):
+    wrappers, calls = _allow_wrap_optimizer_and_record_timing(monkeypatch)
+
+    parameter = nn.Parameter(torch.zeros(1))
+    parameter.grad = torch.ones(1)
+    optimizer = torch.optim.SGD([parameter], lr=1.0)
+
+    if wrap_first:
+        wrappers.wrap_optimizer(optimizer)
+    scheduler = torch.optim.lr_scheduler.StepLR(
+        optimizer, step_size=1, gamma=0.5
+    )
+    if not wrap_first:
+        wrappers.wrap_optimizer(optimizer)
+
+    optimizer.step()
+    scheduler.step()
+
+    assert parameter.item() == -1.0
+    assert scheduler.get_last_lr() == [0.5]
+    assert calls == ["_traceml_internal:optimizer_step"]
+
+
+def test_wrap_optimizer_deepcopy_steps_the_copy(monkeypatch):
+    wrappers, calls = _allow_wrap_optimizer_and_record_timing(monkeypatch)
+
+    # Like Accelerate's optimizer, this copies its instance attributes.
+    # torch.optim.Optimizer drops them, so a plain one can't show the bug.
+    class DummyOptimizer:
+        def __init__(self):
+            self.steps = 0
+
+        def step(self):
+            self.steps += 1
+
+    optimizer = wrappers.wrap_optimizer(DummyOptimizer())
+    clone = copy.deepcopy(optimizer)
+    clone.step()
+
+    assert (optimizer.steps, clone.steps) == (0, 1)
+    assert calls == ["_traceml_internal:optimizer_step"]
 
 
 def test_public_api_page_documents_every_public_symbol():
