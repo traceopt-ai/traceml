@@ -1,6 +1,7 @@
 """Forward observation owned by the Lightning callback."""
 
 import functools
+import types
 
 from traceml_ai.instrumentation.step_events import TimeScope
 
@@ -63,6 +64,9 @@ class ForwardObserver:
             if not calls:
                 return
             enabled, ctx = calls.pop()
+            if not calls:
+                # Keep no reference to modules such as temporary copies.
+                del self.active_calls[module]
             try:
                 if ctx is not None:
                     ctx.__exit__(None, None, None)
@@ -72,14 +76,23 @@ class ForwardObserver:
                 if enabled:
                     self.depth -= 1
 
-        @functools.wraps(original)
-        def training_step(*args, **kwargs):
+        # A deepcopy shares plain functions but rebinds methods, so wrap as
+        # a method: a copied module then runs its own training_step.
+        is_method = getattr(original, "__self__", None) is pl_module
+        function = original.__func__ if is_method else original
+
+        @functools.wraps(function)
+        def wrapper(module, *args, **kwargs):
             previous = self.training_step_active
             self.training_step_active = True
             try:
-                return original(*args, **kwargs)
+                if is_method:
+                    return function(module, *args, **kwargs)
+                return function(*args, **kwargs)
             finally:
                 self.training_step_active = previous
+
+        training_step = types.MethodType(wrapper, pl_module)
 
         try:
             for module in dict.fromkeys((target, *target.children())):
