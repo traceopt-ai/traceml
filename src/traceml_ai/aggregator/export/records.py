@@ -45,6 +45,9 @@ from traceml_ai.aggregator.sqlite_writers import (
     stdout_stderr as stdout_stderr_writer,
 )
 from traceml_ai.aggregator.sqlite_writers import (
+    step_batch_size as step_batch_size_writer,
+)
+from traceml_ai.aggregator.sqlite_writers import (
     step_memory as step_memory_writer,
 )
 from traceml_ai.aggregator.sqlite_writers import step_time as step_time_writer
@@ -148,6 +151,25 @@ class StepMemoryRecord(Record):
     step: Optional[int]
     peak_alloc_bytes: Optional[float]
     peak_reserved_bytes: Optional[float]
+
+
+@_record("step_batch_size", "step_batch_size_samples")
+class StepBatchSizeRecord(Record):
+    """One step's summed input batch byte size for one rank."""
+
+    observed_timestamp_unix_ns: int
+    rank: Optional[int]
+    global_rank: Optional[int]
+    local_rank: Optional[int]
+    world_size: Optional[int]
+    local_world_size: Optional[int]
+    node_rank: Optional[int]
+    hostname: Optional[str]
+    timestamp_unix_ns: Optional[int]
+    seq: Optional[int]
+    step: Optional[int]
+    batch_bytes: Optional[int]
+    n_batches: Optional[int]
 
 
 @_record("system", "system_samples")
@@ -254,6 +276,7 @@ class StdoutStderrRecord(Record):
 RECORD_TYPES = (
     StepTimeRecord,
     StepMemoryRecord,
+    StepBatchSizeRecord,
     SystemRecord,
     SystemGpuRecord,
     ProcessRecord,
@@ -271,6 +294,7 @@ _WRITERS = (
     process_writer,
     step_time_writer,
     step_memory_writer,
+    step_batch_size_writer,
     stdout_stderr_writer,
 )
 
@@ -282,6 +306,7 @@ _WRITER_STREAMS = {
     process_writer: ("process",),
     step_time_writer: ("step_time",),
     step_memory_writer: ("step_memory",),
+    step_batch_size_writer: ("step_batch_size",),
     stdout_stderr_writer: ("stdout_stderr",),
 }
 

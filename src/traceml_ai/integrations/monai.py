@@ -31,6 +31,7 @@ from traceml_ai.runtime.state import (
 )
 from traceml_ai.sdk.initial import get_init_config
 from traceml_ai.step_time.model import STEP_TIME_EVENT_NAMES
+from traceml_ai.utils.batch_size import record_step_batch_size
 from traceml_ai.utils.cuda_event_pool import get_cuda_event
 from traceml_ai.utils.step_memory import StepMemoryTracker
 from traceml_ai.utils.timing import record_event, timed_region
@@ -58,6 +59,7 @@ _RUN_SCOPED_REPORTS = frozenset(
         "step open",
         "step close",
         "step memory",
+        "batch size",
         "fetch",
         "h2d timer",
         "prepare_batch",
@@ -466,6 +468,8 @@ class TraceMLHandler:
                 return original(*args, **kwargs)
             # The iteration starts here, so the transfer is inside the step.
             self._best_effort("step open", self._open_step, engine)
+            batch = args[0] if args else kwargs.get("batchdata")
+            self._best_effort("batch size", record_step_batch_size, batch)
             timer = (
                 self._best_effort("h2d timer", _enter_h2d)
                 if self._cuda

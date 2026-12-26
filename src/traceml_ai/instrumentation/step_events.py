@@ -104,6 +104,28 @@ class StepMemoryEvent:
 
 
 @dataclass
+class StepBatchSizeEvent:
+    """One observed input batch byte-size measurement within a step.
+
+    Capture completion assigns ``step`` before publication; producers must not
+    modify the event afterward. ``timestamp_unix_ns`` is the measurement time
+    in Unix nanoseconds, not drain time.
+    """
+
+    batch_bytes: int
+    timestamp_unix_ns: int
+    step: int = -1
+
+
+@dataclass
+class StepBatchSizeBatch:
+    """Batch-size events grouped by the producer's existing step boundary."""
+
+    step: int
+    events: list[StepBatchSizeEvent] = field(default_factory=list)
+
+
+@dataclass
 class StepCapture:
     """Own measurements for one pending caller-defined training step.
 
@@ -116,6 +138,7 @@ class StepCapture:
 
     timing_events: list[TimeEvent] = field(default_factory=list)
     memory_event: Optional[StepMemoryEvent] = None
+    batch_size_events: list[StepBatchSizeEvent] = field(default_factory=list)
     _closed: bool = field(default=False, init=False, repr=False)
 
     def record_timing(self, event: TimeEvent) -> None:
@@ -128,6 +151,11 @@ class StepCapture:
         if not self._closed:
             self.memory_event = event
 
+    def record_batch_size(self, event: StepBatchSizeEvent) -> None:
+        """Add an input batch byte-size event while this capture is active."""
+        if not self._closed:
+            self.batch_size_events.append(event)
+
     def _complete(self, step: int) -> bool:
         """Assign one step number and publish this capture once."""
         if self._closed:
@@ -136,8 +164,10 @@ class StepCapture:
 
         memory_event = self.memory_event
         timing_events = self.timing_events
+        batch_size_events = self.batch_size_events
         self.memory_event = None
         self.timing_events = []
+        self.batch_size_events = []
 
         if memory_event is not None:
             memory_event.step = step
@@ -148,6 +178,13 @@ class StepCapture:
                 event.step = step
             publish_step_time_batch(
                 StepTimeBatch(step=step, events=timing_events)
+            )
+
+        if batch_size_events:
+            for event in batch_size_events:
+                event.step = step
+            publish_step_batch_size_batch(
+                StepBatchSizeBatch(step=step, events=batch_size_events)
             )
         return True
 
@@ -162,6 +199,7 @@ class StepCapture:
         # failed step without synchronizing training.
         self.timing_events = []
         self.memory_event = None
+        self.batch_size_events = []
         return True
 
 
@@ -172,6 +210,9 @@ _STEP_QUEUE_MAXSIZE = 2048
 _STEP_QUEUE_HIGH_WATER = _STEP_QUEUE_MAXSIZE // 2
 _STEP_TIME_QUEUE: Queue[StepTimeBatch] = Queue(maxsize=_STEP_QUEUE_MAXSIZE)
 _STEP_MEMORY_QUEUE: Queue[StepMemoryEvent] = Queue(maxsize=_STEP_QUEUE_MAXSIZE)
+_STEP_BATCH_SIZE_QUEUE: Queue[StepBatchSizeBatch] = Queue(
+    maxsize=_STEP_QUEUE_MAXSIZE
+)
 _ACTIVE_STEP_CAPTURE = StepCapture()
 _T = TypeVar("_T")
 
@@ -211,6 +252,11 @@ def record_step_time_event(event: TimeEvent) -> None:
 def record_step_memory_event(event: StepMemoryEvent) -> None:
     """Submit the latest memory snapshot to the active step capture."""
     _ACTIVE_STEP_CAPTURE.record_memory(event)
+
+
+def record_step_batch_size_event(event: StepBatchSizeEvent) -> None:
+    """Submit an input batch byte-size measurement to the active capture."""
+    _ACTIVE_STEP_CAPTURE.record_batch_size(event)
 
 
 def _detach_step_capture(capture: StepCapture) -> bool:
@@ -284,3 +330,20 @@ def publish_step_memory_event(event: StepMemoryEvent) -> None:
 def drain_step_memory_events() -> list[StepMemoryEvent]:
     """Take available memory snapshots, including after recording stops."""
     return _drain_queue(_STEP_MEMORY_QUEUE)
+
+
+def publish_step_batch_size_batch(batch: StepBatchSizeBatch) -> None:
+    """Enqueue without blocking; retain the existing drop-on-full policy."""
+    try:
+        _STEP_BATCH_SIZE_QUEUE.put_nowait(batch)
+    except Full:
+        print(
+            f"[TraceML:BatchSize] Queue full, dropping step batch "
+            f"{batch.step}",
+            file=sys.stderr,
+        )
+
+
+def drain_step_batch_size_batches() -> list[StepBatchSizeBatch]:
+    """Take available batch-size batches, including after recording stops."""
+    return _drain_queue(_STEP_BATCH_SIZE_QUEUE)

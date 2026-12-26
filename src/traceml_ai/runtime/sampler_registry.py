@@ -34,6 +34,15 @@ def _step_memory_sampler() -> BaseSampler:
     return StepMemorySampler()
 
 
+def _step_batch_size_sampler() -> BaseSampler:
+    """Build the batch-size sampler, importing step events lazily."""
+    from traceml_ai.samplers.step_batch_size_sampler import (
+        StepBatchSizeSampler,
+    )
+
+    return StepBatchSizeSampler()
+
+
 @dataclass(frozen=True)
 class SamplerSpec:
     """Declarative sampler registration."""
@@ -106,6 +115,12 @@ DEFAULT_SAMPLER_REGISTRY: Registry[SamplerSpec] = Registry(
         _spec(
             "step_memory",
             _step_memory_sampler,
+            profiles=("run",),
+            drain_on_recording_stop=True,
+        ),
+        _spec(
+            "step_batch_size",
+            _step_batch_size_sampler,
             profiles=("run",),
             drain_on_recording_stop=True,
         ),

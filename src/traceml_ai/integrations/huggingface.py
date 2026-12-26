@@ -7,12 +7,15 @@ import threading
 from functools import wraps
 
 from traceml_ai.instrumentation.patches.dataloader_patch import (
+    consume_dataloader_batch_recorded,
     dataloader_timing_scope,
+    reset_dataloader_batch_recorded,
 )
 from traceml_ai.instrumentation.patches.h2d_auto_timer_patch import (
     h2d_auto_timer,
 )
 from traceml_ai.sdk.instrumentation import trace_step
+from traceml_ai.utils.batch_size import record_step_batch_size
 
 logger = logging.getLogger(__name__)
 _WARNED_CAPABILITIES: set[str] = set()
@@ -386,9 +389,13 @@ class _TrainingBatchIterator:
     def __next__(self):
         if not self._measure_input:
             return next(self._iterator)
+        reset_dataloader_batch_recorded()
         with dataloader_timing_scope(lambda: True):
             with h2d_auto_timer(include_step_time=True):
-                return next(self._iterator)
+                batch = next(self._iterator)
+        if not consume_dataloader_batch_recorded():
+            record_step_batch_size(batch)
+        return batch
 
 
 def _consume_resume_input_suppression() -> bool:
