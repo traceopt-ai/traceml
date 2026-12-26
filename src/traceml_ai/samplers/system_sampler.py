@@ -18,7 +18,7 @@ The sampler is designed to be:
 from __future__ import annotations
 
 import time
-from typing import List, Optional
+from typing import Any, Callable, List, Optional
 
 import psutil
 from pynvml import (
@@ -39,6 +39,19 @@ from traceml_ai.samplers.schema.system import GPUMetrics, SystemSample
 from traceml_ai.samplers.system_manifest import (
     write_system_manifest_if_missing,
 )
+
+
+def _query_nvml(
+    name: str, errors: List[str], query: Callable[..., Any], *args: Any
+) -> Any:
+    """
+    Run one NVML query. On failure, record the error and return ``None``.
+    """
+    try:
+        return query(*args)
+    except Exception as e:
+        errors.append(f"{name}: {e}")
+        return None
 
 
 class SystemSampler(BaseSampler):
@@ -150,6 +163,7 @@ class SystemSampler(BaseSampler):
 
         Failure to sample one GPU does not affect others. An unavailable
         placeholder preserves index alignment without fabricating zeros.
+        A failed NVML query leaves only its own fields unavailable.
         """
         if not self.gpu_available:
             return []
@@ -159,26 +173,6 @@ class SystemSampler(BaseSampler):
         for gpu_id in range(self.gpu_count):
             try:
                 handle = nvmlDeviceGetHandleByIndex(gpu_id)
-
-                util = nvmlDeviceGetUtilizationRates(handle)
-                mem = nvmlDeviceGetMemoryInfo(handle)
-                temp = nvmlDeviceGetTemperature(handle, NVML_TEMPERATURE_GPU)
-                power = nvmlDeviceGetPowerUsage(handle) / 1000.0
-                power_limit = (
-                    nvmlDeviceGetPowerManagementLimit(handle) / 1000.0
-                )
-
-                gpus.append(
-                    GPUMetrics(
-                        util=float(util.gpu),
-                        mem_used=float(mem.used),
-                        mem_total=float(mem.total),
-                        temperature=float(temp),
-                        power_usage=float(power),
-                        power_limit=float(power_limit),
-                    )
-                )
-
             except Exception as e:
                 self.logger.error(
                     f"[TraceML] GPU {gpu_id} sampling failed: {e}"
@@ -196,6 +190,51 @@ class SystemSampler(BaseSampler):
                         power_limit=None,
                     )
                 )
+                continue
+
+            # A device may not support every query, so each one can fail
+            # on its own.
+            errors: List[str] = []
+            util = _query_nvml(
+                "utilization", errors, nvmlDeviceGetUtilizationRates, handle
+            )
+            mem = _query_nvml(
+                "memory", errors, nvmlDeviceGetMemoryInfo, handle
+            )
+            temp = _query_nvml(
+                "temperature",
+                errors,
+                nvmlDeviceGetTemperature,
+                handle,
+                NVML_TEMPERATURE_GPU,
+            )
+            power = _query_nvml(
+                "power usage", errors, nvmlDeviceGetPowerUsage, handle
+            )
+            power_limit = _query_nvml(
+                "power limit",
+                errors,
+                nvmlDeviceGetPowerManagementLimit,
+                handle,
+            )
+            if errors:
+                self.logger.error(
+                    f"[TraceML] GPU {gpu_id} sampling failed: "
+                    + "; ".join(errors)
+                )
+
+            gpus.append(
+                GPUMetrics(
+                    util=None if util is None else float(util.gpu),
+                    mem_used=None if mem is None else float(mem.used),
+                    mem_total=None if mem is None else float(mem.total),
+                    temperature=None if temp is None else float(temp),
+                    power_usage=None if power is None else power / 1000.0,
+                    power_limit=(
+                        None if power_limit is None else power_limit / 1000.0
+                    ),
+                )
+            )
 
         return gpus
 

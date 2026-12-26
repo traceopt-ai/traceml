@@ -45,6 +45,19 @@ def manual_wrapper_disabled() -> bool:
     return config is not None and config.disabled
 
 
+def manual_instrumentation_active(feature: InstrumentationFeature) -> bool:
+    """Return whether the current config leaves ``feature`` to manual wrappers.
+
+    Unlike ``require_manual_wrapper_allowed``, this never raises, so a wrapped
+    object can check it on each call. A copied or unpickled model can run in a
+    process with another config, or without TraceML initialization.
+    """
+    if manual_wrapper_disabled():
+        return False
+    config = initial.get_init_config()
+    return config is not None and not _automatically_owned(config, feature)
+
+
 def require_manual_wrapper_allowed(
     feature: InstrumentationFeature,
     wrapper_name: str,
@@ -90,6 +103,7 @@ def require_manual_wrapper_allowed(
 
 __all__ = [
     "InstrumentationFeature",
+    "manual_instrumentation_active",
     "manual_wrapper_disabled",
     "require_manual_wrapper_allowed",
 ]
