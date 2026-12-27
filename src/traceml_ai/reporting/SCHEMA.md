@@ -124,11 +124,13 @@ The analysis window then ignores later steps:
 }
 ```
 
-`complete` is true when every expected rank completed `requested_step` and the
-analysis window ends there. `last_step` is the rank's last completed step at or
-before the requested one, or `null` when it has none. When the ranks share no
-completed step, `included_start_step` and `included_end_step` are `null`, and
-`analysis_window.end_step` holds the requested step as an upper bound.
+`expected_ranks` is the launched rank count, or the world size recorded with
+the samples when that is larger. `complete` is true when every expected rank
+completed `requested_step` and the analysis window ends there. `last_step` is
+the rank's last completed step at or before the requested one, or `null` when
+it has none. When the ranks share no completed step, `included_start_step` and
+`included_end_step` are `null`, and `analysis_window.end_step` holds the
+requested step as an upper bound.
 
 System and Process samples are then cut at one time for the whole report: when
 the first rank to go past `requested_step` finished its last step up to it.

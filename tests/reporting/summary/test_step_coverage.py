@@ -86,7 +86,8 @@ def test_lagging_rank_makes_coverage_incomplete(tmp_path):
     ]
 
 
-@pytest.mark.parametrize("expected_world_size", [None, 2])
+# ``traceml serve`` expects one rank unless it is told the rank counts.
+@pytest.mark.parametrize("expected_world_size", [None, 1, 2])
 def test_silent_rank_is_listed_as_missing(tmp_path, expected_world_size):
     db_path = _database(tmp_path, {0: 12})
 

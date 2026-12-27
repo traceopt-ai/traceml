@@ -156,8 +156,9 @@ def read_step_coverage(
     """
     Report which ranks completed ``through_step`` and which steps were used.
 
-    ``expected_world_size`` is the launched rank count. Without it, the world
-    size recorded with the samples is used, then the number of ranks seen.
+    ``expected_world_size`` is the launched rank count. ``traceml serve``
+    assumes one rank when it is not told, so a larger world size recorded with
+    the samples wins. The number of ranks seen stands in for a missing one.
     """
     try:
         rows = connection.execute(
@@ -182,9 +183,8 @@ def read_step_coverage(
         _report_read_failure("step coverage", exc)
         rows = []
 
-    expected = expected_world_size or max(
-        (int(row[1]) for row in rows if row[1]), default=len(rows)
-    )
+    recorded = max((int(row[1]) for row in rows if row[1]), default=len(rows))
+    expected = max(expected_world_size or 0, recorded)
     last_steps = {int(row[0]): row[2] for row in rows}
     covered = {int(row[0]) for row in rows if row[3]}
     ranks = sorted(set(range(expected)) | set(last_steps))
