@@ -4,6 +4,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Sequence
 
+from traceml_ai.diagnostics.common import label_stale_note
 from traceml_ai.diagnostics.registry import (
     DiagnosticDomainRegistry,
     DiagnosticDomainSpec,
@@ -94,8 +95,10 @@ def build_model_diagnostics_payload(
     *,
     step_time_window: Optional[StepTimeWindow] = None,
     step_time_diagnosis: Optional[StepDiagnosis] = None,
+    step_time_stale: bool = False,
     step_memory_metrics: Sequence[StepMemoryCombinedMetric],
     step_memory_status_message: Optional[str] = None,
+    step_memory_stale: bool = False,
     gpu_total_bytes: Optional[float] = None,
     registry: Optional[DiagnosticDomainRegistry] = None,
 ) -> ModelDiagnosticsPayload:
@@ -110,8 +113,10 @@ def build_model_diagnostics_payload(
     context = ModelDiagnosticContext(
         step_time_window=step_time_window,
         step_time_diagnosis=step_time_diagnosis,
+        step_time_stale=step_time_stale,
         step_memory_metrics=step_memory_metrics,
         step_memory_status_message=step_memory_status_message,
+        step_memory_stale=step_memory_stale,
         gpu_total_bytes=gpu_total_bytes,
     )
     domain_registry = registry or DEFAULT_MODEL_DIAGNOSTIC_REGISTRY
@@ -166,7 +171,10 @@ def _build_step_time_item(
         status=str(step_time_diag.status),
         reason=str(step_time_diag.reason),
         action=str(step_time_diag.action),
-        note=getattr(step_time_diag, "note", None),
+        note=label_stale_note(
+            getattr(step_time_diag, "note", None),
+            stale=context.step_time_stale,
+        ),
         confidence=getattr(step_time_diag, "confidence", None),
         confidence_label=_confidence_label(
             getattr(step_time_diag, "confidence", None)
@@ -203,6 +211,7 @@ def _build_step_memory_item(
         context.step_memory_metrics,
         gpu_total_bytes=context.gpu_total_bytes,
         thresholds=LIVE_STEP_MEMORY_POLICY.thresholds,
+        stale=context.step_memory_stale,
     )
     return ModelDiagnosisItem(
         source="step_memory",
@@ -222,6 +231,7 @@ def _build_step_memory_item(
         evidence=_build_step_memory_evidence(
             context.step_memory_metrics,
             gpu_total_bytes=context.gpu_total_bytes,
+            diagnosed_metric=getattr(step_memory_diag, "metric", None),
         ),
     )
 
@@ -317,11 +327,12 @@ def _build_step_memory_evidence(
     metrics: Sequence[StepMemoryCombinedMetric],
     *,
     gpu_total_bytes: Optional[float] = None,
+    diagnosed_metric: Optional[str] = None,
 ) -> Dict[str, str]:
     """
     Build compact evidence fields for the step-memory diagnosis card.
     """
-    metric = _select_memory_metric(metrics)
+    metric = _select_memory_metric(metrics, diagnosed_metric)
     if metric is None:
         return {}
 
@@ -398,11 +409,14 @@ def _dominant_step_component(
 
 def _select_memory_metric(
     metrics: Sequence[StepMemoryCombinedMetric],
+    diagnosed_metric: Optional[str],
 ) -> Optional[StepMemoryCombinedMetric]:
     """
-    Prefer reserved memory as the operational signal, then allocated memory.
+    Return the diagnosed metric, else prefer reserved, then allocated memory.
     """
     by_key = {metric.metric: metric for metric in metrics}
+    if diagnosed_metric in by_key:
+        return by_key[diagnosed_metric]
     if "peak_reserved" in by_key:
         return by_key["peak_reserved"]
     if "peak_allocated" in by_key:

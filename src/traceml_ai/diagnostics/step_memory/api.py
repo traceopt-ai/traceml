@@ -23,6 +23,7 @@ from .policy import (
 from .trend import (
     StepMemoryWindowCreepEvidence,
     evaluate_step_memory_window_creep,
+    format_step_memory_creep_note,
 )
 
 StepMemoryDiagnosisKind = Literal[
@@ -111,6 +112,7 @@ class WindowCreepEvidence:
     overall_worst_growth_pct: Optional[float]
     overall_median_growth_pct: Optional[float]
     trend_window_steps: Optional[int]
+    missing_steps: Optional[int]
     avg_growth_bytes_per_step: Optional[float]
 
     early: bool
@@ -138,9 +140,12 @@ def build_step_memory_diagnosis(
     *,
     gpu_total_bytes: Optional[float] = None,
     thresholds: StepMemoryDiagnosisThresholds = DEFAULT_STEP_MEMORY_THRESHOLDS,
+    stale: bool = False,
 ) -> StepMemoryDiagnosis:
     """
     Build one primary diagnosis from step-memory combined metrics.
+
+    ``stale`` marks the note of metrics that an earlier tick measured.
 
     This function evaluates both allocated and reserved memory metrics when
     available, then selects the strongest signal according to the diagnosis
@@ -263,7 +268,9 @@ def build_step_memory_diagnosis(
                 "Check retained tensors or caches; continued growth can "
                 "lead to OOM."
             ),
-            note=_format_creep_note(best.creep),
+            note=format_step_memory_creep_note(
+                best.metric.metric, best.creep, stale=stale
+            ),
             confidence=0.88,
         )
 
@@ -281,7 +288,9 @@ def build_step_memory_diagnosis(
                 "from early to recent steps."
             ),
             action="Watch the next window.",
-            note=_format_creep_note(best.creep),
+            note=format_step_memory_creep_note(
+                best.metric.metric, best.creep, stale=stale
+            ),
             confidence=0.60,
         )
 
@@ -373,6 +382,11 @@ def build_step_memory_summary_diagnosis_result(
                     ),
                     "overall_median_growth_pct": (
                         signal.trend.overall_median_growth_pct
+                    ),
+                    "trend_window_steps": signal.trend.trend_window_steps,
+                    "missing_steps": signal.trend.missing_steps,
+                    "avg_growth_bytes_per_step": (
+                        signal.trend.avg_growth_bytes_per_step
                     ),
                     "early": signal.trend.early,
                     "confirmed": signal.trend.confirmed,
@@ -564,6 +578,7 @@ def _assess_metric(
 
     pressure_frac = _pressure_fraction(worst_peak_bytes, gpu_total_bytes)
     creep = _compute_window_creep_evidence(
+        steps=metric.series.steps,
         worst_series_bytes=metric.series.worst,
         median_series_bytes=metric.series.median,
         steps_used=steps_used,
@@ -583,6 +598,7 @@ def _assess_metric(
 
 def _compute_window_creep_evidence(
     *,
+    steps: Sequence[int],
     worst_series_bytes: Sequence[float],
     median_series_bytes: Sequence[float],
     steps_used: int,
@@ -592,6 +608,7 @@ def _compute_window_creep_evidence(
     Adapt shared window creep evidence to the live diagnosis payload.
     """
     evidence = evaluate_step_memory_window_creep(
+        steps=steps,
         worst_series_bytes=worst_series_bytes,
         median_series_bytes=median_series_bytes,
         steps_used=steps_used,
@@ -613,6 +630,7 @@ def _window_creep_evidence_to_diagnosis(
         overall_worst_growth_pct=evidence.overall_worst_growth_pct,
         overall_median_growth_pct=evidence.overall_median_growth_pct,
         trend_window_steps=evidence.trend_window_steps,
+        missing_steps=evidence.missing_steps,
         avg_growth_bytes_per_step=evidence.avg_growth_bytes_per_step,
         early=evidence.early,
         confirmed=evidence.confirmed,
@@ -645,39 +663,6 @@ def _pressure_fraction(
     if total <= 0.0:
         return None
     return max(0.0, float(worst_peak_bytes) / total)
-
-
-def _format_creep_note(evidence: WindowCreepEvidence) -> Optional[str]:
-    """
-    Format a compact, action-oriented creep note for CLI and dashboard display.
-
-    Example:
-    Memory creep detected: increasing by ~1.2 MiB / step over the last 1000 steps.
-    """
-    if not evidence.eligible:
-        return None
-    prefix = "Memory creep detected" if evidence.confirmed else "Memory rising"
-
-    if (
-        evidence.avg_growth_bytes_per_step is not None
-        and evidence.trend_window_steps is not None
-        and evidence.avg_growth_bytes_per_step > 0.0
-        and evidence.trend_window_steps >= 2
-    ):
-        return (
-            f"{prefix}: increasing by "
-            f"~{_fmt_bytes(evidence.avg_growth_bytes_per_step)} / step "
-            f"over the last {int(evidence.trend_window_steps)} steps."
-        )
-
-    parts = []
-    if evidence.overall_abs_delta_bytes is not None:
-        parts.append(f"+{_fmt_bytes(abs(evidence.overall_abs_delta_bytes))}")
-    if evidence.overall_worst_growth_pct is not None:
-        parts.append(f"(~{evidence.overall_worst_growth_pct * 100.0:.0f}%)")
-    if not parts:
-        return None
-    return f"{prefix}: " + " ".join(parts)
 
 
 def _metric_label(metric_name: str) -> str:
@@ -726,20 +711,6 @@ def _severity(value: float, crit_threshold: float) -> Severity:
         if _safe_non_negative(value) >= float(crit_threshold)
         else "warn"
     )
-
-
-def _fmt_bytes(v: float) -> str:
-    x = abs(float(v))
-    kib = 1024.0
-    mib = kib * 1024.0
-    gib = mib * 1024.0
-    if x >= gib:
-        return f"{x / gib:.2f} GiB"
-    if x >= mib:
-        return f"{x / mib:.1f} MiB"
-    if x >= kib:
-        return f"{x / kib:.1f} KiB"
-    return f"{x:.0f} B"
 
 
 __all__ = [

@@ -63,17 +63,21 @@ class ModelDiagnosticsRenderer(BaseRenderer):
             step_memory_metrics = ()
             step_memory_status = "Step Memory data unavailable"
             step_memory_gpu_total_bytes = None
+            step_memory_stale = False
         else:
             step_memory_metrics = step_memory.metrics
             step_memory_status = step_memory.status_message
             step_memory_gpu_total_bytes = step_memory.gpu_total_bytes
+            step_memory_stale = step_memory.stale
 
         try:
             payload: ModelDiagnosticsPayload = build_model_diagnostics_payload(
                 step_time_window=step_time.analysis.window,
                 step_time_diagnosis=step_time.analysis.diagnosis.primary,
+                step_time_stale=step_time.freshness == "bridged",
                 step_memory_metrics=step_memory_metrics,
                 step_memory_status_message=step_memory_status,
+                step_memory_stale=step_memory_stale,
                 gpu_total_bytes=step_memory_gpu_total_bytes,
             )
             return payload.to_dict()

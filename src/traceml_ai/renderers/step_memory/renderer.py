@@ -84,7 +84,11 @@ class StepMemoryRenderer(BaseRenderer):
             return payload
 
         if self._cached is not None:
-            return replace(self._cached, rank_reporting=payload.rank_reporting)
+            return replace(
+                self._cached,
+                rank_reporting=payload.rank_reporting,
+                stale=True,
+            )
 
         return payload
 
