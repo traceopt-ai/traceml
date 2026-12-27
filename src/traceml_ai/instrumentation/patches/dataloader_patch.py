@@ -1,6 +1,7 @@
 import threading
 from collections.abc import Callable
 
+import torch
 from torch.utils.data import DataLoader
 
 from traceml_ai.runtime.arming import is_tracing_armed
@@ -30,7 +31,12 @@ def _timing_allowed() -> bool:
 
     enabled = getattr(_DL_TLS, "_traceml_dl_enabled", None)
     if enabled is None:
-        return not getattr(_DL_TLS, "_traceml_dl_require_scope", False)
+        if getattr(_DL_TLS, "_traceml_dl_require_scope", False):
+            return False
+        # A plain loop fetches before trace_step() opens, so an inference
+        # fetch can't be told apart by the missing step. Disabled grad can:
+        # it is off in both torch.inference_mode() and torch.no_grad().
+        return torch.is_grad_enabled()
     try:
         return bool(enabled())
     except Exception:

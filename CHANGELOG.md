@@ -10,6 +10,10 @@ which carry the full historical notes for versions predating this file.
 - Host-to-device timing now records transfers that name the GPU by its
   ordinal, such as `batch.to(rank)` or `batch.to(device=0)`. These calls
   were not timed before, so `h2d_ms` can now be higher for such scripts.
+- With automatic DataLoader timing, fetches made under
+  `torch.inference_mode()` or `torch.no_grad()` are no longer timed. An
+  inference or validation loop between training steps used to pile up timing
+  events and add its whole pass to the next step's Input Wait.
 - DataLoader loops that run after a Lightning `fit`, `validate`, `test` or
   `predict` (for example plain inference) no longer pile up timing events that
   are never published. Once `TraceMLCallback` has run, fetches on that thread
