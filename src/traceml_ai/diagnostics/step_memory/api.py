@@ -383,11 +383,6 @@ def build_step_memory_summary_diagnosis_result(
                     "overall_median_growth_pct": (
                         signal.trend.overall_median_growth_pct
                     ),
-                    "trend_window_steps": signal.trend.trend_window_steps,
-                    "missing_steps": signal.trend.missing_steps,
-                    "avg_growth_bytes_per_step": (
-                        signal.trend.avg_growth_bytes_per_step
-                    ),
                     "early": signal.trend.early,
                     "confirmed": signal.trend.confirmed,
                     "score": signal.trend.score,
