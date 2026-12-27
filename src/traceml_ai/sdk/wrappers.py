@@ -10,9 +10,6 @@ import torch.nn as nn
 from torch.utils.data import DataLoader
 
 from traceml_ai.instrumentation.h2d import should_time_h2d
-from traceml_ai.instrumentation.patches.backward_auto_timer_patch import (
-    _enabled as _in_backward_scope,
-)
 from traceml_ai.instrumentation.patches.dataloader_patch import (
     is_traceml_dataloader_iterator,
 )
@@ -96,9 +93,9 @@ class _WrappedBackwardHandle:
         self._loss = loss
 
     def backward(self, *args: Any, **kwargs: Any) -> Any:
-        if not (
-            _in_backward_scope() or in_active_step_region()
-        ) or not manual_instrumentation_active("backward"):
+        if not in_active_step_region() or not manual_instrumentation_active(
+            "backward"
+        ):
             return self._loss.backward(*args, **kwargs)
 
         with timed_region(
@@ -258,9 +255,9 @@ def wrap_optimizer(optimizer: Any) -> Any:
     # schedulers read step.__func__, and deepcopy rebinds a method to the copy.
     @functools.wraps(getattr(step_fn, "__func__", step_fn))
     def _wrapped_step(self: Any, /, *args: Any, **kwargs: Any) -> Any:
-        if not (
-            _in_traced_step() or in_active_step_region()
-        ) or not manual_instrumentation_active("optimizer"):
+        if not in_active_step_region() or not manual_instrumentation_active(
+            "optimizer"
+        ):
             return self._traceml_original_step(*args, **kwargs)
 
         with timed_region(

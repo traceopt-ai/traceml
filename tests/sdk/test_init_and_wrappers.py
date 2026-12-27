@@ -20,9 +20,6 @@ if str(SRC) not in sys.path:
 from traceml_ai.instrumentation.patches import (  # noqa: E402
     forward_auto_timer_patch as forward_patch,
 )
-from traceml_ai.instrumentation.patches.backward_auto_timer_patch import (  # noqa: E402
-    backward_auto_timer,
-)
 from traceml_ai.instrumentation.patches.forward_auto_timer_patch import (  # noqa: E402
     forward_auto_timer,
 )
@@ -1180,7 +1177,7 @@ def test_wrap_backward_times_backward(monkeypatch):
 
     loss = DummyLoss()
     wrapped = wrappers.wrap_backward(loss)
-    with backward_auto_timer():
+    with timed_region("_traceml_internal:step_time", scope=TimeScope.STEP):
         wrapped.backward()
 
     assert loss.called is True

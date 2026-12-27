@@ -328,6 +328,33 @@ def test_monai_step_region_times_sdk_wrapped_optimizer_without_trace_step():
     assert all(_count_events(b, OPTIMIZER_EVENT) == 1 for b in batches)
 
 
+def test_wrapped_backward_and_optimizer_share_the_step_region_condition():
+    """Both wrappers follow the step region, not the auto timers' flags."""
+    _configure_mode("manual")
+    model = nn.Linear(4, 2)
+    optimizer = traceml.wrap_optimizer(
+        torch.optim.SGD(model.parameters(), lr=0.1)
+    )
+
+    def run_update() -> None:
+        optimizer.zero_grad()
+        loss = model(torch.ones(2, 4)).sum()
+        traceml.wrap_backward(loss).backward()
+        optimizer.step()
+
+    with (
+        forward_auto_timer_patch.forward_auto_timer(model),
+        backward_auto_timer_patch.backward_auto_timer(),
+    ):
+        run_update()
+    assert begin_step_capture().timing_events == []
+
+    with timed_region(STEP_EVENT, scope=TimeScope.STEP):
+        run_update()
+    names = [event.name for event in begin_step_capture().timing_events]
+    assert names == [BACKWARD_EVENT, OPTIMIZER_EVENT, STEP_EVENT]
+
+
 def test_nested_trace_step_inside_step_region_does_not_double_count():
     """Nesting trace_step in an outer step_time region preserves balance."""
     _configure_mode("selective")
