@@ -132,11 +132,14 @@ before the requested one, or `null` when it has none. When the ranks share no
 completed step, `included_start_step` and `included_end_step` are `null`, and
 `analysis_window.end_step` holds the requested step as an upper bound.
 
-System and Process samples are then cut at one time for the whole report: when
-the first rank to go past `requested_step` finished its last step up to it.
-This leaves out later work on every rank, and also what slower ranks did after
-that time. While no rank has gone past the step, all samples in the retention
-window count. When the recorded steps cannot give such a time, none do.
+In that case System and Process samples are cut at one time for the whole
+report: the earliest time that a rank with a later step recorded finished its
+last step up to `requested_step`. Samples after that time are left out on every
+rank, which includes what slower ranks did after it. A rank that finished
+`requested_step` earlier, with no later step recorded yet, can still have
+samples from after its own finish. While no rank has a later step recorded, all
+samples in the retention window count. When the recorded steps cannot give such
+a time, none do.
 
 Each section reports its sample count and source-sample timestamp bounds. The
 same analysis bounds also appear in every section's `metadata`. All of these

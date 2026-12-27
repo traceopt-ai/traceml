@@ -232,10 +232,11 @@ def _requested_step_bounds(
     """
     Return the times that bound periodic samples for a requested step.
 
-    The end is when the first rank to go past ``through_step`` finished its
-    last step up to it, so no sample comes from later work on any rank. It is
-    None while no rank has gone past. The whole result is None when no such
-    time is known.
+    The end is the earliest time that a rank with a later step recorded
+    finished its last step up to ``through_step``. A rank that finished
+    earlier, with no later step recorded yet, can still have samples from after
+    its own finish. The end is None while no rank has a later step recorded.
+    The whole result is None when no such time is known.
     """
     try:
         rows = connection.execute(
