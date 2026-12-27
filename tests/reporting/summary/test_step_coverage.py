@@ -16,6 +16,7 @@ from tests.sqlite_fixtures import (
     insert_system_sample,
     summary_database,
 )
+from traceml_ai.aggregator.export.wandb_exporter import _MAX_RUNS
 from traceml_ai.measurements.window import (
     read_step_coverage,
     resolve_analysis_window,
@@ -116,6 +117,27 @@ def test_launched_rank_count_wins_over_recorded_world_size(tmp_path):
         True,
         False,
     ]
+
+
+@pytest.mark.parametrize("launched", [None, 2])
+@pytest.mark.parametrize(
+    "recorded, expected", [(_MAX_RUNS, _MAX_RUNS), (_MAX_RUNS + 1, 2)]
+)
+def test_absurd_recorded_world_size_is_ignored(
+    tmp_path, recorded, expected, launched
+):
+    """One corrupt sample must not turn into a long list of missing ranks."""
+    db_path = _database(tmp_path, {0: 12, 1: 12})
+    with sqlite3.connect(db_path) as conn:
+        conn.execute(
+            "UPDATE step_time_samples SET world_size = ? WHERE id = 1",
+            (recorded,),
+        )
+
+    _, coverage = _coverage(db_path, 10, expected_world_size=launched)
+
+    assert coverage["expected_ranks"] == expected
+    assert len(coverage["ranks"]) == expected
 
 
 def test_step_not_reached_yet_is_incomplete(tmp_path):

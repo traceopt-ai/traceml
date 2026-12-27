@@ -22,6 +22,11 @@ from traceml_ai.utils.step_windows import (
     warmup_prefix_length,
 )
 
+# Largest world size step coverage takes from the samples. It lists every
+# expected rank, so one corrupt value must not turn into a list of millions.
+# The W&B exporter stops at the same number of ranks.
+_MAX_RECORDED_WORLD_SIZE = 1024
+
 
 @dataclass(frozen=True, slots=True)
 class AnalysisWindow:
@@ -165,7 +170,7 @@ def read_step_coverage(
             """
             SELECT
                 COALESCE(global_rank, rank) AS rank_id,
-                MAX(world_size),
+                MAX(CASE WHEN world_size BETWEEN 1 AND ? THEN world_size END),
                 MAX(CASE WHEN step <= ? THEN step END),
                 MAX(step = ?)
             FROM step_time_samples
@@ -177,7 +182,7 @@ def read_step_coverage(
             GROUP BY rank_id
             ORDER BY rank_id;
             """,
-            (through_step, through_step),
+            (_MAX_RECORDED_WORLD_SIZE, through_step, through_step),
         ).fetchall()
     except sqlite3.Error as exc:
         _report_read_failure("step coverage", exc)
