@@ -1,6 +1,6 @@
 site_name: TraceML
 site_description: Diagnose slow PyTorch training and catch performance regressions in CI
-site_url: https://traceopt-ai.github.io/traceml/
+site_url: https://docs.traceopt.ai/
 repo_url: https://github.com/traceopt-ai/traceml
 repo_name: traceopt-ai/traceml
 edit_uri: edit/main/docs/
