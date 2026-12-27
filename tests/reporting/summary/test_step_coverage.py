@@ -209,6 +209,45 @@ def test_card_names_the_step_artifact(tmp_path):
     assert "final_summary.json" not in payload["text"]
 
 
+@pytest.mark.parametrize("profile", ["run", "watch"])
+@pytest.mark.parametrize(
+    "last_steps, launched, last_included, covered",
+    [
+        # No rank has reached step 10 yet.
+        ({0: 5, 1: 5}, 2, "last included step 5", "0/2 ranks"),
+        # Rank 1 lags behind.
+        ({0: 12, 1: 7}, 2, "last included step 7", "1/2 ranks"),
+        # Rank 1 is silent.
+        ({0: 12}, 2, "no step shared by all expected ranks", "1/2 ranks"),
+        # Step 10 is included, but a launched rank sent nothing.
+        ({0: 12, 1: 12}, 3, "last included step 10", "2/3 ranks"),
+    ],
+)
+def test_card_says_when_coverage_is_incomplete(
+    tmp_path, last_steps, launched, last_included, covered, profile
+):
+    db_path = _database(tmp_path, last_steps)
+
+    payload, _ = _coverage(
+        db_path, 10, expected_world_size=launched, profile=profile
+    )
+
+    assert (
+        f"Incomplete coverage: step 10 requested · {last_included} · "
+        f"step 10 covered by {covered}"
+    ) in payload["text"]
+
+
+def test_card_has_no_coverage_notice_when_nothing_is_missing(tmp_path):
+    db_path = _database(tmp_path, {0: 12, 1: 12})
+
+    complete, _ = _coverage(db_path, 10, expected_world_size=2)
+    default = build_summary_payload(db_path)
+
+    assert "Incomplete coverage" not in complete["text"]
+    assert "Incomplete coverage" not in default["text"]
+
+
 def test_periodic_data_stops_at_the_first_rank_to_finish_the_step(tmp_path):
     """Rank 1 is slower: its step 10 falls after rank 0's step 12."""
     db_path = tmp_path / "telemetry.db"

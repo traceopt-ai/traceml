@@ -64,8 +64,9 @@ if report is not None:  # None on ranks other than 0
 The report leaves out later steps. `complete` is true only when every expected
 rank completed step 400 and it is still in the retained history. Otherwise
 `included_start_step` and `included_end_step` give the steps used, and `ranks`
-gives each rank's last completed step up to 400. The call does not wait for
-missing measurements. It saves `final_summary_step_400.json` and leaves
+gives each rank's last completed step up to 400. The report printed with
+`print_text=True` also says when coverage is incomplete. The call does not wait
+for missing measurements. It saves `final_summary_step_400.json` and leaves
 `final_summary.json` unchanged.
 
 Each session shares one request and response file, so call it from one rank,
