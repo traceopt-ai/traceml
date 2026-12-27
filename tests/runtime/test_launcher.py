@@ -1165,7 +1165,8 @@ def test_run_rejects_unknown_export_streams_before_launch(
         cli.main()
 
     assert str(exc.value) == message + (
-        "Supported: ['step_time', 'step_memory', 'process', 'system', 'all']"
+        "Supported: ['step_time', 'step_memory', 'step_batch_size',"
+        " 'process', 'system', 'all']"
     )
     for replacement in forbidden.values():
         replacement.assert_not_called()

@@ -140,14 +140,12 @@ def test_aggregator_sqlite_writer_persists_batch_size_for_all_ranks(
         assert result.ok
 
     with sqlite3.connect(str(db_path)) as conn:
-        rows = conn.execute(
-            """
+        rows = conn.execute("""
             SELECT rank, global_rank, local_rank, world_size, hostname,
                    step, batch_bytes, n_batches
             FROM step_batch_size_samples
             ORDER BY global_rank, step;
-            """
-        ).fetchall()
+            """).fetchall()
 
     assert rows == [
         (0, 0, 0, 2, "host-0", 1, (1 * 4 + 2 * 4) * 4, 2),
@@ -240,14 +238,12 @@ def test_tcp_aggregator_roundtrip_stores_batch_size_for_all_ranks(
         assert result.ok
 
     with sqlite3.connect(str(db_path)) as conn:
-        rows = conn.execute(
-            """
+        rows = conn.execute("""
             SELECT global_rank, world_size, hostname, step, batch_bytes,
                    n_batches
             FROM step_batch_size_samples
             ORDER BY global_rank, step;
-            """
-        ).fetchall()
+            """).fetchall()
 
     assert rows == [
         (0, 2, "node-0", 1, 1 * 8 * 4, 1),
