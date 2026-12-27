@@ -59,7 +59,7 @@ def test_covered_step_is_complete_and_leaves_later_steps_out(tmp_path):
     assert coverage == {
         "requested_step": 10,
         "complete": True,
-        "included_start_step": 1,
+        "included_start_step": 2,
         "included_end_step": 10,
         "expected_ranks": 2,
         "ranks": [
@@ -69,8 +69,8 @@ def test_covered_step_is_complete_and_leaves_later_steps_out(tmp_path):
     }
     assert payload["analysis_window"]["end_step"] == 10
     sections = payload["analysis_window"]["sections"]
-    assert sections["step_time"]["samples"] == 20
-    assert sections["step_memory"]["samples"] == 20
+    assert sections["step_time"]["samples"] == 18
+    assert sections["step_memory"]["samples"] == 18
 
 
 def test_lagging_rank_makes_coverage_incomplete(tmp_path):

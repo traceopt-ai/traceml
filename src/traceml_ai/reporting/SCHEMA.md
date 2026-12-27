@@ -114,7 +114,7 @@ The analysis window then ignores later steps:
 "step_coverage": {
   "requested_step": 400,
   "complete": false,
-  "included_start_step": 1,
+  "included_start_step": 2,
   "included_end_step": 395,
   "expected_ranks": 2,
   "ranks": [
