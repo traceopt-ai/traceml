@@ -4,7 +4,7 @@
 # you may not use this file except in compliance with the License.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Shared sampling window and planning for charts with retained history.
+"""Shared window statistics and planning for charts with retained history.
 
 Overview and Resources use the same recent window. Trainer process charts
 can also request a rolling window, stride and point budget for longer runs.
@@ -15,7 +15,7 @@ from __future__ import annotations
 import math
 import sqlite3
 from dataclasses import dataclass
-from typing import Literal, Optional
+from typing import Iterable, Literal, Optional
 
 # System overview and per-rank Process metrics share a duration across cadences.
 RECENT_WINDOW_S = 60.0
@@ -37,6 +37,17 @@ def finite(value: Optional[float]) -> Optional[float]:
     except (TypeError, ValueError):
         return None
     return number if math.isfinite(number) else None
+
+
+def mean(values: Iterable[Optional[float]]) -> Optional[float]:
+    """Average available readings, leaving an unreported metric unset."""
+    measured = [v for v in values if v is not None]
+    return sum(measured) / len(measured) if measured else None
+
+
+def maximum(values: Iterable[Optional[float]]) -> Optional[float]:
+    """Highest available reading, including a measured zero."""
+    return max((v for v in values if v is not None), default=None)
 
 
 SeriesMode = Literal["recent", "retained"]
@@ -231,6 +242,8 @@ __all__ = [
     "DEFAULT_RUN_SERIES_POLICY",
     "RECENT_WINDOW_S",
     "finite",
+    "maximum",
+    "mean",
     "HAS_RANGE_FRAME",
     "RunSeriesPlan",
     "RunSeriesPolicy",

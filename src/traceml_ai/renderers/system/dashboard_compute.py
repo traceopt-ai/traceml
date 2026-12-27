@@ -17,7 +17,11 @@ from traceml_ai.renderers.shared.freshness import (
     CachedPayloadTTL,
     FreshnessPolicy,
 )
-from traceml_ai.renderers.shared.run_series import RECENT_WINDOW_S
+from traceml_ai.renderers.shared.run_series import (
+    RECENT_WINDOW_S,
+    maximum,
+    mean,
+)
 
 from .common import gpu_reported as _gpu_reported
 from .common import reading as _opt_float
@@ -35,15 +39,6 @@ def _positive(value: Any) -> Optional[float]:
     """A capacity-like value: None unless it is a real positive number."""
     v = _opt_float(value)
     return v if v is not None and v > 0.0 else None
-
-
-def _mean(values: Iterable[Optional[float]]) -> Optional[float]:
-    measured = [v for v in values if v is not None]
-    return sum(measured) / len(measured) if measured else None
-
-
-def _maximum(values: Iterable[Optional[float]]) -> Optional[float]:
-    return max((v for v in values if v is not None), default=None)
 
 
 def _peak(
@@ -77,10 +72,10 @@ def _device_metrics(
     )
     return GpuDeviceMetrics(
         gpu_idx=gpu_idx,
-        utilization=OverviewMetric(_mean(util), util),
+        utilization=OverviewMetric(mean(util), util),
         memory=OverviewMetric(peak, memory, capacity),
-        power=OverviewMetric(_mean(power), power),
-        temperature=OverviewMetric(_maximum(temperature), temperature),
+        power=OverviewMetric(mean(power), power),
+        temperature=OverviewMetric(maximum(temperature), temperature),
     )
 
 
@@ -115,10 +110,10 @@ def _system_window(
                 live.append(row)
 
         # Each host sample gets equal weight, even if fewer GPUs reported.
-        util.append(_mean(_opt_float(row["util"]) for row in live))
-        power.append(_mean(_opt_float(row["power_usage_w"]) for row in live))
+        util.append(mean(_opt_float(row["util"]) for row in live))
+        power.append(mean(_opt_float(row["power_usage_w"]) for row in live))
         temperature.append(
-            _maximum(_opt_float(row["temperature_c"]) for row in live)
+            maximum(_opt_float(row["temperature_c"]) for row in live)
         )
         memory.append(
             _peak(
@@ -140,15 +135,15 @@ def _system_window(
     overview = SystemOverview(
         window_s=RECENT_WINDOW_S,
         timestamps=tuple(row["timestamp_unix_ns"] / 1e9 for row in samples),
-        gpu_util=OverviewMetric(_mean(util), tuple(util)),
+        gpu_util=OverviewMetric(mean(util), tuple(util)),
         gpu_memory=OverviewMetric(
             gpu_peak, tuple(v for v, _ in memory), gpu_total
         ),
-        gpu_power=OverviewMetric(_mean(power), tuple(power)),
+        gpu_power=OverviewMetric(mean(power), tuple(power)),
         gpu_temperature=OverviewMetric(
-            _maximum(temperature), tuple(temperature)
+            maximum(temperature), tuple(temperature)
         ),
-        cpu=OverviewMetric(_mean(cpu), cpu),
+        cpu=OverviewMetric(mean(cpu), cpu),
         ram=OverviewMetric(ram_peak, tuple(v for v, _ in ram), ram_total),
     )
     return overview, tuple(

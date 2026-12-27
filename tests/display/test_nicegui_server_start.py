@@ -141,7 +141,7 @@ _SECTION_TITLES = [
     "GPU utilization",
     "CPU usage",
     "RAM usage",
-    "Trainer process",
+    "History",
 ]
 
 
