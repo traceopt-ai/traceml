@@ -434,6 +434,29 @@ def test_stale_auto_optimizer_hooks_silent_in_manual_and_selective():
     assert _count_events(batch_selective, OPTIMIZER_EVENT) == 1
 
 
+def test_directly_installed_optimizer_hooks_are_step_scoped_without_init():
+    """Hooks installed without init() record inside a step, never outside."""
+    initial._INIT_CONFIG = None
+    _set_tracing_armed(True)
+    optimizer_hooks.ensure_optimizer_timing_installed()
+    model = nn.Linear(4, 2)
+    optimizer = torch.optim.SGD(model.parameters(), lr=0.1)
+
+    def run_update() -> None:
+        optimizer.zero_grad()
+        model(torch.ones(2, 4)).sum().backward()
+        optimizer.step()
+
+    for _ in range(2):
+        with instrumentation.trace_step(model):
+            run_update()
+        run_update()
+
+    assert begin_step_capture().timing_events == []
+    batches = drain_step_time_batches()
+    assert [_count_events(b, OPTIMIZER_EVENT) for b in batches] == [1, 1]
+
+
 def test_step_region_depth_symmetric_across_disabled_budget_and_exceptions(
     monkeypatch,
 ):
