@@ -191,6 +191,11 @@ def wrap_backward(loss: Any) -> Any:
     RuntimeError
         If TraceML has not been initialized or automatic backward
         instrumentation is active.
+
+    Notes
+    -----
+    Calls are timed only inside a traced step. Elsewhere ``backward`` runs as
+    usual and nothing is recorded.
     """
     from traceml_ai.sdk import wrap_backward as _wrap_backward
 
@@ -218,6 +223,12 @@ def wrap_optimizer(optimizer: Any) -> Any:
     RuntimeError
         If TraceML has not been initialized, automatic optimizer
         instrumentation is active, or the instance cannot be wrapped safely.
+
+    Notes
+    -----
+    Calls are timed only inside a traced step, so keep ``optimizer.step()``
+    inside the ``trace_step(...)`` block. Elsewhere the optimizer steps as
+    usual and nothing is recorded.
     """
     from traceml_ai.sdk import wrap_optimizer as _wrap_optimizer
 
