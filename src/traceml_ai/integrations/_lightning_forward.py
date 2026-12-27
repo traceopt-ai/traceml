@@ -1,18 +1,40 @@
 """Forward observation owned by the Lightning callback."""
 
-import functools
-import types
+import copy
 
 from traceml_ai.instrumentation.step_events import TimeScope
 
 _MISSING = object()
 
 
+class _TrainingStep:
+    """Mark the observer as active while the wrapped step runs.
+
+    A deepcopy of the module also copies the wrapped callable, so the copy
+    runs its own step.
+    """
+
+    def __init__(self, observer, step):
+        self.observer = observer
+        self.__wrapped__ = step  # Lightning reads the signature from here.
+
+    def __call__(self, *args, **kwargs):
+        previous = self.observer.training_step_active
+        self.observer.training_step_active = True
+        try:
+            return self.__wrapped__(*args, **kwargs)
+        finally:
+            self.observer.training_step_active = previous
+
+    def __deepcopy__(self, memo):
+        step = copy.deepcopy(self.__wrapped__, memo)
+        return type(self)(self.observer, step)
+
+
 class ForwardObserver:
     """Observe common Lightning module calls during ``training_step``."""
 
-    def __init__(self, owner, *, disabled, on_error, region):
-        self.owner = owner
+    def __init__(self, *, disabled, on_error, region):
         self.disabled = disabled
         self.on_error = on_error
         self.region = region
@@ -20,15 +42,21 @@ class ForwardObserver:
         self.active_calls = {}
         self.depth = 0
         self.training_step_active = False
+        # Set for one fit only: a copied module that outlives the fit still
+        # refers to this observer.
+        self.owner = None
+        self.trainer = None
         self.training_module = None
         self.original_training_step_attr = _MISSING
         self.wrapped_training_step = None
         self.calls = 0
 
-    def install(self, trainer, pl_module, target) -> None:
+    def install(self, owner, trainer, pl_module, target) -> None:
         if self.wrapped_training_step is not None:
             return
-        original = pl_module.training_step
+        training_step = _TrainingStep(self, pl_module.training_step)
+        self.owner = owner
+        self.trainer = trainer
         self.training_module = pl_module
         self.original_training_step_attr = pl_module.__dict__.get(
             "training_step", _MISSING
@@ -38,7 +66,7 @@ class ForwardObserver:
             enabled = (
                 self.training_step_active
                 and not self.disabled()
-                and getattr(trainer, "training", False)
+                and getattr(self.trainer, "training", False)
                 and self.owner._step_capture is not None
                 and self.owner._backward_ctx is None
             )
@@ -75,24 +103,6 @@ class ForwardObserver:
             finally:
                 if enabled:
                     self.depth -= 1
-
-        # A deepcopy shares plain functions but rebinds methods, so wrap as
-        # a method: a copied module then runs its own training_step.
-        is_method = getattr(original, "__self__", None) is pl_module
-        function = original.__func__ if is_method else original
-
-        @functools.wraps(function)
-        def wrapper(module, *args, **kwargs):
-            previous = self.training_step_active
-            self.training_step_active = True
-            try:
-                if is_method:
-                    return function(module, *args, **kwargs)
-                return function(*args, **kwargs)
-            finally:
-                self.training_step_active = previous
-
-        training_step = types.MethodType(wrapper, pl_module)
 
         try:
             for module in dict.fromkeys((target, *target.children())):
@@ -136,6 +146,8 @@ class ForwardObserver:
         except Exception as exc:
             self.on_error("training_step restore failed", exc)
         finally:
+            self.owner = None
+            self.trainer = None
             self.training_module = None
             self.original_training_step_attr = _MISSING
             self.wrapped_training_step = None
