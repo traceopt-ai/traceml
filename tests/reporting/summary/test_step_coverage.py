@@ -304,7 +304,9 @@ def test_periodic_data_stops_at_the_first_rank_to_finish_the_step(tmp_path):
     payload, coverage = _coverage(str(db_path), 10, expected_world_size=3)
 
     assert coverage["included_end_step"] is None
-    assert payload["analysis_window"]["sections"]["system"]["samples"] == 10
+    window = payload["analysis_window"]
+    assert window["sections"]["system"]["samples"] == 10
+    assert window["end_time_unix_ns"] == 1_010_000_000_000
 
 
 def test_periodic_data_needs_step_times_to_be_bounded(tmp_path):
@@ -319,6 +321,35 @@ def test_periodic_data_needs_step_times_to_be_bounded(tmp_path):
 
     assert samples(bounded) == 0
     assert samples(unbounded) == 2
+
+
+@pytest.mark.parametrize(
+    "last_steps, step",
+    [
+        # Every recorded step is later than step 0.
+        ({0: 12, 1: 12}, 0),
+        # No step was recorded at all.
+        ({}, 10),
+    ],
+)
+def test_window_times_are_null_when_they_select_no_sample(
+    tmp_path, last_steps, step
+):
+    db_path = _database(tmp_path, last_steps)
+    _add_system_samples(db_path, [1001.0, 1002.0])
+
+    payload, _ = _coverage(db_path, step, expected_world_size=2)
+
+    # The System reader selects every sample when it gets no times.
+    assert payload["system"]["metadata"]["samples"] == 0
+    window = payload["analysis_window"]
+    assert window["start_time_unix_ns"] is None
+    assert window["end_time_unix_ns"] is None
+    assert window["duration_s"] is None
+    for section in ("system", "process", "step_time", "step_memory"):
+        metadata = payload[section]["metadata"]
+        assert metadata["analysis_start_time_unix_ns"] is None
+        assert metadata["analysis_end_time_unix_ns"] is None
 
 
 def test_failed_step_reads_are_reported(tmp_path, capsys):

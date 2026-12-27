@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import sqlite3
 from contextlib import closing
+from dataclasses import replace
 from typing import Any
 
 from traceml_ai.measurements.window import AnalysisWindow
@@ -23,8 +24,16 @@ _SECTION_TABLES = {
 _STEP_SECTIONS = frozenset({"step_time", "step_memory"})
 
 
+def _reported_window(window: AnalysisWindow) -> AnalysisWindow:
+    """Drop the times of a window that only keep samples out."""
+    if not window.times_select_none:
+        return window
+    return replace(window, start_time_unix_ns=None, end_time_unix_ns=None)
+
+
 def analysis_window_metadata(window: AnalysisWindow) -> dict[str, Any]:
     """Return common fields embedded in every section metadata block."""
+    window = _reported_window(window)
     return {
         "analysis_start_time_unix_ns": window.start_time_unix_ns,
         "analysis_end_time_unix_ns": window.end_time_unix_ns,
@@ -51,6 +60,7 @@ def build_analysis_window_payload_from_connection(
         section: _section_observation(connection, section, table, window)
         for section, table in _SECTION_TABLES.items()
     }
+    window = _reported_window(window)
     return {
         "anchor": window.anchor,
         "retention_s": window.retention_s,

@@ -139,7 +139,8 @@ rank, which includes what slower ranks did after it. A rank that finished
 `requested_step` earlier, with no later step recorded yet, can still have
 samples from after its own finish. While no rank has a later step recorded, all
 samples in the retention window count. When the recorded steps cannot give such
-a time, none do.
+a time, none do. The times and `duration_s` of `analysis_window` are then
+`null`.
 
 Each section reports its sample count and source-sample timestamp bounds. The
 same analysis bounds also appear in every section's `metadata`. All of these

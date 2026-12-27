@@ -39,6 +39,9 @@ class AnalysisWindow:
     start_step: Optional[int] = None
     end_step: Optional[int] = None
     warmup_steps_excluded: int = 0
+    # True when the times only keep every System and Process sample out. The
+    # readers need them, but they are not times to report.
+    times_select_none: bool = False
 
     @property
     def duration_s(self) -> Optional[float]:
@@ -105,6 +108,7 @@ def resolve_analysis_window(
         end_time_unix_ns=bounds[1],
         # No shared step: still keep steps after the requested one out.
         end_step=through_step,
+        times_select_none=bounds[2],
     )
 
 
@@ -269,12 +273,13 @@ def _periodic_bounds(
     *,
     retention_s: float,
     through_step: Optional[int] = None,
-) -> Optional[tuple[int, int]]:
+) -> Optional[tuple[int, int, bool]]:
     """
     Return up-to-retention bounds from available System/Process samples.
 
     With ``through_step``, later samples are left out. When the recorded
-    steps cannot tell which samples are later, the bounds select none.
+    steps cannot tell which samples are later, the bounds select none and the
+    third value is True.
     """
     values: list[int] = []
     for table in ("system_samples", "process_samples"):
@@ -293,7 +298,7 @@ def _periodic_bounds(
         step_bounds = _requested_step_bounds(connection, through_step)
         if step_bounds is None:
             before_samples = min(values) - 1
-            return before_samples, before_samples
+            return before_samples, before_samples, True
         first_step_ns, last_step_ns = step_bounds
         if first_step_ns is not None and last_step_ns is not None:
             values.append(first_step_ns)
@@ -303,6 +308,7 @@ def _periodic_bounds(
             min(values), end_time_unix_ns - round(retention_s * 1_000_000_000)
         ),
         end_time_unix_ns,
+        False,
     )
 
 
