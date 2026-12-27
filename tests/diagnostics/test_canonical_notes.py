@@ -181,6 +181,20 @@ def test_dashboard_evidence_shows_the_diagnosed_metric() -> None:
     assert item.evidence["trend"] in item.note
 
 
+def test_dashboard_evidence_shows_reserved_before_a_diagnosis() -> None:
+    allocated = _metric([16.0 * GIB] * 49, name="peak_allocated")
+    reserved = _metric([30.0 * GIB] * 49)
+
+    payload = build_model_diagnostics_payload(
+        step_memory_metrics=[allocated, reserved],
+        gpu_total_bytes=32.0 * GIB,
+    )
+
+    item = next(i for i in payload.items if i.source == "step_memory")
+    assert item.kind == "NO_DATA"
+    assert item.evidence["pressure"] == "93.8%"
+
+
 def test_dashboard_row_shows_the_action_and_note() -> None:
     section = pytest.importorskip(
         "traceml_ai.aggregator.display_drivers.nicegui_sections"

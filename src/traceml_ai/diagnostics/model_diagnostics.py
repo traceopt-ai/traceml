@@ -231,7 +231,12 @@ def _build_step_memory_item(
         evidence=_build_step_memory_evidence(
             context.step_memory_metrics,
             gpu_total_bytes=context.gpu_total_bytes,
-            diagnosed_metric=getattr(step_memory_diag, "metric", None),
+            # NO_DATA diagnoses no metric; its ``metric`` is a placeholder.
+            diagnosed_metric=(
+                None
+                if step_memory_diag.kind == "NO_DATA"
+                else getattr(step_memory_diag, "metric", None)
+            ),
         ),
     )
 
