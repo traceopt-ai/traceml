@@ -58,8 +58,10 @@ def final_summary(
     rank0_only:
         Return ``None`` on non-primary ranks when true.
     through_step:
-        Last training step to include. The report then ends at that step and
-        has a ``step_coverage`` entry that says whether every expected rank
+        Last training step to include, in TraceML's own step count. That
+        count starts again in a resumed run, so a trainer's ``global_step``
+        can be higher. The report then ends at that step and has a
+        ``step_coverage`` entry that says whether every expected rank
         completed it, with the steps and ranks included. The call does not
         wait for missing measurements. By default the report covers whatever
         data has arrived.

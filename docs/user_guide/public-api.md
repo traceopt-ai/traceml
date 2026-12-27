@@ -61,13 +61,18 @@ if report is not None:  # None on ranks other than 0
         print(coverage["included_end_step"], coverage["ranks"])
 ```
 
+The step is TraceML's own count, which starts again in a resumed run. A
+trainer's `global_step` can be higher there, and a report requested through it
+would never be complete.
+
 The report leaves out later steps. `complete` is true only when every expected
-rank completed step 400 and it is still in the retained history. Otherwise
-`included_start_step` and `included_end_step` give the steps used, and `ranks`
-gives each rank's last completed step up to 400. The report printed with
-`print_text=True` also says when coverage is incomplete. The call does not wait
-for missing measurements. It saves `final_summary_step_400.json` and leaves
-`final_summary.json` unchanged.
+rank completed step 400 and it is still in the retained history. It does not
+check for gaps at earlier steps. When it is false, `included_start_step` and
+`included_end_step` give the steps used, and `ranks` gives each rank's last
+completed step up to 400. The report printed with `print_text=True` also says
+when coverage is incomplete. The call does not wait for missing measurements.
+It saves `final_summary_step_400.json` and leaves `final_summary.json`
+unchanged.
 
 Each session shares one request and response file, so call it from one rank,
 as the default `rank0_only=True` does. Regenerating the report adds overhead,
