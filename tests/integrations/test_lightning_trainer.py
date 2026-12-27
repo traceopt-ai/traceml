@@ -589,6 +589,21 @@ def test_lightning_module_copied_during_fit_is_independent(L):
 
     assert results["released"], "the forward observer keeps the copy alive"
     assert results["copy"] and not results["original"]
+def test_lightning_inference_after_fit_records_no_fetches(L):
+    traceml_lightning.init()
+    train, val = _loaders()
+    model = _module_class(L)()
+    _trainer(L, [traceml_lightning.TraceMLCallback()], max_steps=2).fit(
+        model, train_dataloaders=train
+    )
+    drain_step_time_batches()
+
+    model.eval()
+    with torch.inference_mode():
+        for x, _ in val:
+            model(x)
+
+    assert begin_step_capture().timing_events == []
 
 
 def test_lightning_trainer_standalone_validate_publishes_nothing(L):
