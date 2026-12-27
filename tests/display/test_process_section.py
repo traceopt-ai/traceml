@@ -4,11 +4,10 @@
 # you may not use this file except in compliance with the License.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Trainer process resource cards, per-rank history and rank details."""
+"""Trainer process resource cards, per-rank timelines and rank summary."""
 
 from __future__ import annotations
 
-import html
 import re
 from dataclasses import replace
 from unittest.mock import Mock
@@ -48,8 +47,8 @@ def _shown(panel: dict) -> str:
     for key, tile in panel["tile_els"].items():
         if tile.visible:
             parts.append(panel["tiles"][key].content)
-    if panel["rows"].visible:
-        parts.extend([panel["rows_title"].text, panel["rows_html"].content])
+    if panel["rank_summary"].visible:
+        parts.append(panel["rank_summary"].content)
     return "\n".join(parts)
 
 
@@ -65,15 +64,12 @@ def _rank(
 ) -> RankSnapshot:
     return RankSnapshot(
         global_rank=index,
-        node_rank=0,
-        gpu_index=index,
         samples=(
             TrainerSample(101 + index, capacity, rss, allocated, reserved),
             TrainerSample(103 + index, capacity, rss, allocated, reserved),
         ),
         metrics=TrainerMetrics(capacity, rss, allocated, reserved),
         ram_total_bytes=64.0 * GIB,
-        gpu_reserved_p50_bytes=reserved,
         gpu_total_bytes=40.0 * GIB,
         age_s=age_s,
         freshness=freshness,
@@ -84,8 +80,6 @@ def _payload(
     *,
     ranks=(0, 1),
     gpu: bool = True,
-    imbalance=None,
-    rows_open: bool = False,
     stale: int = 0,
     unknown: int = 0,
 ) -> ProcessDashboardPayload:
@@ -98,9 +92,7 @@ def _payload(
         for i in ranks
     )
     if not gpu:
-        snapshots = tuple(
-            replace(r, gpu_index=None, gpu_total_bytes=None) for r in snapshots
-        )
+        snapshots = tuple(replace(r, gpu_total_bytes=None) for r in snapshots)
     return ProcessDashboardPayload(
         window_len=3,
         ranks=snapshots,
@@ -113,10 +105,6 @@ def _payload(
         metrics=TrainerMetrics(
             87.5, 2.5 * GIB, 6 * GIB if gpu else None, 7 * GIB if gpu else None
         ),
-        cpu_highlight_rank=ranks[-1],
-        ram_highlight_rank=ranks[0],
-        reserved_imbalance_percent=imbalance,
-        rows_open=rows_open,
     )
 
 
@@ -144,7 +132,7 @@ def test_a_stale_rank_is_not_counted_as_reporting(panel):
 
 
 def test_one_rank_that_stopped_says_so_in_the_header(panel):
-    """One rank has no rank details, so the header carries the fact."""
+    """One rank has no rank summary, so the header carries the fact."""
     process_section.update_process_section(
         panel, _payload(ranks=(0,), stale=1)
     )
@@ -211,11 +199,12 @@ def test_a_cpu_only_run_gives_the_two_summaries_the_whole_row(panel):
 
 @pytest.mark.parametrize("ranks", [(0,), (0, 1)])
 def test_a_cpu_only_run_says_nothing_about_a_gpu(panel, ranks):
-    """A CPU-only run omits GPU fields from the tiles and rank details."""
+    """A CPU-only run omits GPU fields from the tiles and rank summary."""
     process_section.update_process_section(
         panel, _payload(ranks=ranks, gpu=False)
     )
     shown = _shown(panel)
+    assert panel["rank_summary"].visible == (len(ranks) > 1)
     assert "—" not in shown
     assert "no GPU" not in shown
     assert "cuda" not in shown.lower()
@@ -325,168 +314,47 @@ def test_an_age_change_does_not_resend_the_charts(panel, monkeypatch):
     assert panel["cpu_chart"].options["series"][0]["data"][-1] == [0, 0]
 
 
-# --- the rank details ----------------------------------------------------
-def test_one_rank_hides_the_rank_details(panel):
-    process_section.update_process_section(panel, _payload(ranks=(0,)))
-    assert not panel["rows"].visible
-
-
-def test_no_rank_yet_hides_the_rank_details(panel):
-    process_section.update_process_section(panel, ProcessDashboardPayload())
-    assert not panel["rows"].visible
-
-
-def test_many_ranks_name_the_rank_details(panel):
-    process_section.update_process_section(panel, _payload(ranks=(0, 1)))
-    assert panel["rows"].visible
-    assert panel["rows_title"].text == "Rank details (2)"
-
-
-def test_the_rows_use_the_cards_own_words(panel):
-    process_section.update_process_section(panel, _payload(ranks=(0, 1)))
-    html = panel["rows_html"].content
-    assert "<th>avg CPU</th>" in html
-    assert "<th>peak RAM</th>" in html
-    assert "cpu cap" not in html
-    assert "<th>rss</th>" not in html
-    # Written the way the tile writes it.
-    assert "25.0%" in html
-
-
-def test_every_rank_is_a_row_with_its_identity_and_its_memory(panel):
-    process_section.update_process_section(panel, _payload(ranks=(0, 1)))
-    html = panel["rows_html"].content
-    assert "R0" in html and "R1" in html
-    assert "G0" in html and "N0" in html
-    assert html.index("peak CUDA allocated") < html.index("peak CUDA reserved")
-
-
-def test_rank_details_use_cuda_peaks_even_when_the_median_differs():
-    rank = replace(
-        _rank(0, allocated=22 * GIB, reserved=30 * GIB),
-        gpu_reserved_p50_bytes=5 * GIB,
-    )
-    html = process_section.rows_html((rank,))
-    assert html.index("22.0 / 40.0 GiB") < html.index("30.0 / 40.0 GiB")
-
-
-def test_a_stale_rank_is_dimmed_and_kept(panel):
-    """Dropping it hides the one fact worth having when a job stalls."""
-    payload = _payload()
-    payload = ProcessDashboardPayload(
-        **{
-            **payload.__dict__,
-            "ranks": (
-                _rank(0),
-                _rank(1, freshness="stale", age_s=900.0),
-            ),
-        }
-    )
-    process_section.update_process_section(panel, payload)
-    html = panel["rows_html"].content
-    assert 'class="tml-stale"' in html
-    assert "R1" in html
-    assert "15 min" in html
-
-
-def _facts(panel: dict) -> str:
-    """The caption above the rank table, or "" when there is none."""
-    match = re.match(
-        r'<div class="cmeta"[^>]*>(.*?)</div><table',
-        panel["rows_html"].content,
-    )
-    return html.unescape(match.group(1)) if match else ""
-
-
-def test_the_facts_state_coverage_without_classifying_it(panel):
-    process_section.update_process_section(
-        panel, _payload(ranks=(0, 1), stale=1, imbalance=22.0)
-    )
-    facts = _facts(panel)
-    assert panel["rows_title"].text == "Rank details (2)"
-    assert facts.endswith("1 stale, excluded · reserved imbalance 22%")
-    for verdict in ("bad", "high", "warning", "critical", "unhealthy"):
-        assert verdict not in facts.lower()
-
-
-def test_the_rank_details_header_holds_only_its_title_and_hint(panel):
-    """Facts appended to it wrapped the header onto a second line.
-
-    The chevron then sat between the two lines, so they are a caption
-    above the rank table instead.
-    """
-    process_section.update_process_section(
-        panel, _payload(ranks=(0, 1, 2, 3), stale=1, unknown=1, imbalance=16)
-    )
-    assert _facts(panel).endswith(
-        "1 stale, excluded · 1 without a clock · reserved imbalance 16%"
-    )
-
-
-def test_rank_details_name_the_recent_window(panel):
+# --- rank summary ---------------------------------------------------------
+def test_rank_summary_clears_when_there_is_no_comparison(panel):
     process_section.update_process_section(panel, _payload())
-    assert _facts(panel) == "60s averages and peaks"
+    summary = panel["rank_summary"]
+    assert summary.visible
+    for data in (_payload(ranks=(0,)), ProcessDashboardPayload()):
+        process_section.update_process_section(panel, data)
+        assert not summary.visible
+        assert summary.content == ""
 
 
-def test_the_facts_say_when_no_rank_is_reporting(panel):
-    """Every rank stale: nothing was excluded, so the facts must not say so.
-
-    With no live rank the aggregates are the last numbers every rank sent,
-    and "excluded" would tell the reader they were computed without them.
-    """
+def test_rank_summary_matches_chart_colors_and_shows_each_ranks_peaks(panel):
+    data = _payload(ranks=(1, 3))
+    other = replace(
+        _rank(3, allocated=20 * GIB, reserved=23.5 * GIB),
+        gpu_total_bytes=24 * GIB,
+    )
     process_section.update_process_section(
-        panel, _payload(ranks=(0, 1), stale=2)
+        panel, replace(data, ranks=(data.ranks[0], other))
     )
-    facts = _facts(panel)
-    assert facts.endswith("none reporting")
-    assert "excluded" not in facts
-
-
-def test_a_rank_without_a_clock_is_named_in_the_facts(panel):
-    process_section.update_process_section(
-        panel, _payload(ranks=(0, 1), unknown=1)
+    table = panel["rank_summary"].content
+    assert (
+        "Rank summary" in table and "Avg CPU" in table and "Peak RAM" in table
     )
-    assert "1 without a clock" in _facts(panel)
+    for line in panel["cpu_chart"].options["series"]:
+        assert f'--trace:{line["lineStyle"]["color"]}' in table
+    text = re.sub("<[^>]+>", "", table)
+    assert "Rank 1" in text and "Rank 3" in text
+    assert "25.0%" in text and "2.0 / 64.0 GiB" in text
+    assert "20.0 / 24.0 GiB" in text and "23.5 / 24.0 GiB" in text
 
 
-def test_a_small_spread_is_not_rounded_away_to_zero(panel):
-    """0.4% is a real reading; printing "0%" would say balanced."""
-    process_section.update_process_section(panel, _payload(imbalance=0.4))
-    assert "reserved imbalance <1%" in _facts(panel)
-
-
-# --- the auto-open trigger ----------------------------------------------
-def test_rank_details_auto_open_only_on_a_new_imbalance(panel):
-    open_rows = panel["rows"].client.run_javascript
-    for over in (False, True, True):
-        process_section.update_process_section(panel, _payload(rows_open=over))
-    open_rows.assert_called_once_with(
-        "window.traceMLNavigation.trainerRanks = true"
-    )
-    process_section.update_process_section(panel, _payload(rows_open=False))
-    process_section.update_process_section(panel, _payload(rows_open=True))
-    assert open_rows.call_count == 2
-
-
-def test_rank_details_toggle_locally_and_keep_an_accessible_label(panel):
-    rows = panel["rows"]
-    assert rows.tag == "q-expansion-item"
-    assert "expand-icon-toggle" not in rows.props
-    assert "trainerRanks" in rows.props[":model-value"]
-    process_section.update_process_section(panel, _payload())
-    assert rows.props["label"] == "Rank details (2)"
-
-
-def test_the_card_never_decides_the_threshold_itself(panel):
-    """The view holds no number it compares an imbalance against.
-
-    A severity call in the view is the one thing this layer may not do, so
-    a large spread with the engine silent must leave the rows shut.
-    """
-    process_section.update_process_section(
-        panel, _payload(imbalance=99.0, rows_open=False)
-    )
-    panel["rows"].client.run_javascript.assert_not_called()
+def test_summary_keeps_stale_ranks_and_distinguishes_zero_from_missing(panel):
+    stale = _rank(1, freshness="stale", age_s=900)
+    other = _rank(2, capacity=0, rss=None, freshness="unknown")
+    data = replace(_payload(stale=1, unknown=1), ranks=(stale, other))
+    process_section.update_process_section(panel, data)
+    table = panel["rank_summary"].content
+    assert 'class="tml-stale"' in table and "15 min" in table
+    assert "No timestamp" in table
+    assert "<td>0.0%</td>" in table and "<td>—</td>" in table
 
 
 # --- the whole path ------------------------------------------------------
@@ -543,12 +411,12 @@ def test_the_card_renders_the_same_from_a_real_database(panel, tmp_path):
     assert "4.0" in panel["tiles"]["rss"].content
     assert "7.0" in panel["tiles"]["reserved"].content
     assert "6.0" in panel["tiles"]["alloc"].content
-    assert "R0" in panel["rows_html"].content
+    assert not panel["rank_summary"].visible
     assert panel["context"].text == "Rank 0 · Trainer process only"
     assert "Peak" in panel["tiles"]["rss"].content
 
 
-def test_every_class_the_card_emits_has_a_rule_behind_it():
+def test_every_class_the_card_emits_has_a_rule_behind_it(panel):
     """The stale marker shipped once with no CSS rule to render it.
 
     The row carried `class="tml-stale"`, the stylesheet defined nothing for
@@ -560,7 +428,10 @@ def test_every_class_the_card_emits_has_a_rule_behind_it():
 
     css = theme.head_html()
     ranks = (_rank(0), _rank(1, freshness="stale", age_s=900.0))
-    html = process_section.rows_html(ranks, facts="1 stale, excluded")
+    process_section.update_process_section(
+        panel, replace(_payload(stale=1), ranks=ranks)
+    )
+    html = panel["rank_summary"].content
 
     emitted = set(re.findall(r'class="([^"]+)"', html))
     for group in emitted:

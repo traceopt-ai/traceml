@@ -64,12 +64,6 @@ def test_an_age_is_written_in_the_unit_that_fits_it(seconds, expected):
     assert formatting.format_age(seconds) == expected
 
 
-def test_a_real_but_small_percentage_is_not_rounded_to_zero():
-    assert formatting.format_percent(0.4) == "<1"
-    assert formatting.format_percent(22.0) == "22"
-    assert formatting.format_percent(None) == "—"
-
-
 # --- charting ------------------------------------------------------------
 def test_a_drift_axis_fits_the_data_instead_of_the_origin():
     """The RSS case: a 20 MB movement on a 1.5 GB level.
@@ -161,14 +155,3 @@ def test_an_empty_series_does_not_raise():
 )
 def test_tick_precision_comes_from_the_step_not_the_magnitude(step, decimals):
     assert decimals in charting.value_axis_formatter(step, " GB")
-
-
-def test_a_sparkline_of_nothing_is_nothing():
-    assert charting.sparkline_svg([], "#fff") == ""
-    assert charting.sparkline_svg([None, None], "#fff") == ""
-
-
-def test_a_sparkline_drops_gaps_rather_than_drawing_them_at_zero():
-    svg = charting.sparkline_svg([1.0, None, 3.0], "#fff")
-    assert svg.count(",") == 2
-    assert "polyline" in svg

@@ -83,14 +83,9 @@ class RankSnapshot:
     """
 
     global_rank: int
-    node_rank: Optional[int] = None
-    gpu_index: Optional[int] = None
 
     metrics: TrainerMetrics = field(default_factory=TrainerMetrics)
     ram_total_bytes: Optional[float] = None
-
-    # The imbalance trigger uses sustained reservations, not transient peaks.
-    gpu_reserved_p50_bytes: Optional[float] = None
     gpu_total_bytes: Optional[float] = None
 
     age_s: Optional[float] = None
@@ -121,11 +116,6 @@ class RankCoverage:
     live: int = 0
     stale: int = 0
     unknown: int = 0
-
-    @property
-    def excluding_stale(self) -> bool:
-        """Whether aggregates were computed over a subset of the ranks."""
-        return self.live > 0 and self.stale > 0
 
 
 @dataclass(frozen=True)
@@ -181,10 +171,6 @@ class ProcessDashboardPayload:
     coverage: RankCoverage = field(default_factory=RankCoverage)
 
     metrics: TrainerMetrics = field(default_factory=TrainerMetrics)
-    cpu_highlight_rank: Optional[int] = None
-    ram_highlight_rank: Optional[int] = None
-    reserved_imbalance_percent: Optional[float] = None
-    rows_open: bool = False
 
     @property
     def has_data(self) -> bool:

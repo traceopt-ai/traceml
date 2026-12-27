@@ -324,8 +324,12 @@ _SYSTEM_CSS = """
 .tml-device-summary th:first-child{text-align:left; padding-left:20px;}
 .tml-device-summary :is(th,td):last-child{padding-right:20px;}
 .tml-device-summary tbody th::before{margin-right:7px;}
+.tml-device-summary small{color:#60728f; font-size:var(--text-sm);}
+.tml-device-summary tbody th small{display:block; font-weight:400;}
+.tml-device-summary tr.tml-stale{color:var(--muted);}
 .tml-device-summary tbody tr:hover{background:#f6f9fd;}
 @media(max-width:680px){
+  .tml-device-summary small{display:block; font-size:11px;}
   .tml-device-summary th span{display:none;}
   .tml-device-summary :is(th,td){padding:10px 4px; font-size:var(--text-xs);}
   .tml-device-summary th{white-space:normal; line-height:1.25;}
@@ -406,18 +410,6 @@ body{{
 /* Allow a break before the unit but keep totals such as "/ 141 GiB" together. */
 .kunit{{display:inline-block; font-size:var(--text-sm); letter-spacing:normal; white-space:nowrap; color:var(--muted); font-weight:500; margin-left:2px;}}
 .ksub{{font-family:var(--sans); font-size:var(--text-xs); color:var(--muted); margin-top:2px; min-height:13px;}}
-/* Trainer process rows and collapsible headers */
-.tml-gpus{{width:100%; border-collapse:collapse; font-family:var(--sans); font-size:var(--text-sm); color:var(--ink); font-variant-numeric:tabular-nums;}}
-.tml-gpus th{{font-size:var(--text-xs); font-weight:500; text-transform:uppercase; color:var(--muted); text-align:left; padding:5px;}}
-.tml-gpus td{{padding:5px; border-top:1px solid rgba(17,24,39,0.07); white-space:nowrap;}}
-/* A rank that stopped reporting: kept in the table, dimmed, never coloured as a verdict. */
-.tml-gpus tr.tml-stale td{{color:var(--muted); opacity:.72;}}
-.tml-exp-title{{font-family:var(--sans); font-size:var(--text-sm); font-weight:600; color:var(--ink);}}
-.tml-exp-hint{{flex:1; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}}
-.tml-exp-hint::after{{content:"click to open";}}
-.tml-exp [aria-expanded="true"] .tml-exp-hint::after{{content:"click to close";}}
-.tml-exp .q-item{{padding:4px 2px; min-height:0;}}
-.tml-exp .q-expansion-item__content{{padding:0 0 4px;}}
 </style>
 """
 

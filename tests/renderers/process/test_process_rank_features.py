@@ -178,15 +178,6 @@ def test_coverage_states_who_is_reporting(process_db):
     coverage = payload(process_db, sampler_interval_s=2.0).coverage
     assert (coverage.total, coverage.live, coverage.stale) == (4, 3, 1)
     assert coverage.unknown == 0
-    assert coverage.excluding_stale is True
-
-
-def test_a_healthy_run_is_not_marked_as_excluding_anything(process_db):
-    _run(process_db, ranks=4, samples=30)
-    assert (
-        payload(process_db, sampler_interval_s=2.0).coverage.excluding_stale
-        is False
-    )
 
 
 # --- rollups -------------------------------------------------------------
@@ -194,33 +185,18 @@ def test_cards_average_cpu_and_take_independent_memory_peaks(process_db):
     _run(process_db, ranks=4, samples=30, hot_rank=2)
     out = payload(process_db, sampler_interval_s=2.0)
     assert out.metrics == TrainerMetrics(40.625, 3.5 * GB, 7 * GB, 12 * GB)
-    assert out.cpu_highlight_rank == 2
-    assert out.ram_highlight_rank == 3
-
-
-def test_reserved_imbalance_is_a_spread_across_ranks(process_db):
-    _run(process_db, ranks=4, samples=30)
-    out = payload(process_db, sampler_interval_s=2.0)
-    # reserved runs 6, 8, 10, 12 GB -> (12-6)/12
-    assert out.reserved_imbalance_percent == pytest.approx(50.0)
-
-
-def test_a_single_rank_has_no_imbalance_to_report(process_db):
-    _run(process_db, ranks=1, samples=30)
-    assert (
-        payload(process_db, sampler_interval_s=2.0).reserved_imbalance_percent
-        is None
-    )
 
 
 def test_aggregates_describe_the_live_ranks(process_db):
     """A dead rank keeps its row but does not drag a headline."""
-    _run(process_db, ranks=4, samples=200, hot_rank=3, dies=(3, 20))
+    # The stopped rank still has samples in the 60-second window.
+    _run(process_db, ranks=4, samples=30, hot_rank=3, dies=(3, 20))
     out = payload(process_db, sampler_interval_s=2.0)
     assert out.metrics.cpu_avg_percent == 25.0
     assert out.metrics.ram_peak_bytes == 3 * GB
-    assert out.cpu_highlight_rank != 3
-    assert any(r.global_rank == 3 for r in out.ranks)
+    stopped = out.ranks[3]
+    assert stopped.freshness == "stale"
+    assert stopped.metrics.cpu_avg_percent == 87.5
 
 
 def test_timelines_use_the_same_recent_samples_as_the_cards(process_db):
@@ -250,82 +226,6 @@ def test_the_fields_the_card_already_reads_are_unchanged(process_db):
     assert out.chart is not None and out.chart.ram_percent.values
 
 
-# --- the rows auto-open trigger -----------------------------------------
-def test_the_trigger_stays_armed_off_until_every_rank_has_allocated(
-    process_db,
-):
-    """Ranks reach their first CUDA allocation seconds to minutes apart.
-
-    An unarmed trigger reads that ordinary ramp as total imbalance, so the
-    rows would fly open on the first ticks of a healthy run.
-    """
-    computer = ProcessDashboardComputer(
-        db_path=process_db.path, sampler_interval_s=2.0
-    )
-    ramping = (
-        RankSnapshot(global_rank=0, gpu_reserved_p50_bytes=8.0 * GB),
-        RankSnapshot(global_rank=1, gpu_reserved_p50_bytes=None),
-    )
-    assert computer._rows_trigger(ramping, 99.0) is False
-
-
-def test_the_trigger_fires_once_a_held_spread_is_large(process_db):
-    computer = ProcessDashboardComputer(
-        db_path=process_db.path, sampler_interval_s=2.0
-    )
-    held = (
-        RankSnapshot(global_rank=0, gpu_reserved_p50_bytes=8.0 * GB),
-        RankSnapshot(global_rank=1, gpu_reserved_p50_bytes=4.0 * GB),
-    )
-    assert computer._rows_trigger(held, 50.0) is True
-    assert computer._rows_trigger(held, 1.0) is False
-    assert computer._rows_trigger(held, None) is False
-
-
-def test_a_spread_run_ships_the_trigger_on(process_db):
-    """End to end. The shared fixture is deliberately uneven.
-
-    Its ranks reserve 6, 8, 10 and 12 GB, a 50% spread, which is the case
-    the rows exist to answer.
-    """
-    _run(process_db, ranks=4, samples=30)
-    out = payload(process_db, sampler_interval_s=2.0)
-    assert out.reserved_imbalance_percent == pytest.approx(50.0)
-    assert out.rows_open is True
-
-
-def test_an_even_run_leaves_the_rows_shut(process_db):
-    """Every rank holding the same reserved bytes has nothing to show."""
-    for seq in range(1, 31):
-        for rank in range(4):
-            process_db.insert(
-                observed_timestamp_unix_ns=int(
-                    (1_700_000_000 + seq * 2) * 1e9
-                ),
-                rank=rank,
-                global_rank=rank,
-                node_rank=0,
-                seq=seq,
-                timestamp_unix_ns=round(
-                    (1_700_000_000.0 + seq * 2) * 1_000_000_000
-                ),
-                cpu_percent=200.0,
-                cpu_logical_core_count=8,
-                ram_used_bytes=2.0 * GB,
-                ram_total_bytes=64.0 * GB,
-                gpu_available=1,
-                gpu_device_index=rank,
-                gpu_mem_used_bytes=4.0 * GB,
-                gpu_mem_reserved_bytes=6.0 * GB,
-                gpu_mem_total_bytes=40.0 * GB,
-            )
-
-    out = payload(process_db, sampler_interval_s=2.0)
-    assert out.reserved_imbalance_percent == pytest.approx(0.0)
-    assert out.rows_open is False
-
-
-# --- the one rule the section follows (review of #417) -------------------
 def test_the_recent_window_is_a_duration_not_a_sample_count(process_db):
     """A hundred samples is a different span at every sampling rate.
 
@@ -427,4 +327,3 @@ def test_cuda_peaks_can_come_from_different_ranks_and_samples(process_db):
     assert out.metrics.gpu_reserved_peak_bytes == 30 * GB
     assert out.metrics.gpu_allocated_peak_bytes == 24 * GB
     assert out.ranks[1].metrics.gpu_reserved_peak_bytes == 30 * GB
-    assert out.ranks[1].gpu_reserved_p50_bytes == 2 * GB

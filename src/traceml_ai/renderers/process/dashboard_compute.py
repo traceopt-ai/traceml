@@ -11,7 +11,7 @@ from __future__ import annotations
 import time
 from collections import deque
 from dataclasses import replace
-from typing import Any, Deque, Iterable, List, Optional, Sequence, Tuple
+from typing import Any, Deque, List, Optional, Sequence, Tuple
 
 from traceml_ai.renderers.shared.freshness import CachedPayloadTTL
 from traceml_ai.renderers.shared.run_series import maximum, mean
@@ -36,11 +36,6 @@ from .repository import ProcessRepository
 # Committed history only. Trainer cards use the recent time window.
 DASHBOARD_WINDOW = 100
 
-# Reserved-memory spread at which the per-rank rows have earned opening
-# themselves. Below this the rows are a detail; at or above it, WHICH rank
-# is holding more is the question the reader now has.
-IMBALANCE_OPEN_PCT = 15.0
-
 
 def percentile(values: Sequence[Optional[float]], p: float) -> float:
     """Linear-interpolated percentile over the values that exist.
@@ -57,17 +52,6 @@ def percentile(values: Sequence[Optional[float]], p: float) -> float:
     if low == high:
         return float(clean[low])
     return float(clean[low] * (high - k) + clean[high] * (k - low))
-
-
-def _median(values: Sequence[float]) -> Optional[float]:
-    """The middle value, or ``None`` when there is nothing to take."""
-    clean = sorted(v for v in values if v is not None)
-    if not clean:
-        return None
-    middle = len(clean) // 2
-    if len(clean) % 2:
-        return float(clean[middle])
-    return float((clean[middle - 1] + clean[middle]) / 2.0)
 
 
 def _gpu_reported(row: Any) -> bool:
@@ -121,18 +105,6 @@ def _trainer_metrics(ranks: Sequence[TrainerMetrics]) -> TrainerMetrics:
             rank.gpu_reserved_peak_bytes for rank in ranks
         ),
     )
-
-
-def _highlight_rank(
-    values: Iterable[Tuple[int, Optional[float]]],
-) -> Optional[int]:
-    """Highlight the highest reading, keeping the first rank on ties."""
-    highest = None
-    selected = None
-    for rank, value in values:
-        if value is not None and (highest is None or value > highest):
-            highest, selected = value, rank
-    return selected
 
 
 class ProcessDashboardComputer:
@@ -274,20 +246,9 @@ class ProcessDashboardComputer:
 
         return RankSnapshot(
             global_rank=rank_id,
-            node_rank=_optional_int(newest_row["node_rank"]),
-            gpu_index=_optional_int(
-                (newest_gpu or newest_row)["gpu_device_index"]
-            ),
             samples=tuple(samples),
             metrics=_rank_metrics(samples),
             ram_total_bytes=_opt_float(newest_row["ram_total_bytes"]),
-            gpu_reserved_p50_bytes=_median(
-                [
-                    s.reserved_bytes
-                    for s in samples
-                    if s.reserved_bytes is not None
-                ]
-            ),
             gpu_total_bytes=(
                 _opt_float(newest_gpu["gpu_mem_total_bytes"])
                 if newest_gpu is not None
@@ -318,21 +279,10 @@ class ProcessDashboardComputer:
             unknown=len(ranks) - len(live) - len(stale),
         )
 
-        imbalance = self._reserved_imbalance(aggregate_over)
         payload = ProcessDashboardPayload(
             ranks=ranks,
             coverage=coverage,
             metrics=_trainer_metrics([r.metrics for r in aggregate_over]),
-            cpu_highlight_rank=_highlight_rank(
-                (r.global_rank, r.metrics.cpu_avg_percent)
-                for r in aggregate_over
-            ),
-            ram_highlight_rank=_highlight_rank(
-                (r.global_rank, r.metrics.ram_peak_bytes)
-                for r in aggregate_over
-            ),
-            reserved_imbalance_percent=imbalance,
-            rows_open=self._rows_trigger(aggregate_over, imbalance),
         )
 
         window = tuple(self._dashboard_rollup)[-DASHBOARD_WINDOW:]
@@ -378,56 +328,6 @@ class ProcessDashboardComputer:
             ),
             chart=_build_chart(window),
         )
-
-    def _reserved_imbalance(
-        self, ranks: Sequence[RankSnapshot]
-    ) -> Optional[float]:
-        """Spread of RESERVED memory across ranks, as a percentage.
-
-        Reserved rather than allocated: the allocator's live bytes are a
-        sawtooth this cadence undersamples, so their across-rank spread is
-        phase noise on a healthy run. Reserved is what the process holds.
-        Computed on window medians for the same reason.
-        """
-        values = [
-            r.gpu_reserved_p50_bytes
-            for r in ranks
-            if r.gpu_reserved_p50_bytes is not None
-            and r.gpu_reserved_p50_bytes > 0
-        ]
-        if len(values) < 2:
-            return None
-        low, high = min(values), max(values)
-        if high <= 0:
-            return None
-        return float((high - low) / high * 100.0)
-
-    def _rows_trigger(
-        self,
-        ranks: Sequence[RankSnapshot],
-        imbalance: Optional[float],
-    ) -> bool:
-        """Whether the per-rank rows have earned opening themselves.
-
-        Armed only once every reporting rank has HELD an allocation across
-        its window. Ranks reach their first CUDA allocation seconds to
-        minutes apart, and an unarmed trigger reads that ordinary ramp as
-        total imbalance on every run's first ticks, so the rows would fly
-        open on a healthy start.
-
-        This is a judgement about the telemetry, which is why it is decided
-        here and shipped as a fact. A view that compared the imbalance to a
-        number of its own would be making a severity call in the layer that
-        is only allowed to draw one.
-        """
-        armed = bool(ranks) and all(
-            rank.gpu_reserved_p50_bytes is not None
-            and rank.gpu_reserved_p50_bytes > 0
-            for rank in ranks
-        )
-        if not armed or imbalance is None:
-            return False
-        return float(imbalance) >= IMBALANCE_OPEN_PCT
 
     def _return_stale(self) -> ProcessDashboardPayload:
         """Reuse the last good payload while a read keeps failing.

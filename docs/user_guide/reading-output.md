@@ -206,8 +206,8 @@ and process details. The run header stays visible on both tabs.
 
 If the dashboard disconnects, keep the page open. You can still switch
 between Overview, Resources and each resource tab to see the last readings
-the browser received. You can also switch Trainer process charts and expand
-rank details. Reloading the page, changing the GPU chart or selecting a
+the browser received. You can also switch Trainer process charts and read the
+rank summary. Reloading the page, changing the GPU chart or selecting a
 different rank requires a connection.
 
 Multi-node runs default to summary mode. Use telemetry mode to export
@@ -263,9 +263,11 @@ Select a **Trainer process** card to plot its samples over the same 60 seconds.
 The chart opens on CPU usage and shows one line per rank at the recorded
 sample times. Trainer measurements exclude separate DataLoader worker processes.
 
-For multiple ranks, **Rank details** shows the same metrics per rank. Its reserved-memory
-imbalance check uses each rank’s median reservation to limit the effect
-of brief spikes.
+With multiple ranks, **Rank summary** shows each rank’s average share of host
+CPU and peak memory over the same 60 seconds. Memory values include the
+host or device capacity when available. Rank colors match the chart.
+The table stays the same when you switch metrics. Stale ranks remain
+visible but are excluded from the cards while other ranks are reporting.
 
 `traceml watch` provides system and process visibility without training-step
 measurements or a performance verdict. To diagnose step timing, use `run`

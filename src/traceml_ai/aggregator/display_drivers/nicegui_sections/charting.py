@@ -4,7 +4,7 @@
 # you may not use this file except in compliance with the License.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Shaping a chart: axes, ranges, per-rank series, sparklines.
+"""Shaping a chart: axes, ranges and per-rank series.
 
 ``theme`` owns the look: palette, fonts, CSS. The ECharts option dicts
 moved here in part 6 of #403, because building one is chart construction
@@ -229,34 +229,6 @@ def apply_span_axis(
         pointer[":formatter"] = hover
 
 
-def sparkline_svg(
-    values: Sequence[Optional[float]],
-    color: str,
-    *,
-    width: int = 64,
-    height: int = 14,
-) -> str:
-    """Inline SVG polyline; gaps are dropped, an empty trace is no SVG."""
-    points = [(i, float(v)) for i, v in enumerate(values) if v is not None]
-    if not points:
-        return ""
-    low = min(value for _i, value in points)
-    high = max(value for _i, value in points)
-    span = (high - low) or 1.0
-    step = width / max(len(values) - 1, 1)
-    inner = height - 4
-    coords = " ".join(
-        f"{i * step:.1f},{1 + inner - (value - low) / span * inner:.1f}"
-        for i, value in points
-    )
-    return (
-        f'<svg viewBox="0 0 {width} {height}" '
-        f'style="width:{width}px;height:{height}px;vertical-align:middle">'
-        f'<polyline points="{coords}" fill="none" stroke="{color}" '
-        'stroke-width="1.4"/></svg>'
-    )
-
-
 _GRID = "rgba(17,24,39,0.05)"
 _AXIS = "rgba(17,24,39,0.14)"
 _TXT = "#9aa3af"
@@ -444,7 +416,6 @@ __all__ = [
     "apply_span_axis",
     "drift_axis_bounds",
     "relative_ticks",
-    "sparkline_svg",
     "unit_axis_formatter",
     "value_axis_formatter",
 ]
