@@ -7,6 +7,12 @@ which carry the full historical notes for versions predating this file.
 
 ## [Unreleased]
 
+- Backward and optimizer timing now records only the calls made inside a
+  traced step. Optimizer steps and `wrap_backward` calls between traced steps
+  used to be added to the next step, so these times can now be lower for
+  scripts that trace only some updates. An `optimizer.step()` placed after the
+  `trace_step` block is no longer timed, and Compute is then unavailable.
+
 - Host-to-device timing now records transfers that name the GPU by its
   ordinal, such as `batch.to(rank)` or `batch.to(device=0)`. These calls
   were not timed before, so `h2d_ms` can now be higher for such scripts.
