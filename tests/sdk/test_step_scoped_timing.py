@@ -48,6 +48,7 @@ from traceml_ai.utils.timing import (
 BACKWARD_EVENT = "_traceml_internal:backward_time"
 OPTIMIZER_EVENT = "_traceml_internal:optimizer_step"
 DATALOADER_EVENT = "_traceml_internal:dataloader_next"
+H2D_EVENT = "_traceml_internal:h2d_time"
 STEP_EVENT = "_traceml_internal:step_time"
 
 
@@ -529,23 +530,34 @@ def test_step_region_depth_symmetric_across_disabled_budget_and_exceptions(
     assert in_active_step_region() is False
 
 
-def test_h2d_include_step_time_does_not_leak_active_step_region():
+def test_h2d_include_step_time_does_not_leak_active_step_region(monkeypatch):
     """h2d_auto_timer(include_step_time=True) leaves step region off after."""
-    _configure_mode("manual")
+    _configure_mode("selective")
+    h2d_auto_timer_patch.patch_h2d()
     model = nn.Linear(4, 2)
     optimizer = traceml.wrap_optimizer(
         torch.optim.SGD(model.parameters(), lr=0.1)
     )
     t = torch.ones(2, 4)
+    region_during_transfer = []
+
+    def fake_to(tensor, *args, **kwargs):
+        # Stands in for the real copy, so a CUDA target needs no GPU.
+        region_during_transfer.append(in_active_step_region())
+        return tensor
+
+    monkeypatch.setattr(h2d_auto_timer_patch, "_ORIG_TENSOR_TO", fake_to)
 
     with h2d_auto_timer(include_step_time=True):
-        _ = t.to("cpu")
+        _ = t.to("cuda:0")
+    assert region_during_transfer == [True]
     assert in_active_step_region() is False
 
     optimizer.zero_grad()
     model(t).sum().backward()
     optimizer.step()
-    assert begin_step_capture().timing_events == []
+    names = [event.name for event in begin_step_capture().timing_events]
+    assert names == [H2D_EVENT, STEP_EVENT]
 
 
 def test_worker_thread_optimizer_step_is_not_attributed_to_main_step():
