@@ -1002,6 +1002,94 @@ def test_wrap_dataloader_fetch_records_gpu_events(monkeypatch):
     ]
 
 
+def test_wrap_dataloader_fetch_skips_timing_in_inference_and_no_grad(
+    monkeypatch,
+):
+    wrappers = _reload_wrappers_module()
+    _set_wrapper_config(monkeypatch)
+
+    calls = []
+
+    @contextmanager
+    def fake_timed_region(name, scope, record_gpu_events):
+        calls.append((name, scope, record_gpu_events))
+        yield
+
+    monkeypatch.setattr(wrappers, "timed_region", fake_timed_region)
+
+    with torch.inference_mode():
+        wrapped_inf = wrappers.wrap_dataloader_fetch(iter([1, 2, 3]))
+        assert list(wrapped_inf) == [1, 2, 3]
+    assert calls == []
+
+    with torch.no_grad():
+        wrapped_ng = wrappers.wrap_dataloader_fetch(iter([4, 5]))
+        assert list(wrapped_ng) == [4, 5]
+    assert calls == []
+
+    # Resuming training outside inference records fetches normally again.
+    wrapped_train = wrappers.wrap_dataloader_fetch(iter([6]))
+    assert list(wrapped_train) == [6]
+    assert calls == [
+        ("_traceml_internal:dataloader_next", "step", True),
+        ("_traceml_internal:dataloader_next", "step", True),
+    ]
+
+
+def test_wrap_dataloader_fetch_respects_timing_controls(monkeypatch):
+    from traceml_ai.instrumentation.patches.dataloader_patch import (
+        dataloader_timing_scope,
+        suppress_dataloader_timing,
+    )
+
+    wrappers = _reload_wrappers_module()
+    _set_wrapper_config(monkeypatch)
+
+    calls = []
+
+    @contextmanager
+    def fake_timed_region(name, scope, record_gpu_events):
+        calls.append((name, scope, record_gpu_events))
+        yield
+
+    monkeypatch.setattr(wrappers, "timed_region", fake_timed_region)
+
+    with suppress_dataloader_timing():
+        wrapped = wrappers.wrap_dataloader_fetch(iter([1, 2]))
+        assert list(wrapped) == [1, 2]
+    assert calls == []
+
+    with dataloader_timing_scope(lambda: False):
+        wrapped = wrappers.wrap_dataloader_fetch(iter([3, 4]))
+        assert list(wrapped) == [3, 4]
+    assert calls == []
+
+    with dataloader_timing_scope(lambda: True):
+        wrapped = wrappers.wrap_dataloader_fetch(iter([5]))
+        assert list(wrapped) == [5]
+    assert calls == [
+        ("_traceml_internal:dataloader_next", "step", True),
+        ("_traceml_internal:dataloader_next", "step", True),
+    ]
+
+
+def test_wrap_dataloader_fetch_propagates_exceptions_during_inference(
+    monkeypatch,
+):
+    wrappers = _reload_wrappers_module()
+    _set_wrapper_config(monkeypatch)
+
+    def failing_iter():
+        yield 1
+        raise RuntimeError("boom")
+
+    with torch.inference_mode():
+        wrapped = wrappers.wrap_dataloader_fetch(failing_iter())
+        assert next(wrapped) == 1
+        with pytest.raises(RuntimeError, match="boom"):
+            next(wrapped)
+
+
 def test_wrap_forward_times_model_instance(monkeypatch):
     wrappers = _reload_wrappers_module()
     _set_wrapper_config(monkeypatch)

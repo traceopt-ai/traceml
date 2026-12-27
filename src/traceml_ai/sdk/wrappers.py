@@ -6,11 +6,13 @@ import functools
 import types
 from typing import Any, Callable, Iterator
 
+import torch
 import torch.nn as nn
 from torch.utils.data import DataLoader
 
 from traceml_ai.instrumentation.h2d import should_time_h2d
 from traceml_ai.instrumentation.patches.dataloader_patch import (
+    _timing_allowed as _dataloader_timing_allowed,
     is_traceml_dataloader_iterator,
 )
 from traceml_ai.instrumentation.patches.forward_auto_timer_patch import (
@@ -55,6 +57,13 @@ class _WrappedDataLoaderIterator:
         return self
 
     def __next__(self) -> Any:
+        if (
+            not _dataloader_timing_allowed()
+            or torch.is_inference_mode_enabled()
+            or not torch.is_grad_enabled()
+        ):
+            return next(self._iterator)
+
         with timed_region(
             name="_traceml_internal:dataloader_next",
             scope=TimeScope.STEP,
