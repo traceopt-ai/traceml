@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from queue import Queue
 
@@ -73,6 +74,20 @@ def test_compute_batch_bytes_handles_cycles_safely() -> None:
     cyclic.append(cyclic)
 
     assert batch_size_module.compute_batch_bytes(cyclic) == 16
+
+
+def test_compute_batch_bytes_counts_tensors_built_on_access() -> None:
+    class LazyBatch(Mapping):
+        def __getitem__(self, key: int) -> torch.Tensor:
+            return torch.zeros(4, 8)
+
+        def __iter__(self):
+            return iter(range(5))
+
+        def __len__(self) -> int:
+            return 5
+
+    assert batch_size_module.compute_batch_bytes(LazyBatch()) == 5 * 128
 
 
 def test_step_batch_size_sampler_sums_microbatches_per_step(

@@ -148,6 +148,7 @@ It takes a comma-separated list of these names:
 |---|---|---|
 | `step_time` (default) | `step_time.jsonl` | step of each rank, with its phase timings |
 | `step_memory` | `step_memory.jsonl` | step and device of each rank, with peak memory |
+| `step_batch_size` | `step_batch_size.jsonl` | step of each rank, with the size of its input batches in bytes |
 | `process` | `process.jsonl` | snapshot of each training process, with its CPU, RAM and GPU memory |
 | `system` | `system.jsonl` and `system_gpu.jsonl` | host snapshot, and each GPU in that snapshot |
 | `all` | every file above, plus `runtime_environment.jsonl` and `stdout_stderr.jsonl` | record of every stream |

@@ -48,7 +48,9 @@ def compute_batch_bytes(batch: Any) -> Optional[int]:
     and deduplicates repeated object references by ``id`` to avoid double
     counting and cycles. Returns ``None`` when no tensor or ndarray is found.
     """
-    seen: set[int] = set()
+    # Holding the visited objects keeps Python from reusing their ids for
+    # tensors that a container builds on access.
+    seen: dict[int, Any] = {}
     total = 0
     found = False
 
@@ -64,31 +66,31 @@ def compute_batch_bytes(batch: Any) -> Optional[int]:
             return
 
         if isinstance(obj, torch.Tensor):
-            seen.add(obj_id)
+            seen[obj_id] = obj
             found = True
             total += _tensor_bytes(obj)
             return
 
         if isinstance(obj, np.ndarray):
-            seen.add(obj_id)
+            seen[obj_id] = obj
             found = True
             total += int(obj.nbytes)
             return
 
         if isinstance(obj, Mapping):
-            seen.add(obj_id)
+            seen[obj_id] = obj
             for value in obj.values():
                 _visit(value)
             return
 
         if isinstance(obj, (list, tuple, set, frozenset)):
-            seen.add(obj_id)
+            seen[obj_id] = obj
             for item in obj:
                 _visit(item)
             return
 
         if is_dataclass(obj) and not isinstance(obj, type):
-            seen.add(obj_id)
+            seen[obj_id] = obj
             for field in dataclass_fields(obj):
                 _visit(getattr(obj, field.name, None))
 
