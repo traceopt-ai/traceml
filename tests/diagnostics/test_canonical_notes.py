@@ -254,27 +254,38 @@ def test_short_memory_window_has_no_note(tmp_path) -> None:
     assert "note" not in summary["evidence"]
 
 
-def test_held_memory_metrics_label_the_note(tmp_path) -> None:
+@pytest.mark.parametrize(
+    ("kind", "growth"),
+    [("CREEP_EARLY", 4.0 * MIB), ("CREEP_CONFIRMED", 40.0 * MIB)],
+)
+def test_held_memory_metrics_label_the_note(
+    tmp_path, kind: str, growth: float
+) -> None:
     db_path = str(tmp_path / "run.db")
     steps = range(60)
     _write_memory_run(
         db_path,
         steps=steps,
-        reserved=[4.0 * GIB + step * 40.0 * MIB for step in steps],
+        reserved=[4.0 * GIB + step * growth for step in steps],
     )
     dashboard = ModelDiagnosticsRenderer(db_path)
     terminal = StepMemoryRenderer(db_path)
-    note = _dashboard_item(dashboard)["note"]
+    late_terminal = StepMemoryRenderer(db_path)
+    item = _dashboard_item(dashboard)
+    note = item["note"]
+    assert item["kind"] == kind
     assert note in _text(terminal.get_panel_renderable())
+    assert note in _text(late_terminal.get_panel_renderable())
 
     _clear(db_path, "step_memory_samples")
 
     label = f"Stale metrics: {note}"
     assert _dashboard_item(dashboard)["note"] == label
     assert label in _text(terminal.get_panel_renderable())
-    # The renderer holds the figures longer than the computer does.
-    terminal._computer._cli._last_ok = None
-    assert label in _text(terminal.get_panel_renderable())
+    # The renderer holds the figures longer than the computer does. This one
+    # has not rendered held figures yet, so it must add the label itself.
+    late_terminal._computer._cli._last_ok = None
+    assert label in _text(late_terminal.get_panel_renderable())
 
 
 def test_residual_note_is_shared_and_labelled_when_bridged(tmp_path) -> None:
