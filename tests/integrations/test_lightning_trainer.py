@@ -589,6 +589,8 @@ def test_lightning_module_copied_during_fit_is_independent(L):
 
     assert results["released"], "the forward observer keeps the copy alive"
     assert results["copy"] and not results["original"]
+
+
 def test_lightning_inference_after_fit_records_no_fetches(L):
     traceml_lightning.init()
     train, val = _loaders()
