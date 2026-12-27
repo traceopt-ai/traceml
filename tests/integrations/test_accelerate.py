@@ -62,15 +62,23 @@ def _drain_step_time_queue() -> list:
     return drain_step_time_batches()
 
 
+def _fetch_count(batch) -> int:
+    return sum(
+        1
+        for event in batch.events
+        if event.name == "_traceml_internal:dataloader_next"
+    )
+
+
 def _reset_traceml_state() -> None:
     """Reset TraceML's step counter, recording state, and step-time queue."""
-    from traceml_ai.runtime.state import (
-        configure_trace_recording,
-        reset_trace_session_state,
-    )
     from traceml_ai.instrumentation.step_events import (
         abort_step_capture,
         begin_step_capture,
+    )
+    from traceml_ai.runtime.state import (
+        configure_trace_recording,
+        reset_trace_session_state,
     )
 
     reset_trace_session_state()
@@ -234,6 +242,135 @@ def test_accelerate_recipe_emits_dataloader_next_over_real_loader():
         f"real DataLoader: StepTimeBatch(es) {dark} of {num_steps} carry no "
         "event."
     )
+
+
+@pytest.mark.skipif(not HAS_ACCELERATE, reason="accelerate not installed")
+def test_accelerate_inference_does_not_leak_fetches_into_training():
+    from accelerate import Accelerator
+    from torch.utils.data import DataLoader, TensorDataset
+
+    from traceml_ai.instrumentation.step_events import begin_step_capture
+
+    def build():
+        _reset_traceml_state()
+        _install_auto_instrumentation()
+        model = _TinyMLP()
+        optimizer = torch.optim.SGD(model.parameters(), lr=0.1)
+        criterion = nn.CrossEntropyLoss()
+        accelerator = Accelerator(cpu=True)
+        train_dataset = TensorDataset(
+            torch.randn(4 * BATCH_SIZE, INPUT_DIM),
+            torch.randint(0, NUM_CLASSES, (4 * BATCH_SIZE,)),
+        )
+        test_dataset = TensorDataset(
+            torch.randn(1000 * BATCH_SIZE, INPUT_DIM),
+            torch.randint(0, NUM_CLASSES, (1000 * BATCH_SIZE,)),
+        )
+        train_loader = DataLoader(train_dataset, batch_size=BATCH_SIZE)
+        test_loader = DataLoader(test_dataset, batch_size=BATCH_SIZE)
+        model, optimizer, train_loader = accelerator.prepare(
+            model, optimizer, train_loader
+        )
+        return (
+            accelerator,
+            model,
+            optimizer,
+            criterion,
+            accelerator.unwrap_model(model),
+            train_loader,
+            test_loader,
+        )
+
+    def run_steps(
+        accelerator,
+        model,
+        optimizer,
+        criterion,
+        traced_model,
+        iterator,
+        steps,
+    ):
+        counts = []
+        for _ in range(steps):
+            batch_x, batch_y = next(iterator)
+            with traceml.trace_step(traced_model):
+                optimizer.zero_grad(set_to_none=True)
+                logits = model(batch_x)
+                loss = criterion(logits, batch_y)
+                accelerator.backward(loss)
+                optimizer.step()
+            batches = _drain_step_time_queue()
+            assert len(batches) == 1
+            counts.append(_fetch_count(batches[0]))
+        return counts
+
+    (
+        accelerator,
+        model,
+        optimizer,
+        criterion,
+        traced_model,
+        train_loader,
+        _,
+    ) = build()
+    uninterrupted = run_steps(
+        accelerator,
+        model,
+        optimizer,
+        criterion,
+        traced_model,
+        iter(train_loader),
+        4,
+    )
+    assert (
+        uninterrupted[0] >= 2
+    ), "Accelerate's one-batch prefetch must stay visible in Input Wait."
+    assert sum(uninterrupted) >= 4
+
+    (
+        accelerator,
+        model,
+        optimizer,
+        criterion,
+        traced_model,
+        train_loader,
+        test_loader,
+    ) = build()
+    train_iterator = iter(train_loader)
+    before = run_steps(
+        accelerator,
+        model,
+        optimizer,
+        criterion,
+        traced_model,
+        train_iterator,
+        2,
+    )
+
+    model.eval()
+    with torch.inference_mode():
+        for batch_x, _ in test_loader:
+            model(batch_x)
+    assert begin_step_capture().timing_events == []
+    assert _drain_step_time_queue() == []
+
+    for batch_x, _ in test_loader:
+        model(batch_x)
+    assert begin_step_capture().timing_events == []
+    assert _drain_step_time_queue() == []
+
+    model.train()
+    after = run_steps(
+        accelerator,
+        model,
+        optimizer,
+        criterion,
+        traced_model,
+        train_iterator,
+        2,
+    )
+    assert before + after == uninterrupted
+    assert begin_step_capture().timing_events == []
 
 
 @pytest.mark.skipif(not HAS_ACCELERATE, reason="accelerate not installed")

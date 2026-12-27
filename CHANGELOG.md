@@ -15,6 +15,12 @@ which carry the full historical notes for versions predating this file.
   are never published. Once `TraceMLCallback` has run, fetches on that thread
   are timed only during Lightning training, also in a later manual
   `trace_step` loop.
+- Automatic DataLoader timing no longer accumulates fetch events during
+  inference outside `trace_step`. Fetches made in `torch.inference_mode()` or
+  `torch.no_grad()` are not timed, and pending fetches from an exhausted or
+  replaced loader are dropped before the next traced step. Training fetches
+  before `trace_step`, including Accelerate's one-batch prefetch, keep
+  contributing to Input Wait.
 
 - Live Step Time now shares the final report's one-step startup policy.
   Startup step IDs are excluded after rank alignment, before calculating

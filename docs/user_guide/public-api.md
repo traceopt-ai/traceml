@@ -80,14 +80,17 @@ their documented `TypeError` before initialization and ownership are checked.
 
 #### Validation loaders in a plain PyTorch loop
 
-With `mode="auto"`, TraceML times every PyTorch `DataLoader` in the process
-and charges a fetch to the next training step. A validation loader iterated
-between training steps therefore adds its whole pass to that step's Input
+With `mode="auto"`, TraceML times PyTorch `DataLoader` fetches that belong to
+a traced training step. Fetches made in `torch.inference_mode()` or
+`torch.no_grad()` are not timed, and pending fetches from an exhausted or
+replaced loader are dropped before the next step. A validation loader iterated
+between training steps therefore no longer adds its pass to that step's Input
 Wait. The Hugging Face and Lightning integrations keep evaluation fetches out
-on their own; a plain loop can use selective mode instead. Turn the automatic
-DataLoader patch off, keep the other phases on, and wrap only the training
-loader and the optimizer, which selective mode does not time on its own. With
-the patch off, `wrap_dataloader_fetch` accepts a PyTorch `DataLoader`:
+on their own; a plain loop can still use selective mode when it needs explicit
+control over which loaders are timed. Turn the automatic DataLoader patch off,
+keep the other phases on, and wrap only the training loader and the optimizer,
+which selective mode does not time on its own. With the patch off,
+`wrap_dataloader_fetch` accepts a PyTorch `DataLoader`:
 
 ```python
 traceml.init(

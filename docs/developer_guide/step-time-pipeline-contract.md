@@ -17,6 +17,14 @@ contracts, and two private queues. The measurement utilities submit events to
 one active capture. Input timing recorded before a framework's explicit step
 callback stays in that capture and is attributed at the next step boundary.
 
+Unscoped DataLoader fetches recorded before a traced step stay in the active
+capture and are attributed to that step. Fetches made in PyTorch inference mode
+or without gradients are not timed. When an unscoped iterator is exhausted or
+replaced before a step, its pending fetches are discarded; the final
+StopIteration fetch is held for the next traced step so prefetching frameworks
+that yield their last batch after iterator exhaustion keep their last Input
+Wait event.
+
 ```text
 timed regions / optimizer hooks ─┐
                                 ├─> active StepCapture

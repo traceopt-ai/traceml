@@ -36,6 +36,7 @@ from traceml_ai.instrumentation.patches.h2d_auto_timer_patch import (
 )
 from traceml_ai.instrumentation.step_events import (
     abort_step_capture,
+    adopt_pending_fetch_events,
     begin_step_capture,
     complete_step_capture,
 )
@@ -165,6 +166,7 @@ def trace_step(model: nn.Module):
         _log_instrumentation_error("runtime environment detection failed", exc)
 
     trace_state = get_trace_session_state()
+    adopt_pending_fetch_events()
     step_capture = begin_step_capture()
     mem_tracker = StepMemoryTracker(model)
 

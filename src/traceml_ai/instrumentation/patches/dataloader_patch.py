@@ -1,8 +1,16 @@
 import threading
 from collections.abc import Callable
 
+import torch
 from torch.utils.data import DataLoader
 
+from traceml_ai.instrumentation.patches.forward_auto_timer_patch import (
+    _enabled as _in_traced_step,
+)
+from traceml_ai.instrumentation.step_events import (
+    _DATALOADER_FETCH_EVENT,
+    dataloader_fetch_scope,
+)
 from traceml_ai.runtime.arming import is_tracing_armed
 from traceml_ai.utils.timing import timed_region
 
@@ -36,6 +44,16 @@ def _timing_allowed() -> bool:
     except Exception:
         # Instrumentation policy must never interrupt the DataLoader.
         return False
+
+
+def _is_scoped() -> bool:
+    """Return whether an explicit framework timing scope owns this fetch."""
+    return getattr(_DL_TLS, "_traceml_dl_enabled", None) is not None
+
+
+def _inference_without_grad() -> bool:
+    """Return whether this fetch runs in PyTorch inference mode."""
+    return torch.is_inference_mode_enabled() or not torch.is_grad_enabled()
 
 
 def require_dataloader_timing_scope() -> None:
@@ -122,17 +140,28 @@ def _traceml_dataloader_iter(self):
         yield from it
         return
 
+    token = object()
     while True:
         try:
             if not _timing_allowed():
                 batch = next(it)
-            else:
+            elif _is_scoped() or _in_traced_step():
                 with timed_region(
-                    name="_traceml_internal:dataloader_next",
+                    name=_DATALOADER_FETCH_EVENT,
                     scope="step",
                     record_gpu_events=True,
                 ):
                     batch = next(it)
+            elif _inference_without_grad():
+                batch = next(it)
+            else:
+                with dataloader_fetch_scope(token):
+                    with timed_region(
+                        name=_DATALOADER_FETCH_EVENT,
+                        scope="step",
+                        record_gpu_events=True,
+                    ):
+                        batch = next(it)
         except StopIteration:
             break
 

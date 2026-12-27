@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import os
 import sys
+import threading
 from dataclasses import dataclass, field
 from enum import Enum
 from queue import Empty, Full, Queue
@@ -175,6 +176,122 @@ _STEP_MEMORY_QUEUE: Queue[StepMemoryEvent] = Queue(maxsize=_STEP_QUEUE_MAXSIZE)
 _ACTIVE_STEP_CAPTURE = StepCapture()
 _T = TypeVar("_T")
 
+_DATALOADER_FETCH_EVENT = "_traceml_internal:dataloader_next"
+# Bound unscoped fetches that have not reached a traced step yet. A loop that
+# never enters trace_step must not grow the pending capture without limit.
+_MAX_PENDING_FETCH_EVENTS = 64
+_DL_FETCH_TLS = threading.local()
+
+
+class _FetchState:
+    """Per-thread pre-step DataLoader fetches awaiting a traced step."""
+
+    __slots__ = ("token", "events", "exhausted", "active_token", "recorded")
+
+    def __init__(self) -> None:
+        self.token = None
+        self.events: list[TimeEvent] = []
+        self.exhausted: list[TimeEvent] = []
+        self.active_token = None
+        self.recorded = False
+
+
+def _fetch_state() -> _FetchState:
+    state = getattr(_DL_FETCH_TLS, "state", None)
+    if state is None:
+        state = _FetchState()
+        _DL_FETCH_TLS.state = state
+    return state
+
+
+def _remove_event_from_capture(event: TimeEvent) -> None:
+    events = _ACTIVE_STEP_CAPTURE.timing_events
+    for index, existing in enumerate(events):
+        if existing is event:
+            del events[index]
+            return
+
+
+def _discard_tracked_fetch_events(state: _FetchState) -> None:
+    for event in state.events:
+        _remove_event_from_capture(event)
+    state.events.clear()
+
+
+def _clear_fetch_state() -> None:
+    state = getattr(_DL_FETCH_TLS, "state", None)
+    if state is None:
+        return
+    state.events.clear()
+    state.exhausted.clear()
+    state.token = None
+
+
+def _track_fetch_event(state: _FetchState, event: TimeEvent) -> None:
+    state.events.append(event)
+    state.recorded = True
+    while len(state.events) > _MAX_PENDING_FETCH_EVENTS:
+        _remove_event_from_capture(state.events.pop(0))
+
+
+def _finish_exhausted_fetch(state: _FetchState) -> None:
+    if state.recorded and state.events:
+        stop_event = state.events.pop()
+        _discard_tracked_fetch_events(state)
+        _remove_event_from_capture(stop_event)
+        state.exhausted.append(stop_event)
+    else:
+        _discard_tracked_fetch_events(state)
+
+
+class dataloader_fetch_scope:
+    """Track one pre-step DataLoader fetch until its step consumes it.
+
+    Fetches before ``trace_step`` stay in the active capture. When the
+    iterator is exhausted, its pending fetches are dropped and the final
+    StopIteration fetch waits in a small slot for the next traced step, which
+    preserves prefetching frameworks that yield their last batch after the
+    underlying iterator ends. Switching iterators discards the previous
+    iterator's pending fetches.
+    """
+
+    def __init__(self, token) -> None:
+        self.token = token
+        self._nested = False
+        self._previous_active = None
+        self._previous_recorded = False
+
+    def __enter__(self) -> "dataloader_fetch_scope":
+        state = _fetch_state()
+        if state.active_token is not None:
+            self._nested = True
+            self._previous_active = state.active_token
+            state.active_token = None
+            return self
+
+        if state.token is not self.token:
+            _discard_tracked_fetch_events(state)
+            state.exhausted.clear()
+            state.token = self.token
+
+        self._previous_recorded = state.recorded
+        state.active_token = self.token
+        state.recorded = False
+        return self
+
+    def __exit__(self, exc_type, exc, tb) -> bool:
+        state = _fetch_state()
+        if self._nested:
+            state.active_token = self._previous_active
+            return False
+        try:
+            if exc_type is not None and issubclass(exc_type, StopIteration):
+                _finish_exhausted_fetch(state)
+        finally:
+            state.active_token = None
+            state.recorded = self._previous_recorded
+        return False
+
 
 def _drain_queue(queue: Queue[_T]) -> list[_T]:
     """Transfer available records without waiting or resolving CUDA events."""
@@ -199,13 +316,40 @@ def _request_drain_past_high_water(queue: Queue[_T]) -> None:
 
 
 def begin_step_capture() -> StepCapture:
-    """Return the active capture, including any input events already recorded."""
+    """Return the active capture, including any input events already recorded.
+
+    A new capture boundary drops any exhausted-iterator fetch that was not
+    adopted by ``trace_step``.
+    """
+    state = getattr(_DL_FETCH_TLS, "state", None)
+    if state is not None:
+        state.exhausted.clear()
     return _ACTIVE_STEP_CAPTURE
+
+
+def adopt_pending_fetch_events() -> None:
+    """Move exhausted-iterator fetches into the capture for the next step."""
+    state = getattr(_DL_FETCH_TLS, "state", None)
+    if state is None or not state.exhausted:
+        return
+    for event in state.exhausted:
+        _ACTIVE_STEP_CAPTURE.record_timing(event)
+    state.exhausted.clear()
 
 
 def record_step_time_event(event: TimeEvent) -> None:
     """Submit a timing event to the active step capture."""
-    _ACTIVE_STEP_CAPTURE.record_timing(event)
+    capture = _ACTIVE_STEP_CAPTURE
+    if capture._closed:
+        return
+    capture.record_timing(event)
+    state = getattr(_DL_FETCH_TLS, "state", None)
+    if (
+        state is not None
+        and state.active_token is not None
+        and event.name == _DATALOADER_FETCH_EVENT
+    ):
+        _track_fetch_event(state, event)
 
 
 def record_step_memory_event(event: StepMemoryEvent) -> None:
@@ -219,6 +363,7 @@ def _detach_step_capture(capture: StepCapture) -> bool:
     if capture is not _ACTIVE_STEP_CAPTURE or capture._closed:
         return False
     _ACTIVE_STEP_CAPTURE = StepCapture()
+    _clear_fetch_state()
     return True
 
 
