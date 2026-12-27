@@ -195,7 +195,8 @@ def wrap_backward(loss: Any) -> Any:
     Notes
     -----
     Calls are timed only inside a traced step. Elsewhere ``backward`` runs as
-    usual and nothing is recorded.
+    usual and nothing is recorded. A step covers only the thread that opened
+    it.
     """
     from traceml_ai.sdk import wrap_backward as _wrap_backward
 
@@ -228,7 +229,8 @@ def wrap_optimizer(optimizer: Any) -> Any:
     -----
     Calls are timed only inside a traced step, so keep ``optimizer.step()``
     inside the ``trace_step(...)`` block. Elsewhere the optimizer steps as
-    usual and nothing is recorded.
+    usual and nothing is recorded. A step covers only the thread that opened
+    it.
     """
     from traceml_ai.sdk import wrap_optimizer as _wrap_optimizer
 

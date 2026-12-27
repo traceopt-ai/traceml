@@ -592,6 +592,42 @@ def test_worker_thread_optimizer_step_is_not_attributed_to_main_step():
     assert _count_events(batch, OPTIMIZER_EVENT) == 1
 
 
+@pytest.mark.parametrize("mode", ["manual", "selective"])
+def test_wrapped_calls_on_a_worker_thread_run_but_are_not_recorded(mode):
+    """A step covers its own thread; wrapped calls elsewhere only run."""
+    _configure_mode(mode)
+    model_main = nn.Linear(4, 2)
+    opt_main = traceml.wrap_optimizer(
+        torch.optim.SGD(model_main.parameters(), lr=0.1)
+    )
+    model_bg = nn.Linear(4, 2)
+    opt_bg = traceml.wrap_optimizer(
+        torch.optim.SGD(model_bg.parameters(), lr=0.1)
+    )
+    before = model_bg.weight.detach().clone()
+
+    def bg_step() -> None:
+        loss = model_bg(torch.ones(2, 4)).sum()
+        traceml.wrap_backward(loss).backward()
+        opt_bg.step()
+
+    with instrumentation.trace_step(model_main):
+        worker = threading.Thread(target=bg_step)
+        worker.start()
+        worker.join()
+        assert model_bg.weight.grad is not None
+        assert not torch.equal(model_bg.weight.detach(), before)
+        assert begin_step_capture().timing_events == []
+
+        loss = model_main(torch.ones(2, 4)).sum()
+        traceml.wrap_backward(loss).backward()
+        opt_main.step()
+
+    (batch,) = drain_step_time_batches()
+    assert _count_events(batch, BACKWARD_EVENT) == 1
+    assert _count_events(batch, OPTIMIZER_EVENT) == 1
+
+
 def test_subclass_optimizer_and_exception_cleanup_in_auto_mode():
     """Subclass super().step() records once; exception clears inflight."""
     _configure_mode("auto")
