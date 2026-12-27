@@ -5,13 +5,13 @@
 **Diagnose slow PyTorch training. Compare runs and catch performance regressions.**
 
 **Works automatically with:**
-[Hugging Face Trainer](https://traceopt-ai.github.io/traceml/user_guide/integrations/huggingface/) ·
-[PyTorch Lightning](https://traceopt-ai.github.io/traceml/user_guide/integrations/lightning/) ·
-[RF-DETR](https://traceopt-ai.github.io/traceml/user_guide/integrations/rfdetr/)
+[Hugging Face Trainer](https://docs.traceopt.ai/user_guide/integrations/huggingface/) ·
+[PyTorch Lightning](https://docs.traceopt.ai/user_guide/integrations/lightning/) ·
+[RF-DETR](https://docs.traceopt.ai/user_guide/integrations/rfdetr/)
 
 **Reports into:**
-[Weights & Biases](https://traceopt-ai.github.io/traceml/user_guide/integrations/wandb/) ·
-[MLflow](https://traceopt-ai.github.io/traceml/user_guide/integrations/mlflow/)
+[Weights & Biases](https://docs.traceopt.ai/user_guide/integrations/wandb/) ·
+[MLflow](https://docs.traceopt.ai/user_guide/integrations/mlflow/)
 
 [![PyPI version](https://img.shields.io/pypi/v/traceml-ai.svg)](https://pypi.org/project/traceml-ai/)
 [![CI](https://github.com/traceopt-ai/traceml/actions/workflows/ci.yml/badge.svg)](https://github.com/traceopt-ai/traceml/actions/workflows/ci.yml)
@@ -24,7 +24,7 @@
 [**Distributed training**](#distributed-training-and-straggler-detection) ·
 [**Live telemetry**](#live-telemetry-export) ·
 [**Compare runs**](#compare-runs) ·
-[**Documentation**](https://traceopt-ai.github.io/traceml/)
+[**Documentation**](https://docs.traceopt.ai/)
 
 ⭐ If TraceML helps you find a bottleneck, please
 [star the repository](https://github.com/traceopt-ai/traceml).
@@ -65,7 +65,7 @@ TraceML prints a diagnosis when training finishes and writes
 No training script ready? Try the
 [interactive demo](https://huggingface.co/spaces/abhinavsriva/traceml-training-diagnosis),
 the [Colab example](https://colab.research.google.com/github/traceopt-ai/traceml/blob/main/notebooks/data_loading_bottleneck.ipynb),
-or the [RF-DETR sample-data demo](https://traceopt-ai.github.io/traceml/user_guide/integrations/rfdetr/#try-the-example),
+or the [RF-DETR sample-data demo](https://docs.traceopt.ai/user_guide/integrations/rfdetr/#try-the-example),
 which needs no dataset download.
 
 ## What you get
@@ -122,7 +122,7 @@ resource evidence behind it, and suggests the next investigation.
 | Rank straggler | Rank-local input, data imbalance, node variance, or networking |
 | Memory creep | Retained tensors, logging references, or cached activations |
 
-Read [How to Read TraceML Output](https://traceopt-ai.github.io/traceml/user_guide/reading-output/)
+Read [How to Read TraceML Output](https://docs.traceopt.ai/user_guide/reading-output/)
 for definitions, diagnosis rules, and evidence limits.
 
 
@@ -132,9 +132,9 @@ For these standard trainer APIs, `traceml run` needs no changes to your script:
 
 | Framework | Training API |
 |---|---|
-| [Hugging Face Trainer](https://traceopt-ai.github.io/traceml/user_guide/integrations/huggingface/) | `trainer.train()` |
-| [PyTorch Lightning](https://traceopt-ai.github.io/traceml/user_guide/integrations/lightning/) | `trainer.fit(...)` |
-| [RF-DETR](https://traceopt-ai.github.io/traceml/user_guide/integrations/rfdetr/) | `model.train(...)` |
+| [Hugging Face Trainer](https://docs.traceopt.ai/user_guide/integrations/huggingface/) | `trainer.train()` |
+| [PyTorch Lightning](https://docs.traceopt.ai/user_guide/integrations/lightning/) | `trainer.fit(...)` |
+| [RF-DETR](https://docs.traceopt.ai/user_guide/integrations/rfdetr/) | `model.train(...)` |
 
 ### Custom loops and other frameworks
 
@@ -142,11 +142,11 @@ Use the following setup for custom loops and other frameworks:
 
 | Training path | Setup |
 |---|---|
-| Plain PyTorch or a custom loop | [`traceml.init()` and `trace_step(...)`](https://traceopt-ai.github.io/traceml/user_guide/quickstart/) |
-| Hugging Face Accelerate | [Explicit step instrumentation](https://traceopt-ai.github.io/traceml/user_guide/integrations/accelerate/) |
-| Ray Train and Ray Data | [TraceML Trainer/config wrappers](https://traceopt-ai.github.io/traceml/user_guide/integrations/ray/) |
-| DeepSpeed | [Explicit step instrumentation](https://traceopt-ai.github.io/traceml/user_guide/integrations/deepspeed/) |
-| MONAI | [TraceML handler setup](https://traceopt-ai.github.io/traceml/user_guide/integrations/monai/) |
+| Plain PyTorch or a custom loop | [`traceml.init()` and `trace_step(...)`](https://docs.traceopt.ai/user_guide/quickstart/) |
+| Hugging Face Accelerate | [Explicit step instrumentation](https://docs.traceopt.ai/user_guide/integrations/accelerate/) |
+| Ray Train and Ray Data | [TraceML Trainer/config wrappers](https://docs.traceopt.ai/user_guide/integrations/ray/) |
+| DeepSpeed | [Explicit step instrumentation](https://docs.traceopt.ai/user_guide/integrations/deepspeed/) |
+| MONAI | [TraceML handler setup](https://docs.traceopt.ai/user_guide/integrations/monai/) |
 
 <details>
 <summary><strong>Plain PyTorch example</strong></summary>
@@ -169,8 +169,8 @@ Run it with `traceml run train.py`.
 
 </details>
 
-See the [Public API](https://traceopt-ai.github.io/traceml/user_guide/public-api/)
-and [integration support matrix](https://traceopt-ai.github.io/traceml/user_guide/integrations/).
+See the [Public API](https://docs.traceopt.ai/user_guide/public-api/)
+and [integration support matrix](https://docs.traceopt.ai/user_guide/integrations/).
 
 ### Experiment trackers
 
@@ -186,8 +186,8 @@ log_training_report()
 
 | Tracker | What lands in your run |
 |---|---|
-| [Weights & Biases](https://traceopt-ai.github.io/traceml/user_guide/integrations/wandb/) | The diagnosis card, plus the verdict, step time and input wait as summary fields. `--mode telemetry --exporter wandb` also streams each rank's step time while training runs. |
-| [MLflow](https://traceopt-ai.github.io/traceml/user_guide/integrations/mlflow/) | The diagnosis card as an HTML artifact, the verdict as a tag, and step time and input wait as metrics. |
+| [Weights & Biases](https://docs.traceopt.ai/user_guide/integrations/wandb/) | The diagnosis card, plus the verdict, step time and input wait as summary fields. `--mode telemetry --exporter wandb` also streams each rank's step time while training runs. |
+| [MLflow](https://docs.traceopt.ai/user_guide/integrations/mlflow/) | The diagnosis card as an HTML artifact, the verdict as a tag, and step time and input wait as metrics. |
 
 The helper never creates, finishes or logs in to a run. On a problem it
 prints one warning instead of raising.
@@ -261,11 +261,11 @@ nodes and points to the rank most likely holding up the run:
 ```
 
 Distributed GPU comparisons assume homogeneous hardware across ranks. See
-[Distributed Training](https://traceopt-ai.github.io/traceml/user_guide/distributed-training/)
+[Distributed Training](https://docs.traceopt.ai/user_guide/distributed-training/)
 for ports and shared storage,
-[DDP rank stragglers](https://traceopt-ai.github.io/traceml/guides/ddp-slow-training-rank-straggler/),
-[Slurm](https://traceopt-ai.github.io/traceml/user_guide/slurm/), and the
-[integration support matrix](https://traceopt-ai.github.io/traceml/user_guide/integrations/#integration-support-matrix)
+[DDP rank stragglers](https://docs.traceopt.ai/guides/ddp-slow-training-rank-straggler/),
+[Slurm](https://docs.traceopt.ai/user_guide/slurm/), and the
+[integration support matrix](https://docs.traceopt.ai/user_guide/integrations/#integration-support-matrix)
 for framework-specific details, including FSDP.
 
 ## Live telemetry export
@@ -278,10 +278,10 @@ traceml run --exporter jsonl train.py
 
 By default, TraceML writes live step timings to
 `logs/<run-name>/aggregator/export/step_time.jsonl`. You can also use a
-[custom exporter](https://traceopt-ai.github.io/traceml/developer_guide/export-records/#custom-exporters)
+[custom exporter](https://docs.traceopt.ai/developer_guide/export-records/#custom-exporters)
 to send selected telemetry directly to your platform.
 
-See [Live Export](https://traceopt-ai.github.io/traceml/user_guide/live-export/)
+See [Live Export](https://docs.traceopt.ai/user_guide/live-export/)
 for available streams, configuration options, and the record schema.
 
 ## Compare runs
@@ -308,7 +308,7 @@ traceml compare before/final_summary.json after/final_summary.json
 
 TraceML keeps the comparison evidence in JSON and text so the result is easy to
 review, archive, or use in automation. See
-[Compare Runs](https://traceopt-ai.github.io/traceml/user_guide/compare/).
+[Compare Runs](https://docs.traceopt.ai/user_guide/compare/).
 
 ## Performance regression checks
 
@@ -323,7 +323,7 @@ traceml compare \
 ```
 
 TraceML writes JSON and text reports before returning the CI exit code.
-See [Regression Guard](https://traceopt-ai.github.io/traceml/user_guide/regression-guard/)
+See [Regression Guard](https://docs.traceopt.ai/user_guide/regression-guard/)
 for comparability requirements and supported environments.
 
 ## Featured case studies
@@ -335,7 +335,7 @@ for comparability requirements and supported environments.
 | [RF-DETR Nano training](examples/case_studies/rfdetr_nano_training/README.md) | Examine single-GPU phase timing and four-GPU DDP scaling on real COCO batches. |
 | [RF-DETR release regression](examples/case_studies/rfdetr_input_pipeline_regression/README.md) | Attribute a release-to-release slowdown to input waiting and verify the fixed release. |
 
-[Browse all case studies →](https://traceopt-ai.github.io/traceml/case-studies/)
+[Browse all case studies →](https://docs.traceopt.ai/case-studies/)
 
 ## Reports and experiment trackers
 
@@ -367,15 +367,15 @@ how long the demo runs; raise it for more time.
 TraceML can also export a self-contained HTML report. To send the diagnosis
 to W&B or MLflow, see [Experiment trackers](#experiment-trackers). For every
 option, see the
-[complete quickstart](https://traceopt-ai.github.io/traceml/user_guide/quickstart/).
+[complete quickstart](https://docs.traceopt.ai/user_guide/quickstart/).
 
 ## Learn more
 
-- [Documentation](https://traceopt-ai.github.io/traceml/)
+- [Documentation](https://docs.traceopt.ai/)
 - [Examples](https://github.com/traceopt-ai/traceml/blob/main/examples/README.md)
-- [Troubleshoot slow training](https://traceopt-ai.github.io/traceml/guides/slow-pytorch-training/)
-- [Integration support matrix](https://traceopt-ai.github.io/traceml/user_guide/integrations/)
-- [FAQ](https://traceopt-ai.github.io/traceml/user_guide/faq/)
+- [Troubleshoot slow training](https://docs.traceopt.ai/guides/slow-pytorch-training/)
+- [Integration support matrix](https://docs.traceopt.ai/user_guide/integrations/)
+- [FAQ](https://docs.traceopt.ai/user_guide/faq/)
 
 ## Community
 
