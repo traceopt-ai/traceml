@@ -96,7 +96,7 @@ def compute_batch_bytes(batch: Any) -> Optional[int]:
     return int(total) if found else None
 
 
-def record_step_batch_size(batch: Any) -> None:
+def record_step_batch_size(batch: Any, *, prefetched: bool = False) -> None:
     """Measure ``batch`` size in bytes and submit it to the active capture."""
     if _traceml_disabled() or not should_record_trace_events():
         return
@@ -108,6 +108,7 @@ def record_step_batch_size(batch: Any) -> None:
             StepBatchSizeEvent(
                 batch_bytes=int(batch_bytes),
                 timestamp_unix_ns=time.time_ns(),
+                prefetched=prefetched,
             )
         )
     except Exception:

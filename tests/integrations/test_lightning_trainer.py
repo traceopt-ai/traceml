@@ -26,6 +26,7 @@ from traceml_ai.instrumentation.hooks.optimizer_hooks import (  # noqa: E402
 from traceml_ai.instrumentation.step_events import (  # noqa: E402
     abort_step_capture,
     begin_step_capture,
+    drain_step_batch_size_batches,
     drain_step_memory_events,
     drain_step_time_batches,
 )
@@ -61,6 +62,7 @@ def _reset_traceml():
     reset_optimizer_timing()
     reset_trace_session_state()
     configure_trace_recording(max_steps=None)
+    drain_step_batch_size_batches()
     drain_step_time_batches()
     drain_step_memory_events()
     abort_step_capture(begin_step_capture())
@@ -420,6 +422,30 @@ def test_unsized_validation_prefetch_stays_out_of_input_wait(L):
 
     assert [b.step for b in batches] == [1, 2, 3, 4]
     assert _counts(batches, FETCH) == [1, 1, 1, 1]
+
+
+class _UnsizedTrainingDataset(IterableDataset):
+    def __iter__(self):
+        yield from _loaders(rows=14)[0].dataset
+
+
+@pytest.mark.parametrize("unsized", [False, True])
+def test_batch_size_belongs_to_the_consuming_step(L, unsized):
+    """Lightning fetches one batch ahead when a loader has no length."""
+    traceml_lightning.init()
+    train, _ = _loaders(rows=14)
+    if unsized:
+        train = DataLoader(_UnsizedTrainingDataset(), batch_size=BATCH)
+    _trainer(L, [traceml_lightning.TraceMLCallback()]).fit(
+        _module_class(L)(), train_dataloaders=train
+    )
+
+    row_bytes = 8 * 4 + 8
+    recorded = [
+        sum(event.batch_bytes for event in batch.events)
+        for batch in drain_step_batch_size_batches()
+    ]
+    assert recorded == [rows * row_bytes for rows in (4, 4, 4, 2)]
 
 
 def test_lightning_forward_setup_failure_preserves_training(L, capsys):

@@ -48,18 +48,6 @@ def require_dataloader_timing_scope() -> None:
     _DL_TLS._traceml_dl_require_scope = True
 
 
-def reset_dataloader_batch_recorded() -> None:
-    """Clear the per-thread batch-size recorded marker before a fetch."""
-    _DL_TLS._traceml_dl_batch_recorded = False
-
-
-def consume_dataloader_batch_recorded() -> bool:
-    """Return and clear whether the DataLoader patch recorded a batch."""
-    recorded = bool(getattr(_DL_TLS, "_traceml_dl_batch_recorded", False))
-    _DL_TLS._traceml_dl_batch_recorded = False
-    return recorded
-
-
 class suppress_dataloader_timing:
     """
     Context manager that pauses DataLoader fetch timing on this thread.
@@ -146,8 +134,7 @@ def _traceml_dataloader_iter(self):
                     record_gpu_events=True,
                 ):
                     batch = next(it)
-                _DL_TLS._traceml_dl_batch_recorded = True
-                record_step_batch_size(batch)
+                record_step_batch_size(batch, prefetched=True)
         except StopIteration:
             break
 

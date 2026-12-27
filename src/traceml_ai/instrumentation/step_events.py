@@ -109,12 +109,14 @@ class StepBatchSizeEvent:
 
     Capture completion assigns ``step`` before publication; producers must not
     modify the event afterward. ``timestamp_unix_ns`` is the measurement time
-    in Unix nanoseconds, not drain time.
+    in Unix nanoseconds, not drain time. ``prefetched`` marks an event of the
+    DataLoader patch, which sees a batch when the loader produces it.
     """
 
     batch_bytes: int
     timestamp_unix_ns: int
     step: int = -1
+    prefetched: bool = False
 
 
 @dataclass
@@ -180,6 +182,11 @@ class StepCapture:
                 StepTimeBatch(step=step, events=timing_events)
             )
 
+        # Accelerate and Lightning may fetch one batch ahead, so the DataLoader
+        # patch can see a batch of the next step. Events of an integration or
+        # wrapper that delivers the batches to the step take priority.
+        delivered = [e for e in batch_size_events if not e.prefetched]
+        batch_size_events = delivered or batch_size_events
         if batch_size_events:
             for event in batch_size_events:
                 event.step = step
@@ -333,7 +340,10 @@ def drain_step_memory_events() -> list[StepMemoryEvent]:
 
 
 def publish_step_batch_size_batch(batch: StepBatchSizeBatch) -> None:
-    """Enqueue without blocking; retain the existing drop-on-full policy."""
+    """Enqueue without blocking; drain early at the high-water mark.
+
+    A batch that still finds the queue full is dropped.
+    """
     try:
         _STEP_BATCH_SIZE_QUEUE.put_nowait(batch)
     except Full:
@@ -342,6 +352,7 @@ def publish_step_batch_size_batch(batch: StepBatchSizeBatch) -> None:
             f"{batch.step}",
             file=sys.stderr,
         )
+    _request_drain_past_high_water(_STEP_BATCH_SIZE_QUEUE)
 
 
 def drain_step_batch_size_batches() -> list[StepBatchSizeBatch]:

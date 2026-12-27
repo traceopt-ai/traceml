@@ -165,7 +165,6 @@ def test_dataloader_patch_and_manual_wrapper_capture_batch_size(
     capture = step_events.begin_step_capture()
     for _ in dataloader_patch._traceml_dataloader_iter(loader):
         pass
-    assert dataloader_patch.consume_dataloader_batch_recorded() is True
     assert step_events.complete_step_capture(capture, 1)
 
     batches = step_events.drain_step_batch_size_batches()
@@ -183,6 +182,26 @@ def test_dataloader_patch_and_manual_wrapper_capture_batch_size(
     batches_2 = step_events.drain_step_batch_size_batches()
     assert len(batches_2) == 1
     assert [evt.batch_bytes for evt in batches_2[0].events] == [12]
+
+
+def test_manual_wrapper_and_dataloader_patch_count_a_batch_once(
+    isolated_batch_size_queue, monkeypatch
+) -> None:
+    monkeypatch.setattr(dataloader_patch, "is_tracing_armed", lambda: True)
+    loader = DataLoader([torch.ones(4) for _ in range(2)], batch_size=1)
+    batches = dataloader_patch._traceml_dataloader_iter(loader)
+    wrapped = sdk_wrappers._WrappedDataLoaderIterator(x for x in batches)
+
+    for step in (1, 2):
+        capture = step_events.begin_step_capture()
+        next(wrapped)
+        assert step_events.complete_step_capture(capture, step)
+
+    recorded = step_events.drain_step_batch_size_batches()
+    assert [[e.batch_bytes for e in b.events] for b in recorded] == [
+        [16],
+        [16],
+    ]
 
 
 def test_full_batch_size_queue_drops_only_new_batch(
