@@ -189,6 +189,18 @@ def test_no_shared_step_still_leaves_later_data_out(
     assert sections["step_memory"]["samples"] == step_samples
 
 
+def test_later_steps_stay_out_without_periodic_data(tmp_path):
+    """Rank 1 is silent and no System or Process sample was recorded."""
+    db_path = _database(tmp_path, {0: 12})
+
+    payload, _ = _coverage(db_path, 10, expected_world_size=2)
+
+    window = payload["step_time"]["global"]["window"]
+    assert window["steps_analyzed"] == 10
+    sections = payload["analysis_window"]["sections"]
+    assert sections["step_time"]["samples"] == 10
+
+
 def test_step_observations_do_not_depend_on_periodic_times(tmp_path):
     """The readers use steps 1-10, so the observations count them too."""
     db_path = _database(tmp_path, {0: 10})

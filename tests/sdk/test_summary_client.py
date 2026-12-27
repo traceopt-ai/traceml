@@ -3,6 +3,7 @@ import sys
 
 import pytest
 
+import traceml_ai as traceml
 from traceml_ai.runtime import lifecycle
 from traceml_ai.sdk import summary_client
 from traceml_ai.sdk.protocol import (
@@ -375,9 +376,13 @@ def test_completed_recording_requests_without_a_flush_warning(
         configure_trace_recording()
 
 
+@pytest.mark.parametrize(
+    "api", [traceml.final_summary, summary_client.final_summary]
+)
 def test_through_step_is_requested_despite_existing_artifact(
     monkeypatch,
     tmp_path,
+    api,
 ):
     session_root = _configure_session(monkeypatch, tmp_path)
     session_root.mkdir(parents=True)
@@ -389,7 +394,7 @@ def test_through_step_is_requested_despite_existing_artifact(
     calls = []
     _answer_requests_like_the_aggregator(monkeypatch, session_root, calls)
 
-    result = summary_client.final_summary(timeout_sec=5.0, through_step=400)
+    result = api(timeout_sec=5.0, through_step=400)
 
     assert result == {"schema_version": "fresh"}
     request = json.loads(

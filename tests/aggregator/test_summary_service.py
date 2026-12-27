@@ -1,13 +1,18 @@
 import json
+import threading
 
 import pytest
 
+from tests.sqlite_fixtures import summary_database
 from traceml_ai.aggregator import summary_service
 from traceml_ai.aggregator.summary_service import FinalSummaryService
+from traceml_ai.aggregator.trace_aggregator import TraceMLAggregator
+from traceml_ai.runtime.settings import TraceMLSettings
 from traceml_ai.sdk.protocol import (
     get_final_summary_json_path,
     get_final_summary_request_path,
     get_final_summary_response_path,
+    get_step_summary_json_path,
     load_json_or_none,
 )
 from traceml_ai.utils.atomic_io import write_json_atomic
@@ -231,6 +236,34 @@ def test_step_request_writes_its_own_artifact(monkeypatch, tmp_path):
     }
     assert seen["expected_world_size"] == 4
     assert load_json_or_none(canonical) == {"schema_version": "final"}
+
+
+def test_step_report_expects_every_launched_rank(tmp_path):
+    """No rank has reported, so only the launch settings know the count."""
+    db_path = tmp_path / "telemetry.db"
+    with summary_database(db_path):
+        pass
+    aggregator = TraceMLAggregator(
+        logger=_Logger(),
+        stop_event=threading.Event(),
+        settings=TraceMLSettings(
+            mode="summary",
+            logs_dir=str(tmp_path),
+            session_id="run",
+            db_path=str(db_path),
+            expected_world_size=3,
+        ),
+    )
+    session_root = tmp_path / "run"
+    write_json_atomic(
+        get_final_summary_request_path(session_root),
+        {"request_id": "request-1", "through_step": 400},
+    )
+
+    aggregator._summary_service.poll()
+
+    report = load_json_or_none(get_step_summary_json_path(session_root, 400))
+    assert report["step_coverage"]["expected_ranks"] == 3
 
 
 def test_failed_step_request_reports_the_error(monkeypatch, tmp_path):
