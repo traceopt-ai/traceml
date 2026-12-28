@@ -35,8 +35,6 @@ BORDER = "rgba(17,24,39,0.10)"
 C_CPU = "#2563eb"
 C_GPU = ORANGE
 C_STEP_TIME = "#3569ed"
-# Trainer-process memory: purple, so its chart never reads as the CPU one.
-C_MEM = "#7c3aed"
 
 GPU_ICON = (
     "M2 5h20v13H2z M7 18v2h9v-2 M12.5 11.5a3 3 0 1 1-6 0 3 3 0 1 1 6 0 M17 9v5"
@@ -92,6 +90,7 @@ _HEADER_CSS = """
 body:has(#popup[aria-hidden="false"]) .tml-status{display:none;}
 .tml-resource-views .q-tab-panel{padding:0;}
 .tml-system-details{width:100%; padding:18px 20px; overflow:hidden;}
+.tml-system-details .q-tab-panel{display:block;}
 @media(max-width:440px){
   .tml-resource-tabs .q-tab{padding:0 7px;}
   .tml-resource-tabs .q-tab__label{font-size:var(--text-xs);}
@@ -295,10 +294,10 @@ _SYSTEM_CSS = """
 .tml-resource-view{width:100%; min-width:0; padding:2px;}
 .tml-resource-view>.tml-system-head{margin-top:0;}
 .tml-resource-view .tml-system-window{margin-left:auto;}
-.tml-gpu-card{display:flex; flex-direction:column; cursor:pointer; text-align:left; font:inherit; color:var(--ink);}
-.tml-gpu-card:hover{border-color:var(--trace);}
-.tml-gpu-card[aria-pressed="true"]{border-color:var(--trace); box-shadow:0 0 0 1px var(--trace);}
-.tml-gpu-card:focus-visible{outline:2px solid var(--trace); outline-offset:2px;}
+.tml-metric-card{display:flex; flex-direction:column; cursor:pointer; text-align:left; font:inherit; color:var(--ink);}
+.tml-metric-card:hover{border-color:var(--trace);}
+.tml-metric-card[aria-pressed="true"]{border-color:var(--trace); box-shadow:0 0 0 1px var(--trace);}
+.tml-metric-card:focus-visible{outline:2px solid var(--trace); outline-offset:2px;}
 .tml-reading .kval .cmeta{font-weight:400; letter-spacing:normal; margin-top:6px; line-height:1.3;}
 .tml-reading .kval:only-child{max-width:100%;}
 .tml-resource-view>.tml-system-grid+.tml-system-details{margin-top:18px;}
@@ -311,10 +310,10 @@ _SYSTEM_CSS = """
   .tml-host-charts{grid-template-columns:1fr; gap:12px;}
   .tml-host-charts .tml-host-value{font-size:13px;}
 }
-.tml-gpu-legend{display:flex; flex-wrap:wrap; justify-content:center; gap:6px 18px; color:#51637e; font-size:var(--text-sm);}
-.tml-gpu-legend:not(:empty){margin-top:12px;}
-.tml-gpu-legend span{display:flex; align-items:center; gap:6px;}
-.tml-gpu-legend span::before,.tml-device-summary tbody th::before{content:""; display:inline-block; background:var(--trace); width:9px; height:9px; border-radius:50%;}
+.tml-resource-legend{display:flex; flex-wrap:wrap; justify-content:center; gap:6px 18px; color:#51637e; font-size:var(--text-sm);}
+.tml-resource-legend:not(:empty){margin-top:12px;}
+.tml-resource-legend span{display:flex; align-items:center; gap:6px;}
+.tml-resource-legend span::before,.tml-device-summary tbody th::before{content:""; display:inline-block; background:var(--trace); width:9px; height:9px; border-radius:50%;}
 .tml-device-summary{margin-top:18px; overflow-x:auto; padding-bottom:6px;}
 .tml-device-summary table{width:100%; border-collapse:collapse; text-align:right; font-size:var(--text-base); font-variant-numeric:tabular-nums;}
 .tml-device-summary caption{text-align:left; padding:16px 20px 14px;}
@@ -324,8 +323,12 @@ _SYSTEM_CSS = """
 .tml-device-summary th:first-child{text-align:left; padding-left:20px;}
 .tml-device-summary :is(th,td):last-child{padding-right:20px;}
 .tml-device-summary tbody th::before{margin-right:7px;}
+.tml-device-summary small{color:#60728f; font-size:var(--text-sm);}
+.tml-device-summary tbody th small{display:block; font-weight:400;}
+.tml-device-summary tr.tml-stale{color:var(--muted);}
 .tml-device-summary tbody tr:hover{background:#f6f9fd;}
 @media(max-width:680px){
+  .tml-device-summary small{display:block; font-size:11px;}
   .tml-device-summary th span{display:none;}
   .tml-device-summary :is(th,td){padding:10px 4px; font-size:var(--text-xs);}
   .tml-device-summary th{white-space:normal; line-height:1.25;}
@@ -406,18 +409,6 @@ body{{
 /* Allow a break before the unit but keep totals such as "/ 141 GiB" together. */
 .kunit{{display:inline-block; font-size:var(--text-sm); letter-spacing:normal; white-space:nowrap; color:var(--muted); font-weight:500; margin-left:2px;}}
 .ksub{{font-family:var(--sans); font-size:var(--text-xs); color:var(--muted); margin-top:2px; min-height:13px;}}
-/* Trainer process rows and collapsible headers */
-.tml-gpus{{width:100%; border-collapse:collapse; font-family:var(--sans); font-size:var(--text-sm); color:var(--ink); font-variant-numeric:tabular-nums;}}
-.tml-gpus th{{font-size:var(--text-xs); font-weight:500; text-transform:uppercase; color:var(--muted); text-align:left; padding:5px;}}
-.tml-gpus td{{padding:5px; border-top:1px solid rgba(17,24,39,0.07); white-space:nowrap;}}
-/* A rank that stopped reporting: kept in the table, dimmed, never coloured as a verdict. */
-.tml-gpus tr.tml-stale td{{color:var(--muted); opacity:.72;}}
-.tml-exp-title{{font-family:var(--sans); font-size:var(--text-sm); font-weight:600; color:var(--ink);}}
-.tml-exp-hint{{flex:1; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}}
-.tml-exp-hint::after{{content:"click to open";}}
-.tml-exp [aria-expanded="true"] .tml-exp-hint::after{{content:"click to close";}}
-.tml-exp .q-item{{padding:4px 2px; min-height:0;}}
-.tml-exp .q-expansion-item__content{{padding:0 0 4px;}}
 </style>
 """
 

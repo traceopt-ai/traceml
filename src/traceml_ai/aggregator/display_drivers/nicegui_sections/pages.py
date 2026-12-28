@@ -120,7 +120,7 @@ def define_pages(cls):
     def main_page():
         ui.add_head_html(theme.head_html())
         ui.add_body_html("""<script type="module">
-            window.traceMLNavigation = Vue.reactive({view: 'Overview', resource: 'GPUs'})
+            window.traceMLNavigation = Vue.reactive({view: 'Overview', resource: 'GPUs', trainerMetric: 'cpu'})
             </script>""")
         strip = build_context_section(
             identity,

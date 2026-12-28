@@ -17,10 +17,9 @@ and cannot be answered by accident.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Optional, Tuple
+from typing import NamedTuple, Optional, Tuple
 
 from traceml_ai.renderers.shared.freshness import FreshnessState
-from traceml_ai.renderers.shared.run_series import SeriesMode
 
 
 @dataclass(frozen=True)
@@ -63,6 +62,16 @@ class TrainerMetrics:
     gpu_reserved_peak_bytes: Optional[float] = None
 
 
+class TrainerSample(NamedTuple):
+    """One trainer observation on the rank's own clock, before aggregation."""
+
+    timestamp: Optional[float]
+    cpu_percent: Optional[float]
+    ram_bytes: Optional[float]
+    allocated_bytes: Optional[float]
+    reserved_bytes: Optional[float]
+
+
 @dataclass(frozen=True)
 class RankSnapshot:
     """One rank's own state, on its own clock.
@@ -74,18 +83,14 @@ class RankSnapshot:
     """
 
     global_rank: int
-    node_rank: Optional[int] = None
-    gpu_index: Optional[int] = None
 
     metrics: TrainerMetrics = field(default_factory=TrainerMetrics)
     ram_total_bytes: Optional[float] = None
-
-    # The imbalance trigger uses sustained reservations, not transient peaks.
-    gpu_reserved_p50_bytes: Optional[float] = None
     gpu_total_bytes: Optional[float] = None
 
     age_s: Optional[float] = None
     freshness: FreshnessState = "unknown"
+    samples: Tuple[TrainerSample, ...] = ()
 
     @property
     def gpu_reported(self) -> bool:
@@ -112,11 +117,6 @@ class RankCoverage:
     stale: int = 0
     unknown: int = 0
 
-    @property
-    def excluding_stale(self) -> bool:
-        """Whether aggregates were computed over a subset of the ranks."""
-        return self.live > 0 and self.stale > 0
-
 
 @dataclass(frozen=True)
 class MetricRollup:
@@ -140,41 +140,6 @@ class ChartTrace:
     label: str
     timestamps: Tuple[Optional[float], ...]
     values: Tuple[float, ...]
-
-
-@dataclass(frozen=True)
-class RankTrace:
-    """One rank's own line, over the window or over the whole run."""
-
-    global_rank: int
-    timestamps: Tuple[float, ...] = ()
-    values: Tuple[float, ...] = ()
-    peaks: Tuple[float, ...] = ()
-
-
-@dataclass(frozen=True)
-class RankChart:
-    """A per-rank chart, and which history it is made of.
-
-    ``mode`` is stated, never inferred. The previous payload carried a
-    window series and a whole-run series in two differently named fields
-    and left the view to work out which one to draw from whichever
-    happened to be non-empty, which is a rule no reader can see.
-    """
-
-    mode: SeriesMode = "recent"
-    window_s: Optional[float] = None
-    span_s: Optional[float] = None
-    traces: Tuple[RankTrace, ...] = ()
-    # Every rank added together, on the union of their sample times. The
-    # per-rank lines answer "which rank", the total answers "how much of
-    # the host is this job using", and neither can be read off the other
-    # when ranks sample on their own clocks.
-    total: Optional[RankTrace] = None
-
-    @property
-    def is_retained(self) -> bool:
-        return self.mode == "retained"
 
 
 @dataclass(frozen=True)
@@ -206,12 +171,6 @@ class ProcessDashboardPayload:
     coverage: RankCoverage = field(default_factory=RankCoverage)
 
     metrics: TrainerMetrics = field(default_factory=TrainerMetrics)
-    cpu_highlight_rank: Optional[int] = None
-    ram_highlight_rank: Optional[int] = None
-    reserved_imbalance_percent: Optional[float] = None
-    cpu_capacity_chart: Optional[RankChart] = None
-    rss_chart: Optional[RankChart] = None
-    rows_open: bool = False
 
     @property
     def has_data(self) -> bool:
@@ -244,9 +203,8 @@ __all__ = [
     "MetricRollup",
     "ProcessDashboardPayload",
     "ProcessHistoryEntry",
-    "RankChart",
     "RankCoverage",
     "RankSnapshot",
-    "RankTrace",
     "TrainerMetrics",
+    "TrainerSample",
 ]

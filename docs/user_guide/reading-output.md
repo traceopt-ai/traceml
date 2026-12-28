@@ -206,9 +206,9 @@ and process details. The run header stays visible on both tabs.
 
 If the dashboard disconnects, keep the page open. You can still switch
 between Overview, Resources and each resource tab to see the last readings
-the browser received. You can also expand Trainer process history and rank
-details. Reloading the page, changing the GPU chart or selecting a different
-rank requires a connection.
+the browser received. You can also switch Trainer process charts and read the
+rank summary. Reloading the page, changing the GPU chart or selecting a
+different rank requires a connection.
 
 Multi-node runs default to summary mode. Use telemetry mode to export
 measurements without local analysis.
@@ -254,15 +254,20 @@ at their local clock times. On CPU-only hosts, **Resources** opens on
 **Host system** and hides **GPUs**.
 
 **Trainer process** summarizes the last 60 seconds of process samples.
-CPU usage is the average share of host CPU per rank, with equal weight
-for each reporting rank. Process RAM, CUDA allocated and CUDA reserved
+**Host CPU share** is the average share of host CPU per rank, with equal
+weight for each reporting rank. Process RAM, CUDA allocated and CUDA reserved
 each show the highest sampled value across ranks. These peaks can occur
 on different ranks or at different times. CPU-only runs omit the CUDA cards.
 
-**Rank details** shows the same metrics per rank. Its reserved-memory
-imbalance check uses each rank’s median reservation to limit the effect
-of brief spikes. CPU and RAM history can span a longer period, shown above
-the charts. Trainer measurements exclude separate DataLoader worker processes.
+Select a **Trainer process** card to plot its samples over the same 60 seconds.
+The chart opens on **Host CPU share** and plots one line per rank at the
+sample times. Trainer measurements exclude separate DataLoader worker processes.
+
+With multiple ranks, **Rank summary** shows each rank’s average share of host
+CPU and peak memory over the same 60 seconds. Memory values include the
+host or device capacity when available. Rank colors match the chart.
+The table stays the same when you switch metrics. Stale ranks remain
+visible but are excluded from the cards while other ranks are reporting.
 
 `traceml watch` provides system and process visibility without training-step
 measurements or a performance verdict. To diagnose step timing, use `run`
