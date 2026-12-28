@@ -110,7 +110,7 @@ def trainer_chart_options(
         traces,
         window_s=RECENT_WINDOW_S,
         unit="%" if key == "cpu" else " GiB",
-        digits=1 if key == "cpu" else 2,
+        digits=1 if key == "cpu" else 3,
         min_span=10.0 if key == "cpu" else 0.01,
     )
 
