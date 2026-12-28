@@ -249,10 +249,16 @@ def test_a_payload_of_the_wrong_type_is_ignored(panel):
 
 def test_trainer_metrics_share_a_clock_and_stable_rank_colors(panel):
     process_section.update_process_section(panel, _payload())
+    metric = "window.traceMLNavigation.trainerMetric"
     for key, value in (("cpu", 25), ("rss", 2), ("alloc", 4), ("reserved", 6)):
         card = panel["tile_els"][key]
         assert card.tag == "button"
-        assert "trainerMetric" in card.props[":aria-pressed"]
+        assert card.props[":aria-pressed"] == f"{metric} === '{key}'"
+        assert any(
+            event.type == "click"
+            and f"{metric} = '{key}'" in (event.js_handler or "")
+            for event in card._event_listeners.values()
+        )
         options = panel[f"{key}_chart"].options
         assert options["xAxis"]["min"] == -60
         first, second = options["series"]
@@ -334,16 +340,24 @@ def test_rank_summary_matches_chart_colors_and_shows_each_ranks_peaks(panel):
     process_section.update_process_section(
         panel, replace(data, ranks=(data.ranks[0], other))
     )
-    table = panel["rank_summary"].content
-    assert (
-        "Rank summary" in table and "Avg CPU" in table and "Peak RAM" in table
-    )
+    table = re.sub(r"</?(span|small)>", "", panel["rank_summary"].content)
+    assert "Rank summary" in table
     for line in panel["cpu_chart"].options["series"]:
         assert f'--trace:{line["lineStyle"]["color"]}' in table
-    text = re.sub("<[^>]+>", "", table)
-    assert "Rank 1" in text and "Rank 3" in text
-    assert "25.0%" in text and "2.0 / 64.0 GiB" in text
-    assert "20.0 / 24.0 GiB" in text and "23.5 / 24.0 GiB" in text
+    assert "Rank 1" in table and "Rank 3" in table
+    assert re.findall(r'<th scope="col">(.*?)</th>', table) == [
+        "Rank",
+        "Avg CPU",
+        "Peak RAM",
+        "Peak CUDA allocated",
+        "Peak CUDA reserved",
+    ]
+    assert re.findall(r"<td>(.*?)</td>", table)[-4:] == [
+        "25.0%",
+        "2.0 / 64.0 GiB",
+        "20.0 / 24.0 GiB",
+        "23.5 / 24.0 GiB",
+    ]
 
 
 def test_summary_keeps_stale_ranks_and_distinguishes_zero_from_missing(panel):

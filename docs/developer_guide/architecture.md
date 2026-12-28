@@ -41,8 +41,8 @@ averages the reporting devices at each timestamp, then averages those
 points. CPU usage averages the host samples. GPU memory takes the largest
 device reading at each timestamp. Both GPU memory and host RAM show the
 peak of their series, with capacity from the same sample and device.
-Missing readings leave gaps and measured zeros count. The detail charts
-and CLI keep their own windows.
+Missing readings leave gaps and measured zeros count. Resource charts use
+the same 60-second window as their cards. The CLI keeps its own windows.
 
 To keep small changes in proportion, the overview sparklines use a soft
 minimum vertical range of 5 percentage points for utilization and 2% of

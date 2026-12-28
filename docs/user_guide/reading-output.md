@@ -254,13 +254,13 @@ at their local clock times. On CPU-only hosts, **Resources** opens on
 **Host system** and hides **GPUs**.
 
 **Trainer process** summarizes the last 60 seconds of process samples.
-CPU usage is the average share of host CPU per rank, with equal weight
-for each reporting rank. Process RAM, CUDA allocated and CUDA reserved
+**Host CPU share** is the average share of host CPU per rank, with equal
+weight for each reporting rank. Process RAM, CUDA allocated and CUDA reserved
 each show the highest sampled value across ranks. These peaks can occur
 on different ranks or at different times. CPU-only runs omit the CUDA cards.
 
 Select a **Trainer process** card to plot its samples over the same 60 seconds.
-The chart opens on CPU usage and shows one line per rank at the recorded
+The chart opens on **Host CPU share** and plots one line per rank at the
 sample times. Trainer measurements exclude separate DataLoader worker processes.
 
 With multiple ranks, **Rank summary** shows each rank’s average share of host

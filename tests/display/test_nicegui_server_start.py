@@ -203,6 +203,7 @@ def test_real_server_binds_and_serves_http(tmp_path: Path) -> None:
     # The page the server assembled carries every section, once each.
     page = page_path.read_text(encoding="utf-8")
     assert _section_titles(page) == _SECTION_TITLES, detail
+    assert "trainerMetric: 'cpu'" in page
 
 
 # ---------------------------------------------------------------------------

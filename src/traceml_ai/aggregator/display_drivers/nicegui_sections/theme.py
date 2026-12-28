@@ -35,8 +35,6 @@ BORDER = "rgba(17,24,39,0.10)"
 C_CPU = "#2563eb"
 C_GPU = ORANGE
 C_STEP_TIME = "#3569ed"
-# Trainer-process memory: purple, so its chart never reads as the CPU one.
-C_MEM = "#7c3aed"
 
 GPU_ICON = (
     "M2 5h20v13H2z M7 18v2h9v-2 M12.5 11.5a3 3 0 1 1-6 0 3 3 0 1 1 6 0 M17 9v5"
