@@ -217,6 +217,11 @@ class ProcessDashboardComputer:
         *,
         clock: RankClock,
     ) -> RankSnapshot:
+        # A worker can restart and reset its sequence counter within the window.
+        rows = sorted(
+            rows, key=lambda r: _optional_int(r["timestamp_unix_ns"]) or 0
+        )
+
         # Teardown can clear CUDA fields. Keep the last known device, leaving
         # gaps in the timeline wherever a sample has no usable reading.
         newest_gpu = None

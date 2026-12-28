@@ -215,6 +215,19 @@ def test_timelines_use_the_same_recent_samples_as_the_cards(process_db):
         assert rank.metrics == _rank_metrics(rank.samples)
 
 
+def test_trainer_timeline_stays_in_time_order_after_rank_restart(process_db):
+    for seq, ts in ((3, 100), (4, 102), (1, 104), (2, 106)):
+        process_db.sample(rank=0, seq=seq, ts=ts, ram=seq * GB)
+
+    samples = payload(process_db).ranks[0].samples
+    assert [(s.timestamp, s.ram_bytes) for s in samples] == [
+        (100, 3 * GB),
+        (102, 4 * GB),
+        (104, GB),
+        (106, 2 * GB),
+    ]
+
+
 # --- the older payload keeps working -------------------------------------
 def test_the_fields_the_card_already_reads_are_unchanged(process_db):
     """PR 4 changes the card; this PR must not."""
