@@ -13,6 +13,10 @@ from traceml_ai.reporting.compare.io import (
     load_summary_json,
     write_compare_artifacts,
 )
+from traceml_ai.reporting.compare.markdown import (
+    build_compare_markdown,
+    write_compare_markdown_artifact,
+)
 from traceml_ai.reporting.compare.policy import build_step_time_ci_policy
 from traceml_ai.reporting.compare.render import build_compare_text
 
@@ -53,6 +57,7 @@ def compare_summaries(
     -----------------
     - `<output_base>.json`
     - `<output_base>.txt`
+    - `<output_base>.md`
     """
     lhs_payload = load_summary_json(lhs_path)
     rhs_payload = load_summary_json(rhs_path)
@@ -71,21 +76,28 @@ def compare_summaries(
             threshold=max_step_time_regression_pct,
         )
     compare_payload["text"] = build_compare_text(compare_payload)
+    compare_markdown = build_compare_markdown(compare_payload)
 
     output_base = default_output_base(lhs_path, rhs_path, output=output)
     json_path, txt_path = write_compare_artifacts(
         output_base=output_base,
         payload=compare_payload,
     )
+    markdown_path = write_compare_markdown_artifact(
+        output_base=output_base,
+        markdown=compare_markdown,
+    )
 
     compare_payload.setdefault("artifacts", {})
     compare_payload["artifacts"]["base"] = str(output_base)
     compare_payload["artifacts"]["json"] = str(json_path)
     compare_payload["artifacts"]["txt"] = str(txt_path)
+    compare_payload["artifacts"]["markdown"] = str(markdown_path)
 
     if print_to_stdout:
         print(compare_payload["text"])
         print(f"[TraceML] Compare JSON: {json_path}")
         print(f"[TraceML] Compare TXT:  {txt_path}")
+        print(f"[TraceML] Compare MD:   {markdown_path}")
 
     return compare_payload
