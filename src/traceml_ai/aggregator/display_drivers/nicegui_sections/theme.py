@@ -92,6 +92,7 @@ _HEADER_CSS = """
 body:has(#popup[aria-hidden="false"]) .tml-status{display:none;}
 .tml-resource-views .q-tab-panel{padding:0;}
 .tml-system-details{width:100%; padding:18px 20px; overflow:hidden;}
+.tml-system-details .q-tab-panel{display:block;}
 @media(max-width:440px){
   .tml-resource-tabs .q-tab{padding:0 7px;}
   .tml-resource-tabs .q-tab__label{font-size:var(--text-xs);}
