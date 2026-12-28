@@ -10,7 +10,6 @@ from traceml_ai.step_time.model import StepTimeMetric
 from ..trends import (
     DEFAULT_TREND_CONFIG,
     TrendConfig,
-    compute_trend_pct,
     format_trend_pct,
 )
 
@@ -37,14 +36,14 @@ def _safe_metric_trend_pct(
     single_rank: bool,
     cfg: StepTrendHeuristicConfig,
 ) -> Optional[float]:
-    """Safely compute trend percentage for one metric."""
+    """Safely read the cached trend percentage for one metric."""
     try:
         if metric is None or metric.series is None:
             return None
-        series = metric.series.worst if single_rank else metric.series.median
-        if not series:
+        evidence = metric.trend_pct_worst if single_rank else metric.trend_pct
+        if evidence is None:
             return None
-        return compute_trend_pct(series, config=cfg.trend)
+        return evidence
     except Exception:
         return None
 

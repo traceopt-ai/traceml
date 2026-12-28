@@ -203,6 +203,8 @@ class StepTimeMetric:
     skew_pct: Optional[float]
     representative_rank: Optional[int] = None
     representative_total: Optional[float] = None
+    trend_pct: Optional[float] = None
+    trend_pct_worst: Optional[float] = None
 
 
 @dataclass(frozen=True)

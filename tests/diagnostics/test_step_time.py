@@ -12,7 +12,6 @@ from typing import Literal
 import pytest
 
 from traceml_ai.diagnostics.step_time.api import (
-    DEFAULT_THRESHOLDS,
     StepDiagnosis,
     diagnose_step_time_window,
 )
@@ -27,8 +26,15 @@ from traceml_ai.diagnostics.step_time.rules import (
     RankStragglerRule,
     ResidualHeavyRule,
 )
-from traceml_ai.diagnostics.step_time.trend import build_step_trend_note
-from traceml_ai.renderers.step_time.renderer import format_cli_diagnosis
+from traceml_ai.diagnostics.step_time.trend import (
+    DEFAULT_STEP_TREND_HEURISTICS,
+    build_step_trend_note,
+    _safe_metric_trend_pct,
+)
+from traceml_ai.renderers.step_time.renderer import (
+    _metric_trend_label,
+    format_cli_diagnosis,
+)
 from traceml_ai.step_time.model import (
     StepTimeSeries,
     StepTimeValues,
@@ -49,7 +55,6 @@ from tests.step_time.factories import (
     time_metric as _time_metric,
     timing_row as _timing_row,
     window_from_events,
-    window_from_rank_averages,
 )
 
 
@@ -1341,3 +1346,90 @@ def test_largest_compute_phase_uses_one_eligible_rank_cohort() -> None:
     )
 
     assert context.largest_compute == "Backward"
+
+
+def _rising_input_wait_events(steps: int) -> dict[int, dict]:
+    per_step: dict[int, dict] = {}
+    for step in range(steps):
+        input_wait = 10.0 + step * (80.0 / float(max(1, steps - 1)))
+        per_step[step] = {
+            "_traceml_internal:dataloader_next": _event_stats(
+                gpu_ms=input_wait
+            ),
+            "_traceml_internal:h2d_time": _event_stats(gpu_ms=0.0),
+            "_traceml_internal:forward_time": _event_stats(gpu_ms=20.0),
+            "_traceml_internal:backward_time": _event_stats(gpu_ms=30.0),
+            "_traceml_internal:optimizer_step": _event_stats(gpu_ms=10.0),
+            "_traceml_internal:step_time": _event_stats(gpu_ms=60.0),
+        }
+    return per_step
+
+
+def test_analyzer_precomputes_trend_evidence_once_per_series() -> None:
+    steps = 240
+    window = window_from_events(
+        {0: _rising_input_wait_events(steps)}, max_rows=steps
+    )
+    by_key = {metric.metric: metric for metric in window.metrics}
+    step_metric = by_key["step_time"]
+    assert step_metric.series is not None
+    # Evidence is computed once per series during analysis.
+    assert step_metric.trend_pct is not None
+    assert step_metric.trend_pct_worst is not None
+    assert step_metric.trend_pct_worst > 0.0
+
+
+@pytest.mark.parametrize("steps", [99, 100])
+def test_diagnosis_trend_note_unavailable_below_trend_window(
+    steps: int,
+) -> None:
+    result = _diagnose_summary_events(
+        {0: _rising_input_wait_events(steps)}, max_rows=steps
+    )
+    assert result.primary.kind == "INPUT_BOUND"
+    # Heuristic gate (min_steps=100) and/or trend min_points (200) withhold it.
+    assert result.primary.note is None
+
+
+def test_diagnosis_trend_note_available_at_240_steps() -> None:
+    result = _diagnose_summary_events(
+        {0: _rising_input_wait_events(240)}, max_rows=240
+    )
+    assert result.primary.kind == "INPUT_BOUND"
+    assert result.primary.note is not None
+    assert result.primary.note.startswith("Trend: input wait is ")
+
+
+def test_diagnosis_and_terminal_reuse_cached_trend_evidence() -> None:
+    series = [50.0] * 240  # flat: recomputed pct would be 0.0
+    metric = _time_metric("step_time", median=50.0, worst=50.0, steps=240)
+    metric = replace(
+        metric,
+        series=StepTimeSeries(median=series, worst=series),
+        trend_pct=0.10,
+        trend_pct_worst=0.10,
+    )
+
+    cfg = DEFAULT_STEP_TREND_HEURISTICS
+    # Diagnosis reads the cached 10%, not a recomputed 0.0 from the series.
+    assert _safe_metric_trend_pct(metric, single_rank=False, cfg=cfg) == 0.10
+    note = build_step_trend_note(
+        diagnosis_kind="COMPUTE_BOUND",
+        steps_used=240,
+        single_rank=False,
+        step_metric=metric,
+        residual_metric=None,
+        input_wait_metric=None,
+        residual_share=None,
+        input_bound_share=None,
+        residual_warn_threshold=0.1,
+        input_warn_threshold=0.1,
+    )
+    assert note is not None
+    assert "worsening" in note
+    assert "10.0%" in note
+
+    # Terminal reads the same cached evidence and formats it.
+    label = _metric_trend_label(metric, single_rank=False)
+    assert "↑" in label
+    assert "10.0%" in label

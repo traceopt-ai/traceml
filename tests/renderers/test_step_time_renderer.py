@@ -11,10 +11,15 @@ from tests.step_time.factories import (
 )
 from traceml_ai.renderers.step_time.renderer import (
     StepTimeRenderer,
+    _metric_trend_label,
     _table_metrics,
 )
 from traceml_ai.renderers.utils import fmt_time_run
-from traceml_ai.step_time.model import StepTimeMetric, StepTimeWindow
+from traceml_ai.step_time.model import (
+    StepTimeMetric,
+    StepTimeSeries,
+    StepTimeWindow,
+)
 from traceml_ai.step_time.pipeline import LiveStepTimeResult
 
 
@@ -309,3 +314,34 @@ def test_fmt_time_run_moves_to_next_unit_after_rounding(
     ms: float, expected: str
 ) -> None:
     assert fmt_time_run(ms) == expected
+
+
+def test_metric_trend_label_uses_cached_evidence_not_series_recompute() -> (
+    None
+):
+    series = [50.0] * 240  # flat: recomputed pct would be 0.0
+    metric = StepTimeMetric(
+        metric="step_time",
+        series=StepTimeSeries(median=series, worst=series),
+        median_total=50.0,
+        worst_total=50.0,
+        worst_rank=0,
+        skew_pct=0.0,
+        trend_pct=0.10,
+        trend_pct_worst=0.10,
+    )
+    # Terminal formats the cached 10%, not a recomputed 0.0 from the series.
+    assert _metric_trend_label(metric, single_rank=False) == "↑ +10.0%"
+    assert _metric_trend_label(metric, single_rank=True) == "↑ +10.0%"
+
+
+def test_metric_trend_label_missing_series_returns_dash() -> None:
+    metric = StepTimeMetric(
+        metric="step_time",
+        series=None,
+        median_total=50.0,
+        worst_total=50.0,
+        worst_rank=0,
+        skew_pct=0.0,
+    )
+    assert _metric_trend_label(metric, single_rank=False) == "—"
