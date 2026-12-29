@@ -180,6 +180,52 @@ def test_lightning_forward_hooks_stop_at_direct_children(monkeypatch):
     assert module._forward_hooks and module._forward_pre_hooks
     assert module.branch._forward_hooks and module.branch._forward_pre_hooks
     assert not module.branch.leaf._forward_hooks
+
+
+def test_lightning_deepcopy_uses_copied_module_and_releases_references(
+    monkeypatch,
+):
+    import copy
+    import gc
+    import weakref
+
+    _enable_callback_without_lightning(monkeypatch)
+    seen = []
+
+    class FakeModule(nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.linear = nn.Linear(2, 1)
+
+        def forward(self, x):
+            return self.linear(x)
+
+        def training_step(self, x):
+            seen.append(self)
+            return self(x).sum()
+
+    trainer = SimpleNamespace(training=True, strategy=None)
+    module = FakeModule()
+    callback = lightning_integration.TraceMLCallback()
+    try:
+        callback.setup(trainer, module, stage="fit")
+        copied = copy.deepcopy(module)
+        copied_ref = weakref.ref(copied)
+
+        x = nn.Parameter(module.linear.weight.detach().clone())
+        loss = copied.training_step(x)
+        loss.backward()
+
+        assert seen == [copied]
+        assert copied.linear.weight.grad is not None
+        assert module.linear.weight.grad is None
+        assert copied not in callback._forward.active_calls
+
+        del loss, copied
+        gc.collect()
+        assert copied_ref() is None
+    finally:
+        callback.teardown(trainer, module, stage="fit")
     assert not module.branch.leaf._forward_pre_hooks
 
     callback.teardown(trainer, module)

@@ -1,10 +1,48 @@
 """Forward observation owned by the Lightning callback."""
 
+import copy
 import functools
+import types
+import weakref
 
 from traceml_ai.instrumentation.step_events import TimeScope
 
 _MISSING = object()
+
+
+class _TrainingStepWrapper:
+    """Wrap ``pl_module.training_step`` without retaining it across copies."""
+
+    def __init__(self, observer, original, module_ref):
+        self._observer = observer
+        self._original = original
+        self._module_ref = module_ref
+        functools.update_wrapper(self, original)
+
+    def __call__(self, *args, **kwargs):
+        previous = self._observer.training_step_active
+        self._observer.training_step_active = True
+        try:
+            return self._original(*args, **kwargs)
+        finally:
+            self._observer.training_step_active = previous
+
+    def __deepcopy__(self, memo):
+        original_module = self._module_ref()
+        copied_module = (
+            memo.get(id(original_module))
+            if original_module is not None
+            else None
+        )
+        if (
+            copied_module is not None
+            and isinstance(self._original, types.MethodType)
+            and self._original.__self__ is original_module
+        ):
+            return self._original.__func__.__get__(
+                copied_module, type(copied_module)
+            )
+        return copy.deepcopy(self._original, memo)
 
 
 class ForwardObserver:
@@ -16,7 +54,7 @@ class ForwardObserver:
         self.on_error = on_error
         self.region = region
         self.handles = []
-        self.active_calls = {}
+        self.active_calls = weakref.WeakKeyDictionary()
         self.depth = 0
         self.training_step_active = False
         self.training_module = None
@@ -63,6 +101,8 @@ class ForwardObserver:
             if not calls:
                 return
             enabled, ctx = calls.pop()
+            if not calls:
+                self.active_calls.pop(module, None)
             try:
                 if ctx is not None:
                     ctx.__exit__(None, None, None)
@@ -72,14 +112,9 @@ class ForwardObserver:
                 if enabled:
                     self.depth -= 1
 
-        @functools.wraps(original)
-        def training_step(*args, **kwargs):
-            previous = self.training_step_active
-            self.training_step_active = True
-            try:
-                return original(*args, **kwargs)
-            finally:
-                self.training_step_active = previous
+        training_step = _TrainingStepWrapper(
+            self, original, weakref.ref(pl_module)
+        )
 
         try:
             for module in dict.fromkeys((target, *target.children())):
