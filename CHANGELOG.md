@@ -12,10 +12,24 @@ which carry the full historical notes for versions predating this file.
   used to be added to the next step, so these times can now be lower for
   scripts that trace only some updates. An `optimizer.step()` placed after the
   `trace_step` block is no longer timed, and Compute is then unavailable.
+- `traceml.wrap_h2d()` now times only transfers made inside `trace_step`.
+  Transfers between steps, such as in an evaluation loop, used to pile up
+  and count toward the next step, so `h2d_ms` can now be lower. A script
+  that moves every batch before the step no longer reports `h2d_ms`; move
+  the batch inside the step to time it.
 
 - Host-to-device timing now records transfers that name the GPU by its
   ordinal, such as `batch.to(rank)` or `batch.to(device=0)`. These calls
   were not timed before, so `h2d_ms` can now be higher for such scripts.
+- A `LightningModule` deep-copied during `fit` now runs its own
+  `training_step`. The forward observer keeps no reference to modules after
+  their forward call. A copy that outlives the fit no longer keeps the
+  original module and its trainer in memory.
+- DataLoader loops that run after a Lightning `fit`, `validate`, `test` or
+  `predict` (for example plain inference) no longer pile up timing events that
+  are never published. Once `TraceMLCallback` has run, fetches on that thread
+  are timed only during Lightning training, also in a later manual
+  `trace_step` loop.
 
 - Live Step Time now shares the final report's one-step startup policy.
   Startup step IDs are excluded after rank alignment, before calculating

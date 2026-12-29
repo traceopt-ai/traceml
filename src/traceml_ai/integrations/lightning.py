@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING, Any
 
 from traceml_ai.instrumentation.patches.dataloader_patch import (
     dataloader_timing_scope,
+    require_dataloader_timing_scope,
 )
 from traceml_ai.instrumentation.patches.h2d_auto_timer_patch import (
     h2d_auto_timer,
@@ -260,7 +261,6 @@ class TraceMLCallback(_CallbackBase):
         self._batch_to_device_strategy = None
         self._original_batch_to_device = None
         self._forward = ForwardObserver(
-            self,
             disabled=_traceml_disabled,
             on_error=_log_lightning_error,
             region=timed_region,
@@ -316,7 +316,12 @@ class TraceMLCallback(_CallbackBase):
         self._traceml_step_ctx = ctx
 
     def _enter_dataloader_timing_scope(self, trainer) -> None:
-        """Record DataLoader fetches only while Lightning is training."""
+        """
+        Record DataLoader fetches only while Lightning is training.
+
+        After teardown no step completes, so fetches outside a timing scope
+        would stay pending forever. This thread therefore records none.
+        """
         if self._dataloader_timing_scope is not None:
             return
         try:
@@ -327,6 +332,7 @@ class TraceMLCallback(_CallbackBase):
         except Exception as e:
             _log_lightning_error("DataLoader timing scope enter failed", e)
             return
+        require_dataloader_timing_scope()
         self._dataloader_timing_scope = scope
 
     def _exit_dataloader_timing_scope(self) -> None:
@@ -358,7 +364,7 @@ class TraceMLCallback(_CallbackBase):
         # Attach after EMA copies and checkpoint restoration are complete.
         try:
             self._forward.install(
-                trainer, pl_module, self._forward_target(pl_module)
+                self, trainer, pl_module, self._forward_target(pl_module)
             )
         except Exception as e:
             _log_lightning_error("forward timing unavailable", e)

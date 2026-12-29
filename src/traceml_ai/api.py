@@ -262,7 +262,9 @@ def wrap_h2d(obj: Any) -> Any:
     Notes
     -----
     Use this after initialization in manual mode, or in selective mode with
-    automatic H2D timing disabled.
+    automatic H2D timing disabled. Call ``.to(...)`` inside
+    ``trace_step(...)``; a transfer outside a traced step still runs but is
+    not timed.
     """
     from traceml_ai.sdk import wrap_h2d as _wrap_h2d
 

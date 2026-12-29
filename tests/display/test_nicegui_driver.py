@@ -226,7 +226,13 @@ def test_shared_header_and_resource_tabs(
 
     # Each tab strip shares a browser-side selection with its own panels.
     main, resources = (e for e in page.descendants() if e.tag == "q-tabs")
-    views, details = (e for e in page.descendants() if e.tag == "q-tab-panels")
+    views, details, trainer = (
+        e for e in page.descendants() if e.tag == "q-tab-panels"
+    )
+    assert (
+        trainer.props[":model-value"]
+        == "window.traceMLNavigation.trainerMetric"
+    )
     assert main.props[":model-value"] == views.props[":model-value"]
     assert resources.props[":model-value"] == details.props[":model-value"]
     assert main.props[":model-value"] != resources.props[":model-value"]
@@ -239,7 +245,7 @@ def test_shared_header_and_resource_tabs(
     assert _tab_name(system["device_summary"]) == "GPUs"
     assert _tab_name(system["cpu_chart"]) == "Host system"
     assert _tab_name(system["ram_chart"]) == "Host system"
-    assert _tab_name(process["title"]) == "Trainer process"
+    assert _tab_name(process["grid"]) == "Trainer process"
 
     if profile == "watch":
         assert set(subscribed) == {

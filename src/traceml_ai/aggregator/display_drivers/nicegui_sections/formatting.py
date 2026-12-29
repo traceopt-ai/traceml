@@ -82,28 +82,10 @@ def format_age(seconds: Any) -> str:
     return f"{value / 3600.0:.1f} h"
 
 
-def format_percent(value: Optional[float], fmt: str = "{:.0f}") -> str:
-    """A percentage, with a floor so a real small share is not lost.
-
-    A reserved-memory spread of 0.4% is a genuine reading. Rounded to a
-    whole percent it prints "0", which reads as balanced.
-    """
-    if value is None:
-        return NA
-    try:
-        number = float(value)
-    except (TypeError, ValueError):
-        return NA
-    if 0 < number < 1:
-        return "<1"
-    return fmt.format(number)
-
-
 __all__ = [
     "NA",
     "format_age",
     "format_gb_pair",
-    "format_percent",
     "format_elapsed",
     "gb",
     "num",
