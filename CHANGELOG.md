@@ -7,6 +7,11 @@ which carry the full historical notes for versions predating this file.
 
 ## [Unreleased]
 
+- Backward and optimizer timing now records only the calls made inside a
+  traced step. Optimizer steps and `wrap_backward` calls between traced steps
+  used to be added to the next step, so these times can now be lower for
+  scripts that trace only some updates. An `optimizer.step()` placed after the
+  `trace_step` block is no longer timed, and Compute is then unavailable.
 - `traceml.wrap_h2d()` now times only transfers made inside `trace_step`.
   Transfers between steps, such as in an evaluation loop, used to pile up
   and count toward the next step, so `h2d_ms` can now be lower. A script

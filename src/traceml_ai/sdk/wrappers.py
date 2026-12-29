@@ -25,7 +25,7 @@ from traceml_ai.sdk.instrumentation_policy import (
     manual_wrapper_disabled,
     require_manual_wrapper_allowed,
 )
-from traceml_ai.utils.timing import timed_region
+from traceml_ai.utils.timing import in_active_step_region, timed_region
 
 
 def _is_torch_dataloader_iterator(obj: Any) -> bool:
@@ -96,6 +96,11 @@ class _WrappedBackwardHandle:
         self._loss = loss
 
     def backward(self, *args: Any, **kwargs: Any) -> Any:
+        if not in_active_step_region() or not manual_instrumentation_active(
+            "backward"
+        ):
+            return self._loss.backward(*args, **kwargs)
+
         with timed_region(
             name="_traceml_internal:backward_time",
             scope=TimeScope.STEP,
@@ -253,6 +258,11 @@ def wrap_optimizer(optimizer: Any) -> Any:
     # schedulers read step.__func__, and deepcopy rebinds a method to the copy.
     @functools.wraps(getattr(step_fn, "__func__", step_fn))
     def _wrapped_step(self: Any, /, *args: Any, **kwargs: Any) -> Any:
+        if not in_active_step_region() or not manual_instrumentation_active(
+            "optimizer"
+        ):
+            return self._traceml_original_step(*args, **kwargs)
+
         with timed_region(
             name="_traceml_internal:optimizer_step",
             scope=TimeScope.STEP,
