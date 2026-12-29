@@ -23,6 +23,7 @@ from traceml_ai.reporting.summary_artifact import extract_summary_text
 from traceml_ai.reporting.terminal_card.common import (
     DOT,
     SEVERITY_RANK,
+    RankCoverage,
     analysis_window,
     as_int,
     as_mapping,
@@ -33,6 +34,7 @@ from traceml_ai.reporting.terminal_card.common import (
 )
 from traceml_ai.reporting.terminal_card.common import (
     is_multi_process,
+    join_segments,
     metadata,
     pack_segments,
     plural,
@@ -155,6 +157,32 @@ def _step_coverage_text(step_time_summary: Mapping[str, Any]) -> Optional[str]:
     if alignment == "common_steps":
         return f"{steps} common steps"
     return f"{steps} steps analyzed"
+
+
+def _incomplete_coverage_text(
+    step_coverage: Mapping[str, Any],
+) -> Optional[str]:
+    """Return the notice of a report that misses its requested step."""
+    if step_coverage.get("complete") is not False:
+        return None
+    step = step_coverage.get("requested_step")
+    last_step = step_coverage.get("included_end_step")
+    rows = as_sequence(step_coverage.get("ranks"))
+    ranks = RankCoverage(
+        observed=sum(bool(as_mapping(row).get("covered")) for row in rows),
+        expected=len(rows) or None,
+    ).header_text()
+    return join_segments(
+        (
+            f"Incomplete coverage: step {step} requested",
+            (
+                "no step shared by all expected ranks"
+                if last_step is None
+                else f"last included step {last_step}"
+            ),
+            f"step {step} covered by {ranks}" if ranks else None,
+        )
+    )
 
 
 @dataclass(frozen=True)
@@ -478,6 +506,7 @@ def build_summary_card(
     meta: Optional[Mapping[str, Any]] = None,
     artifact_hint: Optional[str] = None,
     html_hint: Optional[str] = None,
+    step_coverage: Optional[Mapping[str, Any]] = None,
 ) -> CardDoc:
     """Build the terminal card from already-built final-summary payloads."""
     primary = as_mapping(primary_diagnosis)
@@ -502,6 +531,9 @@ def build_summary_card(
         ),
         duration_s=duration_s,
     )
+    notice = _incomplete_coverage_text(as_mapping(step_coverage))
+    if notice:
+        meta_line = f"{meta_line}\n{notice}" if meta_line else notice
     if watch:
         _append_header(doc, title=WATCH_TITLE, meta_line=meta_line)
         _append_watch_body(
@@ -586,11 +618,23 @@ def artifact_hint(session_root: Optional[str], name: str) -> str:
 
 
 def card_hints(
-    session_root: Optional[str], *, write_html: bool = False
+    session_root: Optional[str],
+    *,
+    write_html: bool = False,
+    step_coverage: Optional[Mapping[str, Any]] = None,
 ) -> Dict[str, Optional[str]]:
-    """Return the JSON and optional HTML artifact hints for the footer."""
+    """
+    Return the JSON and optional HTML artifact hints for the footer.
+
+    A report requested through one step is stored in that step's own file.
+    """
+    json_name = FINAL_SUMMARY_JSON_NAME
+    if step_coverage:
+        json_name = (
+            f"final_summary_step_{step_coverage['requested_step']}.json"
+        )
     return {
-        "artifact_hint": artifact_hint(session_root, FINAL_SUMMARY_JSON_NAME),
+        "artifact_hint": artifact_hint(session_root, json_name),
         "html_hint": (
             artifact_hint(session_root, FINAL_SUMMARY_HTML_NAME)
             if write_html
@@ -627,7 +671,12 @@ def build_card_from_payload(
         step_memory_summary=payload.get("step_memory") or {},
         duration_s=payload.get("duration_s"),
         meta=payload.get("meta") or {},
-        **card_hints(session_root, write_html=write_html),
+        step_coverage=payload.get("step_coverage"),
+        **card_hints(
+            session_root,
+            write_html=write_html,
+            step_coverage=payload.get("step_coverage"),
+        ),
     )
 
 

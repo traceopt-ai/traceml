@@ -7,6 +7,11 @@ which carry the full historical notes for versions predating this file.
 
 ## [Unreleased]
 
+- `traceml.final_summary(through_step=N)` reports on the steps up to N and adds
+  `step_coverage`, which says whether every expected rank completed step N and
+  lists the steps and ranks included. The printed report has a line that says
+  so when coverage is incomplete. Calls without it are unchanged. (#646)
+
 - Backward and optimizer timing now records only the calls made inside a
   traced step. Optimizer steps and `wrap_backward` calls between traced steps
   used to be added to the next step, so these times can now be lower for
