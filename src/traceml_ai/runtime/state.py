@@ -157,7 +157,7 @@ class TraceMLRecordingState:
 _DEFAULT_TRACE_SESSION_STATE = TraceSessionState()
 _DEFAULT_TRACE_RECORDING_STATE = TraceMLRecordingState()
 # Set by the running runtime; wakes its sampler loop to drain step queues.
-_STEP_QUEUE_DRAIN_WAKE: Optional[Callable[[], None]] = None
+_STEP_QUEUE_DRAIN_WAKE: Optional[Callable[..., None]] = None
 
 
 def get_trace_session_state() -> TraceSessionState:
@@ -204,24 +204,30 @@ def mark_trace_recording_drained() -> TraceMLRecordingStatus:
     return _DEFAULT_TRACE_RECORDING_STATE.mark_drained()
 
 
-def set_step_queue_drain_wake(wake: Optional[Callable[[], None]]) -> None:
+def set_step_queue_drain_wake(wake: Optional[Callable[..., None]]) -> None:
     """Register the runtime callable that drains the step queues early."""
     global _STEP_QUEUE_DRAIN_WAKE
     _STEP_QUEUE_DRAIN_WAKE = wake
 
 
-def request_step_queue_drain() -> None:
+def request_step_queue_drain(
+    poll: Optional[Callable[[], None]] = None,
+) -> None:
     """
     Ask the runtime to drain the step queues before its interval tick.
 
-    Called on the training thread when a step queue passes its high-water
-    mark. Does nothing without a running runtime, and never raises.
+    A poll-only wake releases completed collective outputs without
+    publishing the ordinary step queues. A high-water wake still drains
+    all step queues. Does nothing without a running runtime, and never raises.
     """
     wake = _STEP_QUEUE_DRAIN_WAKE
     if wake is None:
         return
     try:
-        wake()
+        if poll is None:
+            wake()
+        else:
+            wake(poll)
     except Exception:  # noqa: BLE001 - never fail a training step
         pass
 

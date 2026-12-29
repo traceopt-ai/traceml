@@ -12,6 +12,7 @@ from unittest.mock import Mock
 import pytest
 
 from traceml_ai.instrumentation import step_events
+from traceml_ai.instrumentation.collectives import StepCommunicationBatch
 from traceml_ai.instrumentation.step_events import (
     StepCapture,
     StepMemoryEvent,
@@ -24,6 +25,9 @@ from traceml_ai.runtime.runtime import TraceMLRuntime
 from traceml_ai.runtime.settings import TraceMLSettings
 from traceml_ai.runtime.state import configure_trace_recording
 from traceml_ai.samplers.base_sampler import BaseSampler
+from traceml_ai.samplers.step_communication_sampler import (
+    StepCommunicationSampler,
+)
 from traceml_ai.samplers.step_memory_sampler import StepMemorySampler
 from traceml_ai.samplers.step_time_sampler import StepTimeSampler
 
@@ -55,7 +59,11 @@ def _steps(exporter: Mock, table: str) -> list[int]:
 def step_queues(monkeypatch):
     """Fresh production-size step queues and an idle step capture."""
     monkeypatch.delenv("TRACEML_DISABLED", raising=False)
-    for name in ("_STEP_TIME_QUEUE", "_STEP_MEMORY_QUEUE"):
+    for name in (
+        "_STEP_TIME_QUEUE",
+        "_STEP_MEMORY_QUEUE",
+        "_STEP_COMMUNICATION_QUEUE",
+    ):
         monkeypatch.setattr(step_events, name, Queue(maxsize=2048))
     monkeypatch.setattr(step_events, "_ACTIVE_STEP_CAPTURE", StepCapture())
     configure_trace_recording()
@@ -68,7 +76,11 @@ def _runtime(monkeypatch, tmp_path, interval_sec: float = 60.0):
     periodic = _PeriodicSampler()
 
     def _samplers(**kwargs):
-        step_samplers = [StepTimeSampler(), StepMemorySampler()]
+        step_samplers = [
+            StepTimeSampler(),
+            StepMemorySampler(),
+            StepCommunicationSampler(),
+        ]
         for sampler in step_samplers:
             sampler.drain_on_recording_stop = True
         return [periodic, *step_samplers]
@@ -158,3 +170,59 @@ def test_a_wake_without_a_reason_keeps_the_interval(monkeypatch, tmp_path):
     runtime._wait_for_next_tick()
 
     assert time.monotonic() - started >= 0.4
+
+
+def test_collective_poll_keeps_publication_on_regular_tick(
+    step_queues, monkeypatch, tmp_path
+):
+    import threading
+
+    runtime, exporter, periodic = _runtime(monkeypatch, tmp_path)
+    polled = threading.Event()
+    runtime.start()
+    try:
+        assert runtime.flush_pending_telemetry(5.0)
+        ticks = periodic.sample_idx
+        now = time.time()
+        evt = TimeEvent("_traceml_internal:step_time", "cpu", now, now)
+        step_events.publish_step_time_batch(StepTimeBatch(1, [evt]))
+        runtime_state.request_step_queue_drain(polled.set)
+        assert polled.wait(5.0)
+        assert periodic.sample_idx == ticks
+        assert not _steps(exporter, "StepTimeTable")
+        assert step_events._STEP_TIME_QUEUE.qsize() == 1
+        assert runtime.flush_pending_telemetry(5.0)
+        assert _steps(exporter, "StepTimeTable") == [1]
+    finally:
+        runtime.stop()
+
+
+def test_failed_communication_batch_does_not_block_step_samplers(
+    step_queues, monkeypatch, tmp_path
+):
+    runtime, exporter, _ = _runtime(monkeypatch, tmp_path)
+    runtime.start()
+    try:
+        for step in (1, 2):
+            capture = step_events.begin_step_capture()
+            now = time.time()
+            capture.record_timing(
+                TimeEvent("_traceml_internal:step_time", "cpu", now, now)
+            )
+            capture.record_memory(
+                StepMemoryEvent(-1, "cpu", time.time_ns(), None, None)
+            )
+            capture.communication = StepCommunicationBatch(step)
+            if step == 1:
+                monkeypatch.setattr(
+                    capture.communication,
+                    "try_resolve",
+                    Mock(side_effect=RuntimeError("failed poll")),
+                )
+            assert step_events.complete_step_capture(capture, step)
+        assert runtime.flush_pending_telemetry(5.0)
+    finally:
+        runtime.stop()
+    assert _steps(exporter, "StepTimeTable") == [1, 2]
+    assert _steps(exporter, "step_memory") == [1, 2]
+    assert _steps(exporter, "StepCommunicationTable") == [2]

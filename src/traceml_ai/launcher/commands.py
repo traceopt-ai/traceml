@@ -740,6 +740,7 @@ def launch_process(script_path: str, args: argparse.Namespace) -> None:
         "mode": args.mode,
         "interval": args.interval,
         "enable_logging": args.enable_logging,
+        "collective_timing": getattr(args, "collective_timing", None),
         "logs_dir": args.logs_dir,
         "history_enabled": (False if args.no_history else None),
         "history_retention": getattr(args, "history_retention", None),
@@ -857,6 +858,7 @@ def launch_process(script_path: str, args: argparse.Namespace) -> None:
     env["TRACEML_UI_MODE"] = cfg["mode"]
     env["TRACEML_INTERVAL"] = str(cfg["interval"])
     env["TRACEML_ENABLE_LOGGING"] = "1" if cfg["enable_logging"] else "0"
+    env["TRACEML_COLLECTIVE_TIMING"] = "1" if cfg["collective_timing"] else "0"
     env["TRACEML_LOGS_DIR"] = cfg["logs_dir"]
     run_identity = RunIdentity.from_args(
         args,
