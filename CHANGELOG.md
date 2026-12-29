@@ -16,6 +16,10 @@ which carry the full historical notes for versions predating this file.
 - Host-to-device timing now records transfers that name the GPU by its
   ordinal, such as `batch.to(rank)` or `batch.to(device=0)`. These calls
   were not timed before, so `h2d_ms` can now be higher for such scripts.
+- A `LightningModule` deep-copied during `fit` now runs its own
+  `training_step`. The forward observer keeps no reference to modules after
+  their forward call. A copy that outlives the fit no longer keeps the
+  original module and its trainer in memory.
 - DataLoader loops that run after a Lightning `fit`, `validate`, `test` or
   `predict` (for example plain inference) no longer pile up timing events that
   are never published. Once `TraceMLCallback` has run, fetches on that thread
