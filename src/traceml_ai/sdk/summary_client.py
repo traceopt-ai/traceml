@@ -31,9 +31,6 @@ from traceml_ai.utils.atomic_io import write_json_atomic
 # publish its pending steps before it asks the aggregator.
 _FLUSH_TIMEOUT_SEC = 2.0
 
-# Largest step number the telemetry database can store (SQLite INTEGER).
-_MAX_STEP = 2**63 - 1
-
 
 def _read_text_or_empty(path: Path) -> str:
     """
@@ -68,20 +65,6 @@ def _print_summary_text(
     except Exception:
         pass
     print(text)
-
-
-def _print_step_summary_text(summary: Dict[str, Any]) -> None:
-    """Print a step summary; a broken stdout must not stop training."""
-    try:
-        print(summary.get("text", ""), flush=True)
-    except Exception as exc:
-        try:
-            print(
-                f"[TraceML] WARNING: could not print the summary ({exc})",
-                file=sys.stderr,
-            )
-        except Exception:
-            pass
 
 
 def _live_runtime_handle() -> Any:
@@ -160,16 +143,14 @@ def final_summary(
         If TraceML session context is unavailable, history is disabled, the
         aggregator reports an error, or the request times out.
     ValueError
-        If ``through_step`` is not an integer from 0 to 2**63 - 1.
+        If ``through_step`` is not a non-negative integer.
     """
     if through_step is not None and (
         isinstance(through_step, bool)
         or not isinstance(through_step, int)
-        or not 0 <= through_step <= _MAX_STEP
+        or through_step < 0
     ):
-        raise ValueError(
-            "through_step must be a non-negative integer up to 2**63 - 1"
-        )
+        raise ValueError("through_step must be a non-negative integer")
 
     if rank0_only and not is_primary_rank():
         return None
@@ -182,19 +163,15 @@ def final_summary(
         )
 
     handle = _live_runtime_handle()
-    if handle is None:
+    if handle is None and through_step is None:
         # No training runs in this process, so a saved report can answer.
-        existing = (
-            _load_existing_final_summary(
-                ctx.session_root,
-                print_text=print_text,
-            )
-            if through_step is None
-            else None
+        existing = _load_existing_final_summary(
+            ctx.session_root,
+            print_text=print_text,
         )
         if existing is not None:
             return existing
-    else:
+    elif handle is not None:
         # Training is still running: publish this rank's steps since its
         # last sampler tick, then ask the aggregator for a fresh report.
         flush_timeout = min(float(timeout_sec), _FLUSH_TIMEOUT_SEC)
@@ -243,7 +220,7 @@ def final_summary(
 
             if print_text:
                 if through_step is not None:
-                    _print_step_summary_text(summary)
+                    print(summary.get("text", ""))
                 summary_txt_path = response.get("summary_txt_path")
                 if summary_txt_path:
                     text = _read_text_or_empty(Path(summary_txt_path))

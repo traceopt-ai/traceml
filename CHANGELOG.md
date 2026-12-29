@@ -12,6 +12,12 @@ which carry the full historical notes for versions predating this file.
   lists the steps and ranks included. The printed report has a line that says
   so when coverage is incomplete. Calls without it are unchanged. (#646)
 
+- `traceml.wrap_h2d()` now times only transfers made inside `trace_step`.
+  Transfers between steps, such as in an evaluation loop, used to pile up
+  and count toward the next step, so `h2d_ms` can now be lower. A script
+  that moves every batch before the step no longer reports `h2d_ms`; move
+  the batch inside the step to time it.
+
 - Host-to-device timing now records transfers that name the GPU by its
   ordinal, such as `batch.to(rank)` or `batch.to(device=0)`. These calls
   were not timed before, so `h2d_ms` can now be higher for such scripts.

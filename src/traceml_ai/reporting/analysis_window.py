@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import sqlite3
 from contextlib import closing
-from dataclasses import replace
 from typing import Any
 
 from traceml_ai.measurements.window import AnalysisWindow
@@ -25,10 +24,10 @@ _STEP_SECTIONS = frozenset({"step_time", "step_memory"})
 
 
 def _reported_window(window: AnalysisWindow) -> AnalysisWindow:
-    """Drop the times of a window that only keep samples out."""
-    if not window.times_select_none:
+    """Return a window without an anchor, which selects nothing, as nulls."""
+    if window.anchor is not None:
         return window
-    return replace(window, start_time_unix_ns=None, end_time_unix_ns=None)
+    return AnalysisWindow(retention_s=window.retention_s)
 
 
 def analysis_window_metadata(window: AnalysisWindow) -> dict[str, Any]:
@@ -80,23 +79,12 @@ def _section_observation(
     table: str,
     window: AnalysisWindow,
 ) -> dict[str, Any]:
-    params: tuple[Any, ...]
-    if (
-        section in _STEP_SECTIONS
-        and window.start_step is None
-        and window.end_step is not None
-    ):
-        # The step readers' rules for a window that only has a last step.
-        where = "step <= ?"
-        params = (window.end_step,)
-        if section == "step_memory" and window.start_time_unix_ns is not None:
-            where += " AND timestamp_unix_ns >= ?"
-            params += (window.start_time_unix_ns,)
-    elif window.start_time_unix_ns is None or window.end_time_unix_ns is None:
+    if window.start_time_unix_ns is None or window.end_time_unix_ns is None:
         return _empty_observation()
-    elif section in _STEP_SECTIONS and window.start_step is not None:
+
+    if section in _STEP_SECTIONS and window.start_step is not None:
         where = "step BETWEEN ? AND ?"
-        params = (window.start_step, window.end_step)
+        params: tuple[Any, ...] = (window.start_step, window.end_step)
     else:
         where = "timestamp_unix_ns BETWEEN ? AND ?"
         params = (window.start_time_unix_ns, window.end_time_unix_ns)

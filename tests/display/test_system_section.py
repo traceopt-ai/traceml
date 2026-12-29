@@ -18,7 +18,7 @@ pytest.importorskip("nicegui")
 from traceml_ai.aggregator.display_drivers.nicegui_sections.system_section import (  # noqa: E402,E501
     _select_gpu_metric,
     format_gb_pair,
-    gpu_color,
+    series_color,
     gpu_layout,
     overview_sparkline,
 )
@@ -744,7 +744,7 @@ def test_gpu_selection_updates_the_same_chart(key, title, unit, values):
     lines = chart.options["series"]
     assert [line["name"] for line in lines] == ["GPU 0", "GPU 1"]
     assert lines[0]["data"] == [[-2, values[0]], [0, values[1]]]
-    assert lines[1]["lineStyle"]["color"] == gpu_color(1)
+    assert lines[1]["lineStyle"]["color"] == series_color(1)
 
 
 def test_gpu_chart_tracks_devices_even_when_the_overview_is_unchanged():
@@ -818,7 +818,10 @@ def test_device_summary_uses_window_values_and_chart_colors() -> None:
 
     summary = panel["device_summary"]
     assert summary.visible
-    assert gpu_color(0) in summary.content and gpu_color(3) in summary.content
+    assert (
+        series_color(0) in summary.content
+        and series_color(3) in summary.content
+    )
     assert re.findall(r"<td>(.*?)</td>", summary.content) == [
         "50.0%",
         "3.0 GiB",

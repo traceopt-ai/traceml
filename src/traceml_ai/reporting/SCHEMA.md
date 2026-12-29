@@ -128,19 +128,11 @@ The analysis window then ignores later steps:
 the samples when that is larger. A recorded size above 1024 is ignored.
 `complete` is true when every expected rank completed `requested_step` and the
 analysis window ends there. `last_step` is the rank's last completed step at or
-before the requested one, or `null` when it has none. When the ranks share no
-completed step, `included_start_step` and `included_end_step` are `null`, and
-`analysis_window.end_step` holds the requested step as an upper bound.
+before the requested one, or `null` when it has none.
 
-In that case System and Process samples are cut at one time for the whole
-report: the earliest time that a rank with a later step recorded finished its
-last step up to `requested_step`. Samples after that time are left out on every
-rank, which includes what slower ranks did after it. A rank that finished
-`requested_step` earlier, with no later step recorded yet, can still have
-samples from after its own finish. While no rank has a later step recorded, all
-samples in the retention window count. When the recorded steps cannot give such
-a time, none do. The times and `duration_s` of `analysis_window` are then
-`null`.
+When the ranks share no completed step up to the requested one, the report
+includes no samples: the included steps and the bounds of `analysis_window` are
+`null`, and `ranks` still says how far each rank got.
 
 Each section reports its sample count and source-sample timestamp bounds. The
 same analysis bounds also appear in every section's `metadata`. All of these

@@ -57,8 +57,6 @@ class FinalSummaryService:
         self._write_html = bool(write_html)
         self._profile = str(profile)
         self._last_request_id: Optional[str] = None
-        # Built answer whose write failed, so a retry does not rebuild it.
-        self._unsent_step_response: Optional[FinalSummaryResponse] = None
         # Shared with the aggregator's end-of-run generation, so it cannot run
         # between this service's existence check and its generation.
         self._summary_lock = summary_lock or threading.Lock()
@@ -95,78 +93,16 @@ class FinalSummaryService:
         Handle one request while holding the shared summary lock.
         """
         with self._summary_lock:
-            if through_step is not None:
-                self._handle_step_request_locked(
-                    request_id=request_id,
-                    through_step=through_step,
-                )
-                return
-            self._handle_request_locked(request_id=request_id)
+            self._handle_request_locked(
+                request_id=request_id, through_step=through_step
+            )
 
-    def _handle_step_request_locked(
+    def _handle_request_locked(
         self,
         *,
         request_id: str,
-        through_step: int,
+        through_step: Optional[int] = None,
     ) -> None:
-        """
-        Publish a summary through one step in its own JSON artifact.
-
-        The canonical artifacts are left alone: they describe the whole run,
-        and later calls may reuse them.
-        """
-        response = self._unsent_step_response
-        if response is None or response.request_id != request_id:
-            response = self._build_step_response(request_id, through_step)
-            self._unsent_step_response = response
-        write_json_atomic(
-            get_final_summary_response_path(self._session_root),
-            response_to_json(response),
-        )
-        self._unsent_step_response = None
-        self._last_request_id = request_id
-
-    def _build_step_response(
-        self,
-        request_id: str,
-        through_step: int,
-    ) -> FinalSummaryResponse:
-        """Write the step's JSON artifact and return the answer to publish."""
-        try:
-            step = int(through_step)
-            if not self._settle_before_generation(5.0):
-                raise RuntimeError(
-                    "Timed out while waiting for TraceML telemetry to settle."
-                )
-            payload = build_summary_payload(
-                self._db_path,
-                session_root=str(self._session_root),
-                history_retention_s=self._history_retention_s,
-                profile=self._profile,
-                through_step=step,
-                expected_world_size=self._expected_world_size,
-            )
-            path = get_step_summary_json_path(self._session_root, step)
-            write_json_atomic(path, payload)
-            return FinalSummaryResponse(
-                request_id=request_id,
-                status="ok",
-                completed_at=utc_now_iso(),
-                summary_json_path=str(path),
-            )
-        except Exception as exc:
-            try:
-                self._logger.exception("[TraceML] Step summary request failed")
-            except Exception:
-                pass
-            return FinalSummaryResponse(
-                request_id=request_id,
-                status="error",
-                completed_at=utc_now_iso(),
-                error=str(exc),
-            )
-
-    def _handle_request_locked(self, *, request_id: str) -> None:
         """
         Flush history, generate a fresh summary, and publish the response.
         """
@@ -174,7 +110,8 @@ class FinalSummaryService:
         had_summary = False
 
         try:
-            had_summary = self._summary_exists()
+            # The whole-run summary cannot answer a request for one step.
+            had_summary = through_step is None and self._summary_exists()
             if had_summary and self._can_reuse_summary():
                 self._write_ok_response(response_path, request_id=request_id)
                 self._last_request_id = request_id
@@ -185,6 +122,16 @@ class FinalSummaryService:
                 raise RuntimeError(
                     "Timed out while waiting for TraceML telemetry to settle."
                 )
+
+            if through_step is not None:
+                path = self._write_step_summary(through_step)
+                self._write_ok_response(
+                    response_path,
+                    request_id=request_id,
+                    summary_json_path=path,
+                )
+                self._last_request_id = request_id
+                return
 
             generate_summary(
                 self._db_path,
@@ -230,6 +177,25 @@ class FinalSummaryService:
             write_json_atomic(response_path, response_to_json(response))
             self._last_request_id = request_id
 
+    def _write_step_summary(self, through_step: int) -> Path:
+        """
+        Write a summary through one step to its own JSON artifact.
+
+        The canonical artifacts are left alone: they describe the whole run,
+        and later calls may reuse them.
+        """
+        payload = build_summary_payload(
+            self._db_path,
+            session_root=str(self._session_root),
+            history_retention_s=self._history_retention_s,
+            profile=self._profile,
+            through_step=through_step,
+            expected_world_size=self._expected_world_size,
+        )
+        path = get_step_summary_json_path(self._session_root, through_step)
+        write_json_atomic(path, payload)
+        return path
+
     def _summary_exists(self) -> bool:
         """Return True when the canonical JSON artifact already exists."""
         return get_final_summary_json_path(self._session_root).is_file()
@@ -263,17 +229,25 @@ class FinalSummaryService:
         *,
         request_id: str,
         warning: Optional[str] = None,
+        summary_json_path: Optional[Path] = None,
     ) -> None:
-        """Publish an OK response pointing at canonical summary artifacts."""
+        """
+        Publish an OK response pointing at canonical summary artifacts.
+
+        ``summary_json_path`` names a step artifact, which has no text file.
+        """
         response = FinalSummaryResponse(
             request_id=request_id,
             status="ok",
             completed_at=utc_now_iso(),
             summary_json_path=str(
-                get_final_summary_json_path(self._session_root)
+                summary_json_path
+                or get_final_summary_json_path(self._session_root)
             ),
-            summary_txt_path=str(
-                get_final_summary_txt_path(self._session_root)
+            summary_txt_path=(
+                None
+                if summary_json_path
+                else str(get_final_summary_txt_path(self._session_root))
             ),
             error=None,
             warning=warning,

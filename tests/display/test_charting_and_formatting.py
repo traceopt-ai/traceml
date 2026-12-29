@@ -64,19 +64,7 @@ def test_an_age_is_written_in_the_unit_that_fits_it(seconds, expected):
     assert formatting.format_age(seconds) == expected
 
 
-def test_a_real_but_small_percentage_is_not_rounded_to_zero():
-    assert formatting.format_percent(0.4) == "<1"
-    assert formatting.format_percent(22.0) == "22"
-    assert formatting.format_percent(None) == "—"
-
-
 # --- charting ------------------------------------------------------------
-def test_a_capacity_axis_is_anchored_at_zero():
-    top = charting.capacity_axis_max([12.0, 18.0])
-    assert top >= 18.0
-    assert top in (20.0, 30.0, 40.0, 60.0, 80.0, 100.0)
-
-
 def test_a_drift_axis_fits_the_data_instead_of_the_origin():
     """The RSS case: a 20 MB movement on a 1.5 GB level.
 
@@ -99,8 +87,7 @@ def test_a_flat_series_still_gets_a_range():
 def _labels(values, **kwargs):
     low, high, tick = charting.drift_axis_bounds(values, **kwargs)
     return [
-        charting.value_axis_label(low + i * tick, tick, " GB")
-        for i in range(3)
+        f"{low + i * tick:.{charting._decimals(tick)}f} GB" for i in range(3)
     ]
 
 
@@ -154,7 +141,6 @@ def test_a_non_finite_value_does_not_take_the_axis_down():
 
 def test_an_empty_series_does_not_raise():
     assert charting.drift_axis_bounds([]) == (0.0, 1.0, 0.5)
-    assert charting.capacity_axis_max([]) == 4.0
 
 
 @pytest.mark.parametrize(
@@ -169,41 +155,3 @@ def test_an_empty_series_does_not_raise():
 )
 def test_tick_precision_comes_from_the_step_not_the_magnitude(step, decimals):
     assert decimals in charting.value_axis_formatter(step, " GB")
-
-
-def test_a_sparkline_of_nothing_is_nothing():
-    assert charting.sparkline_svg([], "#fff") == ""
-    assert charting.sparkline_svg([None, None], "#fff") == ""
-
-
-def test_a_sparkline_drops_gaps_rather_than_drawing_them_at_zero():
-    svg = charting.sparkline_svg([1.0, None, 3.0], "#fff")
-    assert svg.count(",") == 2
-    assert "polyline" in svg
-
-
-class _Trace:
-    def __init__(self, stamps):
-        self.timestamps = stamps
-
-
-def test_the_shared_span_covers_every_trace_given():
-    anchor, span = charting.shared_span(
-        [_Trace((100.0, 110.0))], [_Trace((90.0, 105.0))]
-    )
-    assert anchor == 110.0
-    assert span == pytest.approx(20.0)
-
-
-def test_a_span_of_no_traces_is_none():
-    assert charting.shared_span([], []) is None
-    assert charting.shared_span([_Trace(())]) is None
-
-
-def test_one_moment_spans_no_time():
-    """The observed span; the axis keeps its own drawing floor."""
-    anchor, span = charting.shared_span([_Trace((100.0,))])
-    assert (anchor, span) == (100.0, 0.0)
-    options = charting.multi_line_options("%")
-    charting.apply_span_axis(options, span)
-    assert options["xAxis"]["min"] == -1.0
