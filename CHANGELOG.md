@@ -29,7 +29,11 @@ which carry the full historical notes for versions predating this file.
 - With automatic DataLoader timing, fetches made under
   `torch.inference_mode()` or `torch.no_grad()` are no longer timed. An
   inference or validation loop between training steps used to pile up timing
-  events and add its whole pass to the next step's Input Wait.
+  events and add its whole pass to the next step's Input Wait. A loop with
+  `no_grad` only around the forward call still counts, because it fetches
+  with grad on. A script that fetches its training batch with grad off, before
+  or inside `trace_step`, no longer reports Input Wait for that fetch and can
+  lose its verdict.
 - A `LightningModule` deep-copied during `fit` now runs its own
   `training_step`. The forward observer keeps no reference to modules after
   their forward call. A copy that outlives the fit no longer keeps the
