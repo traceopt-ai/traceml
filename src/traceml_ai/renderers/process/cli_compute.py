@@ -106,7 +106,14 @@ class ProcessCLIComputer:
         if not rows:
             return self._empty_snapshot(reporting)
 
-        cpu_used = max(float(r["cpu_percent"] or 0.0) for r in rows)
+        cpu_used = max(
+            (
+                float(r["cpu_percent"])
+                for r in rows
+                if r["cpu_percent"] is not None
+            ),
+            default=None,
+        )
 
         gpu_rows = [
             r
@@ -155,7 +162,7 @@ class ProcessCLIComputer:
 
         return ProcessCLISnapshot(
             seq=int(committed_seq),
-            cpu_used=float(cpu_used),
+            cpu_used=cpu_used,
             gpu_used=gpu_used,
             gpu_reserved=gpu_reserved,
             gpu_total=gpu_total,
@@ -190,7 +197,7 @@ class ProcessCLIComputer:
     ) -> Dict[str, Any]:
         return ProcessCLISnapshot(
             seq=None,
-            cpu_used=0.0,
+            cpu_used=None,
             gpu_used=None,
             gpu_reserved=None,
             gpu_total=None,

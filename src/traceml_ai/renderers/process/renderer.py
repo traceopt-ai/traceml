@@ -59,11 +59,14 @@ class ProcessRenderer(BaseRenderer):
         table.add_column(justify="left", style="bright_white", no_wrap=True)
         table.add_column(justify="right", style="bright_white", no_wrap=True)
 
-        cpu_used = float(snap.get("cpu_used") or 0.0)
-        cpu_cores = cpu_used / 100.0
+        cpu_used = snap.get("cpu_used")
         table.add_row(
             "[bold green]CPU (worst rank)[/bold green]",
-            f"{cpu_cores:.2f} cores",
+            (
+                f"{float(cpu_used) / 100.0:.2f} cores"
+                if cpu_used is not None
+                else "N/A"
+            ),
         )
 
         gpu_used = snap.get("gpu_used")

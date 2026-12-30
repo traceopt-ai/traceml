@@ -16,7 +16,7 @@ class ProcessCLISnapshot:
     """Compact terminal snapshot for process telemetry."""
 
     seq: Optional[int]
-    cpu_used: float
+    cpu_used: Optional[float]
     gpu_used: Optional[float]
     gpu_reserved: Optional[float]
     gpu_total: Optional[float]
