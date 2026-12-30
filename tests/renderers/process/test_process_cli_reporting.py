@@ -405,3 +405,35 @@ def test_a_fallen_back_row_joins_its_rank_window_in_sample_order(
     ]
     assert T0 + 101.0 in stamps
     assert stamps == sorted(stamps)
+
+
+@pytest.mark.parametrize(
+    ("readings", "expected", "display"),
+    [
+        ((), None, "N/A"),
+        ((None,), None, "N/A"),
+        ((None, None), None, "N/A"),
+        ((None, 200.0), 200.0, "2.00 cores"),
+        ((None, 0.0), 0.0, "0.00 cores"),
+        ((0.0,), 0.0, "0.00 cores"),
+    ],
+)
+def test_process_cpu_distinguishes_missing_from_zero(
+    process_db, readings, expected, display
+):
+    if readings:
+        _run(process_db, ranks=len(readings), samples=2)
+        with sqlite3.connect(process_db.path) as conn:
+            for rank, reading in enumerate(readings):
+                conn.execute(
+                    "UPDATE process_samples SET cpu_percent = ? WHERE rank = ?",
+                    (reading, rank),
+                )
+
+    snapshot = ProcessCLIComputer(process_db.path).compute()
+    assert snapshot["cpu_used"] == expected
+    text = _render(ProcessRenderer(process_db.path).get_panel_renderable())
+    cpu_line = next(
+        line for line in text.splitlines() if "CPU (worst rank)" in line
+    )
+    assert display in cpu_line
