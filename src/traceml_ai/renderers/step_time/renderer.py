@@ -8,12 +8,15 @@ Behavior:
 
 import math
 import shutil
+from dataclasses import replace
 
 from rich.console import Group
+from rich.markup import escape
 from rich.panel import Panel
 from rich.table import Table
 
 from traceml_ai.aggregator.display_drivers.layout import MODEL_COMBINED_LAYOUT
+from traceml_ai.diagnostics.common import label_stale_note
 from traceml_ai.diagnostics.step_time.api import StepDiagnosis
 from traceml_ai.diagnostics.trends import (
     DEFAULT_TREND_CONFIG,
@@ -27,6 +30,7 @@ from traceml_ai.step_time.pipeline import (
     LiveStepTimeResult,
     LiveStepTimeSession,
 )
+from traceml_ai.utils.formatting import clip_line
 
 METRIC_LABELS = {
     "step_time": "Step Time",
@@ -75,11 +79,12 @@ def format_cli_diagnosis(diagnosis: StepDiagnosis) -> str:
 
     lines = [
         f"[bold]Issue:[/bold] [{style}]{diagnosis.status}[/{style}]",
-        f"[bold]Why:[/bold] {diagnosis.reason}",
-        f"[bold]Next:[/bold] {diagnosis.action}",
+        f"[bold]Why:[/bold] {escape(diagnosis.reason)}",
+        f"[bold]Next:[/bold] {escape(diagnosis.action)}",
     ]
-    if diagnosis.note:
-        lines.append(f"[bold]Note:[/bold] {diagnosis.note}")
+    note = clip_line(diagnosis.note)
+    if note:
+        lines.append(f"[bold]Note:[/bold] {escape(note)}")
     return "\n".join(lines)
 
 
@@ -108,7 +113,11 @@ class StepTimeRenderer(BaseRenderer):
                 title="Model Step Summary",
             )
 
-        diag_text = format_cli_diagnosis(payload.analysis.diagnosis.primary)
+        diagnosis = payload.analysis.diagnosis.primary
+        note = label_stale_note(
+            diagnosis.note, stale=payload.freshness == "bridged"
+        )
+        diag_text = format_cli_diagnosis(replace(diagnosis, note=note))
         metrics = _table_metrics(window.metrics)
 
         if not metrics:

@@ -1,6 +1,14 @@
 from typing import Any, Tuple
 
 
+def clip_line(value: Any, max_chars: int = 130) -> str:
+    """Strip one display line and end it with an ellipsis when too long."""
+    text = str(value or "").strip()
+    if len(text) > max_chars:
+        text = text[: max_chars - 3] + "…"
+    return text
+
+
 def fmt_percent(x):
     try:
         return f"{float(x):.1f}%"

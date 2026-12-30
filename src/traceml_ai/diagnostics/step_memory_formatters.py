@@ -7,6 +7,10 @@ memory-specific.
 
 from __future__ import annotations
 
+from rich.markup import escape
+
+from traceml_ai.utils.formatting import clip_line
+
 from .step_memory import StepMemoryDiagnosis
 
 
@@ -37,11 +41,12 @@ def format_cli_diagnosis(diagnosis: StepMemoryDiagnosis) -> str:
     status = _styled_status(diagnosis)
     lines = [
         f"[bold]Issue:[/bold] {status}",
-        f"[bold]Why:[/bold] {diagnosis.reason}",
-        f"[bold]Next:[/bold] {diagnosis.action}",
+        f"[bold]Why:[/bold] {escape(diagnosis.reason)}",
+        f"[bold]Next:[/bold] {escape(diagnosis.action)}",
     ]
-    if diagnosis.note:
-        lines.append(f"[bold]Stats:[/bold] {diagnosis.note}")
+    note = clip_line(diagnosis.note)
+    if note:
+        lines.append(f"[bold]Stats:[/bold] {escape(note)}")
     return "\n".join(lines)
 
 

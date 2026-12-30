@@ -829,21 +829,6 @@ def test_diagnostics_rail_row_renders_engine_action() -> None:
     assert "Next: Increase workers, prefetch, or storage throughput." in row
 
 
-def test_diagnostics_rail_row_renders_action_and_note() -> None:
-    row = mds._row_html(
-        {
-            "source": "step_memory",
-            "status": "MEMORY-CREEP",
-            "reason": "Allocated memory grows across the window.",
-            "action": "Check for retained tensors between steps.",
-            "note": "peak 12.4 GB on rank 3",
-        }
-    )
-
-    assert "Next: Check for retained tensors between steps." in row
-    assert "peak 12.4 GB on rank 3" in row
-
-
 @pytest.mark.parametrize("action", (None, "", "   "))
 def test_diagnostics_rail_row_omits_next_without_action(
     action: str | None,

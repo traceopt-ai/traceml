@@ -59,6 +59,15 @@ which carry the full historical notes for versions predating this file.
   display as `—` instead of a fabricated zero; valid zero changes remain
   `+0.0%`.
 
+- Memory growth notes now read the same in the terminal, the dashboard and the
+  final summary, for example `peak reserved: 4.01 GiB -> 4.18 GiB (+180 MiB,
+  +4.4%, ~1.00 MiB/step) over 100 steps, 99 missing`. The rate divides the
+  growth between the compared bands by their distance in step IDs. Before, it
+  was twice as high as the real growth when every second step was recorded, and
+  a peak in the first step could hide it. A note starts with `Stale metrics:`
+  while the terminal or the dashboard shows figures from an earlier read, and
+  the dashboard evidence belongs to the metric that the note names.
+
 - **Breaking (advanced Python trend helpers):** The exported types in
   `traceml_ai.analytics.trends` no longer accept or expose
   `TrendBands.warmup_frac`, `TrendComputationConfig.history_limit`, or
