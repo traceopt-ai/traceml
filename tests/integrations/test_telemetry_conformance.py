@@ -277,7 +277,7 @@ def _run_monai() -> set[str]:
 
 # integration -> (runner, required deps). No entry => no runnable harness yet.
 _HARNESSES = {
-    "huggingface": (_run_huggingface, ("torch", "transformers")),
+    "huggingface": (_run_huggingface, ("torch", "transformers", "accelerate")),
     "lightning": (_run_lightning, ("torch", "lightning")),
     "monai": (_run_monai, ("torch", "monai", "ignite")),
 }
