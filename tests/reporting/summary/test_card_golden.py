@@ -2735,7 +2735,7 @@ GOLDENS = {
 |  GPU temperature        61C                                   ||                                                                                         |
 |                                                                                                                                                          |
 |                                                                                                                                                          |
-|  Next: Wrap your step with trace_step(model), then traceml run.                                                                                          |
+|  Next: Use traceml run for step timing. Custom loops also need trace_step(model).                                                                        |
 |                                                                                                                                                          |
 |  Full evidence: logs/watch_20260806/final_summary.json  (--html-report)                                                                                  |
 +----------------------------------------------------------------------------------------------------------------------------------------------------------+""",
@@ -2758,7 +2758,7 @@ GOLDENS = {
 |  GPU temperature        42C                                   ||                                                                                         |
 |                                                                                                                                                          |
 |                                                                                                                                                          |
-|  Next: Wrap your step with trace_step(model), then traceml run.                                                                                          |
+|  Next: Use traceml run for step timing. Custom loops also need trace_step(model).                                                                        |
 |                                                                                                                                                          |
 |  Full evidence: logs/watch_20260806/final_summary.json  (--html-report)                                                                                  |
 +----------------------------------------------------------------------------------------------------------------------------------------------------------+""",
@@ -2780,7 +2780,7 @@ GOLDENS = {
 |  GPU temperature        79C                                   ||                                                                                         |
 |                                                                                                                                                          |
 |                                                                                                                                                          |
-|  Next: Wrap your step with trace_step(model), then traceml run.                                                                                          |
+|  Next: Use traceml run for step timing. Custom loops also need trace_step(model).                                                                        |
 |                                                                                                                                                          |
 |  Full evidence: logs/watch_20260806/final_summary.json  (--html-report)                                                                                  |
 +----------------------------------------------------------------------------------------------------------------------------------------------------------+""",
@@ -2804,7 +2804,7 @@ GOLDENS = {
 |  GPU power              220W              280W, N0            ||                                                                                         |
 |                                                                                                                                                          |
 |                                                                                                                                                          |
-|  Next: Wrap your step with trace_step(model), then traceml run.                                                                                          |
+|  Next: Use traceml run for step timing. Custom loops also need trace_step(model).                                                                        |
 |                                                                                                                                                          |
 |  Full evidence: logs/watch_20260806/final_summary.json  (--html-report)                                                                                  |
 +----------------------------------------------------------------------------------------------------------------------------------------------------------+""",
@@ -2822,7 +2822,7 @@ GOLDENS = {
 |  RAM used               7.7 GiB (32%)                         ||  RSS used             2.9 GiB (10%)                                                     |
 |                                                                                                                                                          |
 |                                                                                                                                                          |
-|  Next: Wrap your step with trace_step(model), then traceml run.                                                                                          |
+|  Next: Use traceml run for step timing. Custom loops also need trace_step(model).                                                                        |
 |                                                                                                                                                          |
 |  Full evidence: logs/watch-cpu-partial/final_summary.json  (--html-report)                                                                               |
 +----------------------------------------------------------------------------------------------------------------------------------------------------------+""",
@@ -4434,7 +4434,8 @@ def test_terminal_style_contract_colours_primary_status_values() -> None:
 def test_watch_cards_offer_run_as_the_step_timing_next_step(name: str) -> None:
     text = plain(name)
     next_step = (
-        "Next: Wrap your step with trace_step(model), then traceml run."
+        "Next: Use traceml run for step timing. "
+        "Custom loops also need trace_step(model)."
     )
     assert text.count(next_step) == 1
     assert text.index(next_step) < text.index("Full evidence:")

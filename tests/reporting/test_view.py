@@ -167,8 +167,8 @@ def test_view_summary_re_render_infers_the_watch_profile(tmp_path) -> None:
     assert "Verdict:" not in text
     assert "Why:" not in text
     assert (
-        "Next: Wrap your step with trace_step(model), then traceml run."
-        in text
+        "Next: Use traceml run for step timing. "
+        "Custom loops also need trace_step(model)." in text
     )
     assert "Step Time" not in text
 
