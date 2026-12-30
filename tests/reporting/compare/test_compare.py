@@ -913,6 +913,39 @@ def test_compare_text_keeps_a_long_diagnosis_readable_and_metric_columns() -> (
         assert metric[65:].strip()
 
 
+def test_compare_text_skips_the_table_when_a_section_has_no_rows() -> None:
+    no_gpu = {
+        "diagnosis": {
+            "status": "NO GPU",
+            "reason": "No GPU telemetry.",
+            "action": "n/a",
+        },
+        "metadata": {"mode": "no_data"},
+    }
+    lhs = _payload_with_sections(step_memory=no_gpu)
+    rhs = _payload_with_sections(step_memory=no_gpu)
+    compare_payload = _build_compare(lhs, rhs)
+    memory = compare_payload["sections"]["step_memory"]["metrics"]
+    assert memory["peak_reserved_bytes"]["lhs"] is None
+    assert memory["peak_reserved_bytes"]["rhs"] is None
+
+    lines = build_compare_text(compare_payload).splitlines()
+    start = next(
+        i
+        for i, line in enumerate(lines)
+        if line.startswith("|") and "Step Memory" in _card_inner(line)
+    )
+    end = next(
+        i
+        for i in range(start + 1, len(lines))
+        if _card_inner(lines[i]) == "Process"
+    )
+    block = [_card_inner(line) for line in lines[start:end]]
+    assert any(line.startswith("Step memory diagnosis:") for line in block)
+    assert "NO GPU" in " ".join(block)
+    assert not any(line.startswith("Metric") for line in block)
+
+
 def test_compare_gb_row_values_scale_under_one_gib_to_mib() -> None:
     lhs = _payload_with_sections()
     rhs = _payload_with_sections()

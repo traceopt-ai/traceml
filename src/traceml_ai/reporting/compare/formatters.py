@@ -118,7 +118,7 @@ def _format_delta(metric: Dict[str, Any]) -> str:
 
 
 def _format_section_diagnosis(label: str, section: Dict[str, Any]) -> str:
-    """Return one section diagnosis on its own line, like the primary diagnosis."""
+    """Format a section diagnosis on its own line."""
     diagnosis = section.get("diagnosis", {})
     lhs = diagnosis.get("lhs") or "n/a"
     rhs = diagnosis.get("rhs") or "n/a"
@@ -317,10 +317,10 @@ class CompareTextFormatter(Formatter[Dict[str, Any], str]):
                         section,
                     ),
                 )
-                for text in _format_table_rows(
-                    _rows_for_section(section_name, section)
-                ):
-                    _append_wrapped_card_line(lines, text)
+                rows = _rows_for_section(section_name, section)
+                if rows:
+                    for text in _format_table_rows(rows):
+                        _append_wrapped_card_line(lines, text)
 
         notes = self._notes(payload)
         if notes:
