@@ -4,15 +4,7 @@
 # you may not use this file except in compliance with the License.
 # SPDX-License-Identifier: Apache-2.0
 
-"""The contract between Process compute and the Process card.
-
-Everything the card draws arrives as one of these. They are explicit on
-purpose: the previous payload was a list of dictionaries whose GPU keys
-were present only when a GPU had reported, so the view had to ask "is this
-key here?" to find out whether the run had a GPU at all. Absence is now
-a typed ``None`` on a named field, which cannot be confused with a zero
-and cannot be answered by accident.
-"""
+"""Trainer card values, per-rank timelines and reporting status."""
 
 from __future__ import annotations
 
@@ -20,36 +12,6 @@ from dataclasses import dataclass, field
 from typing import NamedTuple, Optional, Tuple
 
 from traceml_ai.renderers.shared.freshness import FreshnessState
-
-
-@dataclass(frozen=True)
-class GpuSnapshot:
-    """One step's GPU memory picture, from the rank with least headroom.
-
-    The rank is chosen by headroom rather than by usage: the process at
-    risk is the one closest to filling its card, not the one holding the
-    most bytes. ``used_imbalance_bytes`` is the spread across every
-    reporting rank, so it describes the cohort while the rest of this
-    object describes one rank.
-    """
-
-    used_bytes: float
-    total_bytes: float
-    headroom_bytes: float
-    rank: Optional[int]
-    used_imbalance_bytes: float
-
-
-@dataclass(frozen=True)
-class ProcessHistoryEntry:
-    """One globally committed step, aggregated across ranks."""
-
-    seq: int
-    ts: Optional[float]
-    cpu_percent_max: float
-    ram_used_bytes_max: float
-    ram_total_bytes: float
-    gpu: Optional[GpuSnapshot] = None
 
 
 @dataclass(frozen=True)
@@ -119,90 +81,18 @@ class RankCoverage:
 
 
 @dataclass(frozen=True)
-class MetricRollup:
-    """Window statistics over globally committed samples."""
-
-    now: float
-    p95: Optional[float] = None
-    p50: Optional[float] = None
-    total: Optional[float] = None
-
-
-@dataclass(frozen=True)
-class ChartTrace:
-    """One line, as values against the timestamps they were sampled at.
-
-    Points carry epoch seconds, not a formatted label: turning a moment
-    into an axis tick is the view's job, and a compute layer that emits
-    display strings has already crossed the boundary.
-    """
-
-    label: str
-    timestamps: Tuple[Optional[float], ...]
-    values: Tuple[float, ...]
-
-
-@dataclass(frozen=True)
-class ChartSeries:
-    """The traces the card draws, already scaled to what they mean.
-
-    Both are percentages of their own denominator, which is a decision
-    about the metric rather than about the drawing, so it is made here.
-    """
-
-    ram_percent: ChartTrace
-    gpu_percent: Optional[ChartTrace] = None
-
-
-@dataclass(frozen=True)
 class ProcessDashboardPayload:
-    """Everything the Process card needs, and nothing it has to derive."""
+    """Trainer measurements and visibility for one dashboard refresh."""
 
-    history: Tuple[ProcessHistoryEntry, ...] = ()
-    window_len: int = 0
-    cpu: Optional[MetricRollup] = None
-    ram: Optional[MetricRollup] = None
-    gpu: Optional[MetricRollup] = None
-    gpu_used_imbalance_bytes: Optional[float] = None
-    chart: Optional[ChartSeries] = None
-
-    # Recent per-rank summaries are available before the first committed step.
     ranks: Tuple[RankSnapshot, ...] = ()
     coverage: RankCoverage = field(default_factory=RankCoverage)
-
     metrics: TrainerMetrics = field(default_factory=TrainerMetrics)
-
-    @property
-    def has_data(self) -> bool:
-        """Whether the card has anything to draw.
-
-        Ranks count as well as steps. The aggregated history needs a step
-        committed across every rank, and the per-rank reads are populated
-        before that happens, so asking only the history calls a live run
-        empty for its first ticks.
-        """
-        return bool(self.history) or bool(self.ranks)
-
-    @property
-    def gpu_available(self) -> bool:
-        """Use recent ranks and committed history to survive CUDA teardown."""
-        if any(rank.gpu_reported for rank in self.ranks):
-            return True
-        return any(entry.gpu is not None for entry in self.history)
-
-    @property
-    def live_ranks(self) -> Tuple[RankSnapshot, ...]:
-        """Non-stale ranks, including unknown ages, used by aggregates."""
-        return tuple(rank for rank in self.ranks if rank.freshness != "stale")
+    has_data: bool = False
+    gpu_available: bool = False
 
 
 __all__ = [
-    "ChartSeries",
-    "ChartTrace",
-    "GpuSnapshot",
-    "MetricRollup",
     "ProcessDashboardPayload",
-    "ProcessHistoryEntry",
     "RankCoverage",
     "RankSnapshot",
     "TrainerMetrics",

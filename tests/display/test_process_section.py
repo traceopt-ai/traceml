@@ -94,7 +94,8 @@ def _payload(
     if not gpu:
         snapshots = tuple(replace(r, gpu_total_bytes=None) for r in snapshots)
     return ProcessDashboardPayload(
-        window_len=3,
+        has_data=True,
+        gpu_available=gpu,
         ranks=snapshots,
         coverage=RankCoverage(
             total=len(snapshots),
@@ -373,18 +374,7 @@ def test_summary_keeps_stale_ranks_and_distinguishes_zero_from_missing(panel):
 
 # --- the whole path ------------------------------------------------------
 def test_the_card_renders_the_same_from_a_real_database(panel, tmp_path):
-    """Database to screen, through the real compute layer.
-
-    The unit tests above hand the card a constructed payload; this one
-    proves the layer that builds it agrees, so a boundary change cannot
-    pass both halves while breaking the join between them.
-
-    The numbers assert the two deliberate meaning changes. The row holds
-    6 GiB allocated inside 7 GiB reserved, and those are now two tiles
-    reading 6.0 and 7.0 rather than one tile reading 6.0. CPU is 200% of a
-    process on an 8-core host, which is 25% of the host's capacity, and the
-    tile shows the capacity share rather than the raw number.
-    """
+    """Show normalized CPU and both CUDA peaks after a final CPU-only sample."""
     import sqlite3
 
     from traceml_ai.aggregator.sqlite_writers.process import init_schema
@@ -392,7 +382,8 @@ def test_the_card_renders_the_same_from_a_real_database(panel, tmp_path):
     path = tmp_path / "telemetry.db"
     conn = sqlite3.connect(path)
     init_schema(conn)
-    for seq in (1, 2):
+    gpu_rows = [(1, 6 * GIB, 7 * GIB, 16 * GIB), (0, None, None, None)]
+    for seq, gpu in enumerate(gpu_rows, start=1):
         conn.execute(
             "INSERT INTO process_samples (observed_timestamp_unix_ns, rank, global_rank, "
             "seq, timestamp_unix_ns, cpu_percent, cpu_logical_core_count, "
@@ -409,18 +400,19 @@ def test_the_card_renders_the_same_from_a_real_database(panel, tmp_path):
                 8,
                 4.0 * GIB,
                 16.0 * GIB,
-                1,
-                6.0 * GIB,
-                7.0 * GIB,
-                16.0 * GIB,
+                *gpu,
             ),
         )
     conn.commit()
     conn.close()
 
-    payload = ProcessDashboardComputer(db_path=str(path)).compute()
+    # Only the teardown sample remains in history, but both are recent.
+    payload = ProcessDashboardComputer(
+        db_path=str(path), dashboard_max_rows=1
+    ).compute()
     process_section.update_process_section(panel, payload)
 
+    assert panel["tile_els"]["alloc"].visible
     assert "25.0" in panel["tiles"]["cpu"].content
     assert "4.0" in panel["tiles"]["rss"].content
     assert "7.0" in panel["tiles"]["reserved"].content
@@ -451,31 +443,3 @@ def test_every_class_the_card_emits_has_a_rule_behind_it(panel):
     for group in emitted:
         for name in group.split():
             assert f".{name}" in css, f"{name} has no CSS rule"
-
-
-def test_the_allocated_tile_survives_a_teardown_step(panel):
-    """The latest committed step may lack CUDA after teardown."""
-    from traceml_ai.renderers.process.dashboard_models import (
-        ProcessHistoryEntry,
-    )
-
-    payload = ProcessDashboardPayload(
-        history=(
-            ProcessHistoryEntry(
-                seq=1,
-                ts=1_700_000_001.0,
-                cpu_percent_max=10.0,
-                ram_used_bytes_max=1.0 * GIB,
-                ram_total_bytes=64.0 * GIB,
-                gpu=None,
-            ),
-        ),
-        ranks=(_rank(0), _rank(1)),
-        coverage=RankCoverage(total=2, live=2),
-        gpu=None,
-        metrics=TrainerMetrics(
-            gpu_allocated_peak_bytes=4 * GIB, gpu_reserved_peak_bytes=6 * GIB
-        ),
-    )
-    process_section.update_process_section(panel, payload)
-    assert "4.0" in panel["tiles"]["alloc"].content

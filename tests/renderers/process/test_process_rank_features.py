@@ -21,7 +21,6 @@ from traceml_ai.renderers.process.dashboard_compute import (
     _trainer_metrics,
 )
 from traceml_ai.renderers.process.dashboard_models import (
-    ProcessDashboardPayload,
     RankSnapshot,
     TrainerMetrics,
     TrainerSample,
@@ -161,18 +160,6 @@ def test_an_unknown_age_is_counted_apart_from_live_and_stale(process_db):
     assert coverage.live + coverage.stale + coverage.unknown == coverage.total
 
 
-def test_live_ranks_excludes_only_stale_ranks():
-    out = ProcessDashboardPayload(
-        ranks=(
-            RankSnapshot(global_rank=0, freshness="fresh"),
-            RankSnapshot(global_rank=1, freshness="stale"),
-            RankSnapshot(global_rank=2, freshness="unknown"),
-        )
-    )
-
-    assert [rank.global_rank for rank in out.live_ranks] == [0, 2]
-
-
 def test_coverage_states_who_is_reporting(process_db):
     _run(process_db, ranks=4, samples=200, dies=(3, 20))
     coverage = payload(process_db, sampler_interval_s=2.0).coverage
@@ -226,17 +213,6 @@ def test_trainer_timeline_stays_in_time_order_after_rank_restart(process_db):
         (104, GB),
         (106, 2 * GB),
     ]
-
-
-# --- the older payload keeps working -------------------------------------
-def test_the_fields_the_card_already_reads_are_unchanged(process_db):
-    """PR 4 changes the card; this PR must not."""
-    _run(process_db, ranks=2, samples=30)
-    out = payload(process_db, sampler_interval_s=2.0)
-    assert out.has_data is True
-    assert out.window_len > 0
-    assert out.gpu_available is True
-    assert out.chart is not None and out.chart.ram_percent.values
 
 
 def test_the_recent_window_is_a_duration_not_a_sample_count(process_db):
