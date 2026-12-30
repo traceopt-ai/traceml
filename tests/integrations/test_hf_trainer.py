@@ -730,3 +730,52 @@ def test_hf_callback_run_emits_dataloader_fetch_events():
         "DataLoader-fetch telemetry is DARK: the HF run did not emit "
         f"'{DATALOADER_STREAM}'. Streams seen: {names}"
     )
+
+
+@pytest.mark.parametrize("grad_accum", [1, 2])
+def test_hf_post_training_loader_is_untimed_and_training_can_resume(
+    tmp_path, grad_accum
+):
+    """Unscoped inference cannot accumulate fetches between Trainer runs."""
+    from traceml_ai.instrumentation.step_events import begin_step_capture
+
+    _reset_traceml_state()
+    init()
+    dataset = _TinyTokenizedDataset(num_rows=16)
+    trainer = Trainer(
+        model=_build_tiny_model(),
+        args=_build_training_args(
+            str(tmp_path),
+            max_steps=2,
+            gradient_accumulation_steps=grad_accum,
+            use_cpu=True,
+        ),
+        train_dataset=dataset,
+        eval_dataset=dataset,
+        callbacks=[TraceMLTrainerCallback()],
+    )
+    for _ in range(2):
+        trainer.train()
+        batches = _drain_step_time_queue()
+        assert len(batches) == 2
+        assert all(
+            any(event.name == DATALOADER_STREAM for event in batch.events)
+            for batch in batches
+        )
+        capture = begin_step_capture()
+        assert not capture.timing_events
+        # Ordinary DataLoaders bypass Trainer.evaluate/predict's own scopes.
+        # A larger loader also guards against silently accumulating events.
+        loader = torch.utils.data.DataLoader(torch.arange(1000), batch_size=1)
+        with torch.inference_mode():
+            assert sum(batch.numel() for batch in loader) == 1000
+        assert begin_step_capture() is capture
+        assert not capture.timing_events
+        assert not _drain_step_time_queue()
+
+        assert "eval_loss" in trainer.evaluate()
+        assert trainer.predict(dataset).predictions.shape[0] == len(dataset)
+        assert not any(
+            event.name == DATALOADER_STREAM
+            for event in begin_step_capture().timing_events
+        )

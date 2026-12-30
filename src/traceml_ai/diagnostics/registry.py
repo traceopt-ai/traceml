@@ -33,7 +33,9 @@ class ModelDiagnosticContext:
     step_memory_metrics: Sequence[StepMemoryCombinedMetric]
     step_time_window: Optional[StepTimeWindow] = None
     step_time_diagnosis: Optional[StepDiagnosis] = None
+    step_time_stale: bool = False
     step_memory_status_message: Optional[str] = None
+    step_memory_stale: bool = False
     gpu_total_bytes: Optional[float] = None
 
 

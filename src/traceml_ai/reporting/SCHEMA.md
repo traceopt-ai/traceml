@@ -107,6 +107,33 @@ timestamp bounds, and Step Memory uses the same inclusive step bounds. Without
 Step Time, the latest System/Process timestamp anchors a time-only window and
 the step bounds remain `null`.
 
+`step_coverage` is present only when a summary was requested through one step.
+The analysis window then ignores later steps:
+
+```json
+"step_coverage": {
+  "requested_step": 400,
+  "complete": false,
+  "included_start_step": 2,
+  "included_end_step": 395,
+  "expected_ranks": 2,
+  "ranks": [
+    {"global_rank": 0, "covered": true, "last_step": 400},
+    {"global_rank": 1, "covered": false, "last_step": 395}
+  ]
+}
+```
+
+`expected_ranks` is the launched rank count, or the world size recorded with
+the samples when that is larger. A recorded size above 1024 is ignored.
+`complete` is true when every expected rank completed `requested_step` and the
+analysis window ends there. `last_step` is the rank's last completed step at or
+before the requested one, or `null` when it has none.
+
+When the ranks share no completed step up to the requested one, the report
+includes no samples: the included steps and the bounds of `analysis_window` are
+`null`, and `ranks` still says how far each rank got.
+
 Each section reports its sample count and source-sample timestamp bounds. The
 same analysis bounds also appear in every section's `metadata`. All of these
 bounds are integer Unix nanoseconds.

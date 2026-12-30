@@ -5,8 +5,12 @@ Trainer, in both the ``lightning`` and the legacy ``pytorch_lightning``
 namespace, and asserts on the step batches the callback publishes.
 """
 
+import copy
+import functools
+import gc
 import importlib
 import logging
+import weakref
 
 import pytest
 
@@ -557,6 +561,94 @@ def test_lightning_trainer_second_fit_does_not_inherit_pending_events(L):
     assert [b.step for b in second] == [5, 6]
     assert _counts(second, FETCH) == [1, 1]
     assert _counts(second, FORWARD) == [1, 1]
+
+
+def test_lightning_module_copied_during_fit_is_independent(L):
+    traceml_lightning.init()
+    train, _ = _loaders()
+    results = {}
+
+    class CopyProbe(L.Callback):
+        def on_train_batch_end(self, trainer, pl_module, *args):
+            if results:
+                return
+            copied = copy.deepcopy(pl_module)
+            copied.zero_grad(set_to_none=True)
+            pl_module.zero_grad(set_to_none=True)
+            copied.training_step(next(iter(train)), 0).backward()
+            results["copy"] = copied.net[0].weight.grad is not None
+            results["original"] = pl_module.net[0].weight.grad is not None
+            copied(next(iter(train))[0])
+            ref = weakref.ref(copied)
+            del copied
+            gc.collect()
+            results["released"] = ref() is None
+
+    _trainer(
+        L, [traceml_lightning.TraceMLCallback(), CopyProbe()], max_steps=2
+    ).fit(_module_class(L)(), train_dataloaders=train)
+
+    assert results["released"], "the forward observer keeps the copy alive"
+    assert results["copy"] and not results["original"]
+
+
+@pytest.mark.parametrize(
+    "kind", ["method", "partial", "partialmethod", "submodule-method"]
+)
+def test_lightning_copy_outlives_fit(L, kind):
+    traceml_lightning.init()
+    train, _ = _loaders()
+    grads = {}
+    kept = []
+
+    def step(module, batch, batch_idx):
+        x, y = batch
+        return nn.functional.cross_entropy(module(x), y)
+
+    class Head(nn.Linear):
+        head_step = step
+
+    class Model(_module_class(L)):
+        training_step = (
+            functools.partialmethod(step) if kind == "partialmethod" else step
+        )
+
+        def __init__(self):
+            super().__init__()
+            self.net = Head(8, 4)
+            if kind == "partial":
+                self.training_step = functools.partial(step, self)
+            elif kind == "submodule-method":
+                self.training_step = self.net.head_step
+
+    class CopyProbe(L.Callback):
+        def on_train_batch_end(self, trainer, pl_module, *args):
+            if kept:
+                return
+            copied = copy.deepcopy(pl_module)
+            copied.zero_grad(set_to_none=True)
+            pl_module.zero_grad(set_to_none=True)
+            copied.training_step(next(iter(train)), 0).backward()
+            grads["copy"] = copied.net.weight.grad is not None
+            grads["original"] = pl_module.net.weight.grad is not None
+            kept.append(copied)
+
+    model = Model()
+    assigned = model.__dict__.get("training_step")
+    trainer = _trainer(
+        L, [traceml_lightning.TraceMLCallback(), CopyProbe()], max_steps=2
+    )
+    trainer.fit(model, train_dataloaders=train)
+
+    assert grads == {"copy": True, "original": False}
+    assert _counts(drain_step_time_batches(), FORWARD) == [1, 1]
+    assert model.__dict__.get("training_step") is assigned
+
+    refs = [weakref.ref(model), weakref.ref(trainer)]
+    del model, trainer, assigned
+    gc.collect()
+    assert [ref() for ref in refs] == [None, None]
+    kept[0].training_step(next(iter(train)), 0).backward()
 
 
 def test_lightning_inference_after_fit_records_no_fetches(L):

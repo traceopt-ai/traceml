@@ -43,6 +43,7 @@ def final_summary(
     poll_interval_sec: float = 0.1,
     print_text: bool = False,
     rank0_only: bool = True,
+    through_step: Optional[int] = None,
 ) -> Optional[Dict[str, Any]]:
     """Return the full final-summary payload for the active session.
 
@@ -56,6 +57,14 @@ def final_summary(
         Print the matching ``final_summary.txt`` artifact when available.
     rank0_only:
         Return ``None`` on non-primary ranks when true.
+    through_step:
+        Last training step to include, in TraceML's own step count. That
+        count starts again in a resumed run, so a trainer's ``global_step``
+        can be higher. The report then ends at that step and has a
+        ``step_coverage`` entry that says whether every expected rank
+        completed it, with the steps and ranks included. The call does not
+        wait for missing measurements. By default the report covers whatever
+        data has arrived.
 
     Returns
     -------
@@ -68,12 +77,15 @@ def final_summary(
     RuntimeError
         If session history is unavailable, the aggregator returns an error, or
         the request times out.
+    ValueError
+        If ``through_step`` is not a non-negative integer.
     """
     return _final_summary(
         timeout_sec=timeout_sec,
         poll_interval_sec=poll_interval_sec,
         print_text=print_text,
         rank0_only=rank0_only,
+        through_step=through_step,
     )
 
 
@@ -191,6 +203,12 @@ def wrap_backward(loss: Any) -> Any:
     RuntimeError
         If TraceML has not been initialized or automatic backward
         instrumentation is active.
+
+    Notes
+    -----
+    Calls are timed only inside a traced step. Elsewhere ``backward`` runs as
+    usual and nothing is recorded. A step covers only the thread that opened
+    it.
     """
     from traceml_ai.sdk import wrap_backward as _wrap_backward
 
@@ -218,6 +236,13 @@ def wrap_optimizer(optimizer: Any) -> Any:
     RuntimeError
         If TraceML has not been initialized, automatic optimizer
         instrumentation is active, or the instance cannot be wrapped safely.
+
+    Notes
+    -----
+    Calls are timed only inside a traced step, so keep ``optimizer.step()``
+    inside the ``trace_step(...)`` block. Elsewhere the optimizer steps as
+    usual and nothing is recorded. A step covers only the thread that opened
+    it.
     """
     from traceml_ai.sdk import wrap_optimizer as _wrap_optimizer
 
@@ -249,7 +274,9 @@ def wrap_h2d(obj: Any) -> Any:
     Notes
     -----
     Use this after initialization in manual mode, or in selective mode with
-    automatic H2D timing disabled.
+    automatic H2D timing disabled. Call ``.to(...)`` inside
+    ``trace_step(...)``; a transfer outside a traced step still runs but is
+    not timed.
     """
     from traceml_ai.sdk import wrap_h2d as _wrap_h2d
 

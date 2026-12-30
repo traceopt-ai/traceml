@@ -261,7 +261,6 @@ class TraceMLCallback(_CallbackBase):
         self._batch_to_device_strategy = None
         self._original_batch_to_device = None
         self._forward = ForwardObserver(
-            self,
             disabled=_traceml_disabled,
             on_error=_log_lightning_error,
             region=timed_region,
@@ -365,7 +364,7 @@ class TraceMLCallback(_CallbackBase):
         # Attach after EMA copies and checkpoint restoration are complete.
         try:
             self._forward.install(
-                trainer, pl_module, self._forward_target(pl_module)
+                self, trainer, pl_module, self._forward_target(pl_module)
             )
         except Exception as e:
             _log_lightning_error("forward timing unavailable", e)

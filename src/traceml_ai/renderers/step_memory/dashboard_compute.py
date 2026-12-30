@@ -69,6 +69,7 @@ class StepMemoryDashboardComputer:
                     metrics=self._last_ok.metrics,
                     status_message=msg,
                     gpu_total_bytes=self._last_ok.gpu_total_bytes,
+                    stale=True,
                 )
 
         return StepMemoryCombinedResult(

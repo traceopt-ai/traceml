@@ -29,7 +29,13 @@ from .formatting import (
     format_gb_pair,
     num,
 )
-from .resource_chart import gpu_color, resource_chart_options
+from .resource_chart import (
+    build_metric_card,
+    build_resource_chart,
+    resource_chart_options,
+    series_color,
+    update_resource_chart,
+)
 
 _GPU_TILES = {
     "util": ("GPU utilization", theme.GPU_ICON, "#0d9e91"),
@@ -175,7 +181,7 @@ def _device_summary(devices: Sequence[GpuDeviceMetrics]) -> str:
         idx = device.gpu_idx
         memory = " ".join(format_gb_pair(device.memory.value, None)).rstrip()
         rows.append(
-            f'<tr><th scope="row" style="--trace:{gpu_color(idx)}"><span>GPU </span>{idx}</th>'
+            f'<tr><th scope="row" style="--trace:{series_color(idx)}"><span>GPU </span>{idx}</th>'
             f'<td>{num(device.utilization.value, "{:.1f}%")}</td>'
             f"<td>{memory}</td>"
             f'<td>{num(device.power.value, "{:.0f} W")}</td>'
@@ -284,14 +290,6 @@ def _resource_header(panel: Dict[str, Any], name: str) -> None:
             panel[f"{name}_window"] = ui.label("")
 
 
-def _build_resource_chart(panel: Dict[str, Any], name: str) -> None:
-    panel[f"{name}_chart"] = ui.echart({}).classes("tml-resource-chart")
-    panel[f"{name}_chart"].set_visibility(False)
-    panel[f"{name}_empty"] = ui.label("Waiting for data").classes(
-        "cmeta tml-resource-chart tml-resource-empty"
-    )
-
-
 def _build_host_details(panel: Dict[str, Any]) -> None:
     with ui.element("section").classes("tml-resource-view"):
         _resource_header(panel, "host")
@@ -303,7 +301,7 @@ def _build_host_details(panel: Dict[str, Any]) -> None:
                         panel[f"{key}_value"] = ui.label(NA).classes(
                             "cmeta tml-host-value"
                         )
-                    _build_resource_chart(panel, key)
+                    build_resource_chart(panel, key)
 
 
 def _build_gpu_details(panel: Dict[str, Any]) -> None:
@@ -315,24 +313,13 @@ def _build_gpu_details(panel: Dict[str, Any]) -> None:
         _resource_header(panel, "gpu")
         with ui.element("div").classes("tml-system-grid"):
             for key, (title, icon, color) in _GPU_TILES.items():
-                pressed = "true" if key == panel["gpu_metric"] else "false"
-                card = (
-                    ui.element("button")
-                    .classes("glass tml-resource tml-gpu-card")
-                    .props(f'type=button aria-pressed="{pressed}"')
-                    .style(f"--trace:{color}")
-                )
+                card, reading = build_metric_card(title, icon, color)
+                card.props["aria-pressed"] = str(
+                    key == panel["gpu_metric"]
+                ).lower()
                 card.on("click", partial(_select_gpu_metric, panel, key))
                 panel["gpu_cards"][key] = card
-                with card:
-                    with ui.element("div").classes("tml-resource-title"):
-                        ui.html(
-                            theme.resource_icon(icon, color), sanitize=False
-                        )
-                        ui.label(title)
-                    panel["gpu_readings"][key] = ui.html(
-                        NA, sanitize=False
-                    ).classes("tml-reading")
+                panel["gpu_readings"][key] = reading
 
         with ui.element("section").classes("glass tml-system-details"):
             with ui.element("div").classes("tml-system-head"):
@@ -340,11 +327,7 @@ def _build_gpu_details(panel: Dict[str, Any]) -> None:
                     "ctitle"
                 )
                 panel["gpu_limit"] = ui.label("").classes("cmeta")
-            _build_resource_chart(panel, "gpu")
-            # A wrapping legend keeps each device visible on narrow screens.
-            panel["gpu_legend"] = ui.html("", sanitize=False).classes(
-                "tml-gpu-legend"
-            )
+            build_resource_chart(panel, "gpu", legend=True)
 
         panel["device_summary"] = ui.html("", sanitize=False).classes(
             "glass tml-device-summary"
@@ -370,7 +353,7 @@ def _set_gpu_layout(panel: Dict[str, Any], layout: str) -> None:
     panel["gpu_container"].style(f"display:{'block' if kept else 'none'};")
 
 
-def _update_resource_chart(
+def _refresh_system_chart(
     panel: Dict[str, Any],
     key: str,
     overview: Optional[SystemOverview],
@@ -394,22 +377,8 @@ def _update_resource_chart(
         )
     if signature == panel.get(f"_{name}_sig"):
         return
-    chart = panel[f"{name}_chart"]
-    empty = panel[f"{name}_empty"]
     options = resource_chart_options(key, overview, accent, devices)
-    chart.set_visibility(options is not None)
-    empty.set_visibility(options is None)
-    if options is None:
-        empty.text = "Not reported" if overview else "Waiting for data"
-        chart.options["series"] = []
-    else:
-        chart.options.update(options)
-    if gpu:
-        panel["gpu_legend"].content = "".join(
-            f'<span style="--trace:{line["lineStyle"]["color"]}">{line["name"]}</span>'
-            for line in chart.options["series"]
-        )
-    chart.update()
+    update_resource_chart(panel, name, options, has_data=overview is not None)
     panel[f"_{name}_sig"] = signature
 
 
@@ -519,7 +488,7 @@ def _update_system_tiles(
     panel["cpu_value"].text = cpu
     panel["ram_value"].text = ram
     for key in _HOST_TILES:
-        _update_resource_chart(panel, key, overview)
+        _refresh_system_chart(panel, key, overview)
 
     average = "Average per GPU" if devices > 1 else "Average"
     for key, tile in panel["gpu_readings"].items():
@@ -558,7 +527,7 @@ def _update_gpu_chart(panel: Dict[str, Any]) -> None:
             limit_text = f"{limit:g} W limit{suffix}"
     panel["gpu_limit"].text = limit_text
 
-    _update_resource_chart(panel, key, overview, devices)
+    _refresh_system_chart(panel, key, overview, devices)
 
 
 def update_system_section(panel: Dict[str, Any], data: Any) -> None:

@@ -319,6 +319,12 @@ standard step-level timing and memory.
   `transformers>=4.46.1`, where `Trainer.get_batch_samples` is available. If an
   older version is installed manually, TraceML warns once and lets training
   continue, but omits training Input Wait and pre-step H2D measurements.
+- **Post-training input timing.** Once a traced training attempt starts,
+  DataLoader timing requires an explicit timing scope on that thread. Ordinary
+  inference fetches after training are not recorded; later `Trainer.train()`
+  calls still record training Input Wait. This policy persists for the thread's
+  lifetime, so subsequent manual `trace_step` loops without an input timing
+  scope also leave DataLoader fetches untimed.
 - **Lifecycle guard.** Failure/retry cleanup and duplicate-callback handling
   require automatic launch or `traceml_hf.init()` to install the Trainer
   lifecycle guard. If installation fails, TraceML reports the error and

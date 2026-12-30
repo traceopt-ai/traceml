@@ -8,6 +8,7 @@ from functools import wraps
 
 from traceml_ai.instrumentation.patches.dataloader_patch import (
     dataloader_timing_scope,
+    require_dataloader_timing_scope,
 )
 from traceml_ai.instrumentation.patches.h2d_auto_timer_patch import (
     h2d_auto_timer,
@@ -620,6 +621,8 @@ def _install_trainer_lifecycle_guard(trainer_class=None) -> None:
             # Keep timing off for the attempt and let the training iterator
             # proxy enable it narrowly around each real training fetch.
             with dataloader_timing_scope(lambda: False):
+                # Unscoped fetches after this attempt have no step to own them.
+                require_dataloader_timing_scope()
                 return original(trainer, *args, **kwargs)
         finally:
             # This runs before Accelerate handles an OOM and retries the same

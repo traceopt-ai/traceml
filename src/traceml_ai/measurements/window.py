@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import sqlite3
 from dataclasses import dataclass
-from typing import Optional
+from typing import Any, Optional
 
 from traceml_ai.telemetry.retention import (
     DEFAULT_HISTORY_RETENTION_S,
@@ -20,6 +20,11 @@ from traceml_ai.utils.step_windows import (
     DEFAULT_WARMUP_STEPS,
     warmup_prefix_length,
 )
+
+# Largest world size step coverage takes from the samples. It lists every
+# expected rank, so one corrupt value must not turn into a list of millions.
+# The W&B exporter stops at the same number of ranks.
+_MAX_RECORDED_WORLD_SIZE = 1024
 
 
 @dataclass(frozen=True, slots=True)
@@ -46,6 +51,7 @@ def resolve_analysis_window(
     *,
     retention_s: float = DEFAULT_HISTORY_RETENTION_S,
     warmup_steps: int = DEFAULT_WARMUP_STEPS,
+    through_step: Optional[int] = None,
 ) -> AnalysisWindow:
     """Resolve one completed-step window, with a periodic-data fallback.
 
@@ -56,9 +62,15 @@ def resolve_analysis_window(
     left out. The time bounds that System and Process use start at the end
     of the last left-out step, where the first kept step began, so with one
     step left out they are the same as without the exclusion.
+
+    ``through_step`` drops later steps, so the window ends at the last step at
+    or before it that every rank completed. Without one, the window selects no
+    samples and has no anchor.
     """
     retention = parse_history_retention(retention_s)
     steps = _common_completed_steps(connection)
+    if through_step is not None:
+        steps = [item for item in steps if item[0] <= through_step]
     if steps:
         end_step, end_time_unix_ns = steps[-1]
         cutoff = end_time_unix_ns - round(retention * 1_000_000_000)
@@ -79,6 +91,17 @@ def resolve_analysis_window(
             start_step=start_step,
             end_step=end_step,
             warmup_steps_excluded=excluded,
+        )
+
+    if through_step is not None:
+        # Steps are numbered from one and times are Unix times, so zeros
+        # select nothing. The readers take missing bounds as unbounded.
+        return AnalysisWindow(
+            retention_s=retention,
+            start_time_unix_ns=0,
+            end_time_unix_ns=0,
+            start_step=0,
+            end_step=0,
         )
 
     bounds = _periodic_bounds(connection, retention_s=retention)
@@ -135,6 +158,65 @@ def _common_completed_steps(
     return [(int(row[0]), int(row[1])) for row in rows]
 
 
+def read_step_coverage(
+    connection: sqlite3.Connection,
+    window: AnalysisWindow,
+    *,
+    through_step: int,
+    expected_world_size: Optional[int] = None,
+) -> dict[str, Any]:
+    """
+    Report which ranks completed ``through_step`` and which steps were used.
+
+    ``expected_world_size`` is the launched rank count. ``traceml serve``
+    assumes one rank when it is not told, so a larger world size recorded with
+    the samples wins. The number of ranks seen stands in for a missing one.
+    """
+    rows = connection.execute(
+        """
+        SELECT
+            COALESCE(global_rank, rank) AS rank_id,
+            MAX(CASE WHEN world_size BETWEEN 1 AND ? THEN world_size END),
+            MAX(CASE WHEN step <= ? THEN step END),
+            MAX(step = ?)
+        FROM step_time_samples
+        WHERE COALESCE(global_rank, rank) IS NOT NULL
+          AND step IS NOT NULL
+          AND timestamp_unix_ns IS NOT NULL
+          AND events_json IS NOT NULL
+          AND events_json != ''
+        GROUP BY rank_id
+        ORDER BY rank_id;
+        """,
+        (_MAX_RECORDED_WORLD_SIZE, through_step, through_step),
+    ).fetchall()
+
+    recorded = max((int(row[1]) for row in rows if row[1]), default=len(rows))
+    expected = max(expected_world_size or 0, recorded)
+    last_steps = {int(row[0]): row[2] for row in rows}
+    covered = {int(row[0]) for row in rows if row[3]}
+    ranks = sorted(set(range(expected)) | set(last_steps))
+    has_steps = window.anchor == "step_time"
+    return {
+        "requested_step": through_step,
+        "complete": bool(ranks)
+        and has_steps
+        and window.end_step == through_step
+        and covered.issuperset(ranks),
+        "included_start_step": window.start_step if has_steps else None,
+        "included_end_step": window.end_step if has_steps else None,
+        "expected_ranks": expected,
+        "ranks": [
+            {
+                "global_rank": rank,
+                "covered": rank in covered,
+                "last_step": last_steps.get(rank),
+            }
+            for rank in ranks
+        ],
+    }
+
+
 def _periodic_bounds(
     connection: sqlite3.Connection,
     *,
@@ -162,4 +244,8 @@ def _periodic_bounds(
     )
 
 
-__all__ = ["AnalysisWindow", "resolve_analysis_window"]
+__all__ = [
+    "AnalysisWindow",
+    "read_step_coverage",
+    "resolve_analysis_window",
+]

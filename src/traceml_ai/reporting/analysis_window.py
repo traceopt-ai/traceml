@@ -23,8 +23,16 @@ _SECTION_TABLES = {
 _STEP_SECTIONS = frozenset({"step_time", "step_memory"})
 
 
+def _reported_window(window: AnalysisWindow) -> AnalysisWindow:
+    """Return a window without an anchor, which selects nothing, as nulls."""
+    if window.anchor is not None:
+        return window
+    return AnalysisWindow(retention_s=window.retention_s)
+
+
 def analysis_window_metadata(window: AnalysisWindow) -> dict[str, Any]:
     """Return common fields embedded in every section metadata block."""
+    window = _reported_window(window)
     return {
         "analysis_start_time_unix_ns": window.start_time_unix_ns,
         "analysis_end_time_unix_ns": window.end_time_unix_ns,
@@ -51,6 +59,7 @@ def build_analysis_window_payload_from_connection(
         section: _section_observation(connection, section, table, window)
         for section, table in _SECTION_TABLES.items()
     }
+    window = _reported_window(window)
     return {
         "anchor": window.anchor,
         "retention_s": window.retention_s,

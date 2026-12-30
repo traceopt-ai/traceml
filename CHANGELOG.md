@@ -7,6 +7,22 @@ which carry the full historical notes for versions predating this file.
 
 ## [Unreleased]
 
+- `traceml.final_summary(through_step=N)` reports on the steps up to N and adds
+  `step_coverage`, which says whether every expected rank completed step N and
+  lists the steps and ranks included. The printed report has a line that says
+  so when coverage is incomplete. Calls without it are unchanged. (#646)
+
+- Backward and optimizer timing now records only the calls made inside a
+  traced step. Optimizer steps and `wrap_backward` calls between traced steps
+  used to be added to the next step, so these times can now be lower for
+  scripts that trace only some updates. An `optimizer.step()` placed after the
+  `trace_step` block is no longer timed, and Compute is then unavailable.
+- `traceml.wrap_h2d()` now times only transfers made inside `trace_step`.
+  Transfers between steps, such as in an evaluation loop, used to pile up
+  and count toward the next step, so `h2d_ms` can now be lower. A script
+  that moves every batch before the step no longer reports `h2d_ms`; move
+  the batch inside the step to time it.
+
 - Host-to-device timing now records transfers that name the GPU by its
   ordinal, such as `batch.to(rank)` or `batch.to(device=0)`. These calls
   were not timed before, so `h2d_ms` can now be higher for such scripts.
@@ -14,6 +30,10 @@ which carry the full historical notes for versions predating this file.
   `torch.inference_mode()` or `torch.no_grad()` are no longer timed. An
   inference or validation loop between training steps used to pile up timing
   events and add its whole pass to the next step's Input Wait.
+- A `LightningModule` deep-copied during `fit` now runs its own
+  `training_step`. The forward observer keeps no reference to modules after
+  their forward call. A copy that outlives the fit no longer keeps the
+  original module and its trainer in memory.
 - DataLoader loops that run after a Lightning `fit`, `validate`, `test` or
   `predict` (for example plain inference) no longer pile up timing events that
   are never published. Once `TraceMLCallback` has run, fetches on that thread
@@ -42,6 +62,15 @@ which carry the full historical notes for versions predating this file.
   consistent signed percentages with one decimal place. Unavailable trends
   display as `—` instead of a fabricated zero; valid zero changes remain
   `+0.0%`.
+
+- Memory growth notes now read the same in the terminal, the dashboard and the
+  final summary, for example `peak reserved: 4.01 GiB -> 4.18 GiB (+180 MiB,
+  +4.4%, ~1.00 MiB/step) over 100 steps, 99 missing`. The rate divides the
+  growth between the compared bands by their distance in step IDs. Before, it
+  was twice as high as the real growth when every second step was recorded, and
+  a peak in the first step could hide it. A note starts with `Stale metrics:`
+  while the terminal or the dashboard shows figures from an earlier read, and
+  the dashboard evidence belongs to the metric that the note names.
 
 - **Breaking (advanced Python trend helpers):** The exported types in
   `traceml_ai.analytics.trends` no longer accept or expose
