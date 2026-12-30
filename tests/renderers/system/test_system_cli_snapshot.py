@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import sqlite3
 
+import pytest
 from rich.console import Console
 
 from tests.renderers.system.conftest import GB, gpu
@@ -277,3 +278,30 @@ def test_a_database_with_no_samples_is_not_an_idle_host(tmp_path):
     assert out["ram_used"] is None
     assert out["ram_total"] is None
     assert "CPU 0.0%" not in _render_text(path)
+
+
+@pytest.mark.parametrize(
+    ("readings", "expected", "display"),
+    [
+        ((10.0, None), (10.0, 10.0, "n0"), "CPU 10.0% / 10.0% n0"),
+        ((None, None), (None, None, None), "CPU N/A / N/A"),
+        ((0.0, None), (0.0, 0.0, "n0"), "CPU 0.0% / 0.0% n0"),
+        ((0.0, 10.0), (5.0, 10.0, "n1"), "CPU 5.0% / 10.0% n1"),
+    ],
+)
+def test_cluster_cpu_rollup_distinguishes_missing_from_zero(
+    system_db, readings, expected, display
+):
+    path = system_db(ticks=5, hostnames=("node-0", "node-1"))
+    with sqlite3.connect(path) as conn:
+        for rank, reading in enumerate(readings):
+            conn.execute(
+                "UPDATE system_samples SET cpu_percent = ? WHERE node_rank = ?",
+                (reading, rank),
+            )
+
+    snapshot = SystemCLIComputer(path).compute()
+    assert snapshot["view"] == "cluster"
+    cpu = snapshot["metrics"]["cpu"]
+    assert (cpu["median"], cpu["worst"], cpu["worst_node"]) == expected
+    assert display in _render_text(path)
