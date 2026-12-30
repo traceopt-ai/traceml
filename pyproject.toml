@@ -54,6 +54,12 @@ dependencies = [
     "pyyaml>=6.0",
 ]
 
+[project.urls]
+Documentation = "https://docs.traceopt.ai/"
+Repository = "https://github.com/traceopt-ai/traceml"
+Changelog = "https://github.com/traceopt-ai/traceml/blob/main/CHANGELOG.md"
+Issues = "https://github.com/traceopt-ai/traceml/issues"
+
 [project.optional-dependencies]
 
 dashboard = [
