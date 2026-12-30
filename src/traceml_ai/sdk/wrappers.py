@@ -6,10 +6,14 @@ import functools
 import types
 from typing import Any, Callable, Iterator
 
+import torch
 import torch.nn as nn
 from torch.utils.data import DataLoader
 
 from traceml_ai.instrumentation.h2d import should_time_h2d
+from traceml_ai.instrumentation.patches.dataloader_patch import (
+    _timing_allowed as _dataloader_timing_allowed,
+)
 from traceml_ai.instrumentation.patches.dataloader_patch import (
     is_traceml_dataloader_iterator,
 )
@@ -58,6 +62,13 @@ class _WrappedDataLoaderIterator:
         return self
 
     def __next__(self) -> Any:
+        if (
+            not _dataloader_timing_allowed()
+            or torch.is_inference_mode_enabled()
+            or not torch.is_grad_enabled()
+        ):
+            return next(self._iterator)
+
         with timed_region(
             name="_traceml_internal:dataloader_next",
             scope=TimeScope.STEP,
@@ -128,6 +139,9 @@ def wrap_dataloader_fetch(obj: Any) -> Any:
       prevent duplicate instrumentation.
     - Custom iterators remain allowed even when torch DataLoader auto patching
       is active.
+    - During inference, wrap the entire loop (including batch fetching) in
+      `torch.no_grad()` or `torch.inference_mode()`; `model.eval()` alone does
+      not disable fetch timing.
     """
     if manual_wrapper_disabled():
         return obj
