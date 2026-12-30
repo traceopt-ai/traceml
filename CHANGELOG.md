@@ -36,6 +36,10 @@ which carry the full historical notes for versions predating this file.
   are timed only during Lightning training, also in a later manual
   `trace_step` loop.
 
+- A training loop that catches an error from the `DataLoader` and asks for the
+  next batch now gets it, as in plain PyTorch. TraceML used to end the epoch
+  there without an error.
+
 - Live Step Time now shares the final report's one-step startup policy.
   Startup step IDs are excluded after rank alignment, before calculating
   timing metrics and trends. A window containing only one step keeps it;

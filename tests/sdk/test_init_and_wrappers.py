@@ -931,7 +931,7 @@ def test_auto_dataloader_patch_records_gpu_events(monkeypatch):
     ]
 
 
-def test_dataloader_patch_recognizes_only_its_own_generator():
+def test_dataloader_patch_recognizes_only_its_own_iterator():
     from torch.utils.data import DataLoader
 
     import traceml_ai.instrumentation.patches.dataloader_patch as dataloader_patch
