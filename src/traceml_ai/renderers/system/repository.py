@@ -61,23 +61,6 @@ class SystemRepository:
             return "", ()
         return "WHERE node_rank = ?", (int(self._node_rank),)
 
-    def fetch_latest_system_sample(
-        self,
-        conn: sqlite3.Connection,
-    ) -> Optional[sqlite3.Row]:
-        """
-        Fetch the latest system sample for the configured node filter.
-        """
-        where_sql, params = self.node_rank_filter()
-        sql = f"""
-            SELECT *
-            FROM system_samples
-            {where_sql}
-            ORDER BY id DESC
-            LIMIT 1;
-        """
-        return conn.execute(sql, params).fetchone()
-
     def fetch_recent_system_samples(
         self,
         conn: sqlite3.Connection,
