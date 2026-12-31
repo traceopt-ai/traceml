@@ -245,60 +245,57 @@ def update_step_memory_section(
     *,
     prefer_metric: str = "peak_allocated",
 ) -> None:
-    try:
-        view = _normalize(_select_metric(payload, prefer_metric))
-        if view is None:
-            msg = getattr(payload, "status_message", None)
-            if not isinstance(msg, str) and isinstance(payload, dict):
-                msg = payload.get("status_message")
-            if isinstance(msg, str) and "No GPU detected" in msg:
-                panel["win"].text = "no GPU"
-                panel["hint"].text = (
-                    "No GPU present, so step memory is unavailable."
-                )
-                # Nothing drawn yet: the card has nothing to show on this
-                # run, so its cell leaves the row.
-                if panel.get("_last") is None:
-                    _show_cell(panel, False)
-                return
-            view = panel.get("_last")
-        if view is None:
+    view = _normalize(_select_metric(payload, prefer_metric))
+    if view is None:
+        msg = getattr(payload, "status_message", None)
+        if not isinstance(msg, str) and isinstance(payload, dict):
+            msg = payload.get("status_message")
+        if isinstance(msg, str) and "No GPU detected" in msg:
+            panel["win"].text = "no GPU"
+            panel[
+                "hint"
+            ].text = "No GPU present, so step memory is unavailable."
+            # Nothing drawn yet: the card has nothing to show on this
+            # run, so its cell leaves the row.
+            if panel.get("_last") is None:
+                _show_cell(panel, False)
             return
-        _show_cell(panel, True)
-        panel["_last"] = view
-        panel["hint"].text = ""
+        view = panel.get("_last")
+    if view is None:
+        return
+    _show_cell(panel, True)
+    panel["_last"] = view
+    panel["hint"].text = ""
 
-        chart = panel["chart"]
-        cats = [str(s) for s in view.steps]
-        chart.options["xAxis"]["data"] = cats
-        chart.options["series"][0]["name"] = (
-            "Peak" if view.single_rank else "Worst"
-        )
-        chart.options["series"][0]["data"] = view.worst_gb
-        chart.options["series"][1]["data"] = (
-            [] if view.single_rank else view.median_gb
-        )
-        chart.update()
+    chart = panel["chart"]
+    cats = [str(s) for s in view.steps]
+    chart.options["xAxis"]["data"] = cats
+    chart.options["series"][0]["name"] = (
+        "Peak" if view.single_rank else "Worst"
+    )
+    chart.options["series"][0]["data"] = view.worst_gb
+    chart.options["series"][1]["data"] = (
+        [] if view.single_rank else view.median_gb
+    )
+    chart.update()
 
-        panel["win"].text = f"{len(view.steps)} aligned steps"
-        k = panel["kpis"]
-        k["peak"].content = theme.kval(
-            f"{view.worst.last / BYTES_PER_GB:.2f}", "GiB"
-        )
-        k["p95"].content = theme.kval(
-            f"{view.worst.p95 / BYTES_PER_GB:.2f}", "GiB"
-        )
-        k["avg"].content = theme.kval(
-            f"{view.worst.avg100 / BYTES_PER_GB:.2f}", "GiB"
-        )
-        trend = view.worst.trend
-        k["trend"].content = (
-            theme.kval("—")
-            if trend is None
-            else theme.kval(f"{trend * 100.0:+.1f}", "%")
-        )
-    except Exception:
-        pass
+    panel["win"].text = f"{len(view.steps)} aligned steps"
+    k = panel["kpis"]
+    k["peak"].content = theme.kval(
+        f"{view.worst.last / BYTES_PER_GB:.2f}", "GiB"
+    )
+    k["p95"].content = theme.kval(
+        f"{view.worst.p95 / BYTES_PER_GB:.2f}", "GiB"
+    )
+    k["avg"].content = theme.kval(
+        f"{view.worst.avg100 / BYTES_PER_GB:.2f}", "GiB"
+    )
+    trend = view.worst.trend
+    k["trend"].content = (
+        theme.kval("—")
+        if trend is None
+        else theme.kval(f"{trend * 100.0:+.1f}", "%")
+    )
 
 
 def _select_metric(payload: Any, preferred: str) -> Optional[Any]:

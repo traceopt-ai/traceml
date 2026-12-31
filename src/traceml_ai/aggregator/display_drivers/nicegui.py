@@ -78,6 +78,7 @@ from traceml_ai.aggregator.display_drivers.server_readiness import (
     watch_server_startup,
 )
 from traceml_ai.aggregator.display_drivers.staleness import format_staleness
+from traceml_ai.loggers.error_log import log_internal_exception
 from traceml_ai.renderers.base_renderer import DashboardRenderer
 from traceml_ai.renderers.context.renderer import ContextRenderer
 from traceml_ai.renderers.model_diagnostics.renderer import (
@@ -287,6 +288,9 @@ class NiceGUIDisplayDriver(BaseDisplayDriver):
 
         # ---- Timer tracking (per client/session) ----
         self._timer_clients: set[str] = set()
+
+        # ---- Deduplicated card error logging ----
+        self._logged_card_errors: set[Tuple[str, str, str]] = set()
 
         # ---- Registration ----
         self._registered: bool = False
@@ -567,9 +571,10 @@ class NiceGUIDisplayDriver(BaseDisplayDriver):
                             continue
                         try:
                             update_fn(cards, data)
-                        except Exception:
+                        except Exception as exc:
                             # Best-effort: keep the UI alive if a section
                             # fails.
+                            self._log_card_error(layout, exc)
                             render_error(cards, "could not update")
                     except Exception:
                         # The page is gone (e.g. NiceGUI deleted a client
@@ -691,6 +696,7 @@ class NiceGUIDisplayDriver(BaseDisplayDriver):
             try:
                 new_data[layout] = fn()
             except Exception as e:
+                self._log_card_error(layout, e)
                 new_data[layout] = LayoutError(str(e))
 
         context = new_data.get(CONTEXT_LAYOUT)
@@ -714,6 +720,25 @@ class NiceGUIDisplayDriver(BaseDisplayDriver):
         ):
             self._last_data_monotonic = time.monotonic()
 
+    def _log_card_error(self, card_name: str, exc: Exception) -> None:
+        """Log each (card, error) pair once with a traceback; never raises."""
+        try:
+            if self._logger is None:
+                return
+            key = (card_name, type(exc).__name__, str(exc))
+            if key in self._logged_card_errors:
+                return
+            if len(self._logged_card_errors) >= 1000:
+                self._logged_card_errors.clear()
+            self._logged_card_errors.add(key)
+            log_internal_exception(
+                self._logger,
+                f"[TraceML] Dashboard card {card_name!r} failed: {exc}",
+                exc,
+            )
+        except Exception:
+            pass
+
     def _compute_model_payloads(self) -> Dict[str, Any]:
         """Fan one live Step Time result to the hero and diagnostics rail."""
         if self._step_time_session is None or self._model_diagnostics is None:
@@ -722,6 +747,7 @@ class NiceGUIDisplayDriver(BaseDisplayDriver):
         try:
             step_time = self._step_time_session.refresh()
         except Exception as exc:
+            self._log_card_error(MODEL_COMBINED_LAYOUT, exc)
             error = LayoutError(str(exc))
             return {
                 MODEL_COMBINED_LAYOUT: error,
@@ -733,6 +759,7 @@ class NiceGUIDisplayDriver(BaseDisplayDriver):
                 step_time
             )
         except Exception as exc:
+            self._log_card_error(MODEL_DIAGNOSTICS_LAYOUT, exc)
             diagnostics = LayoutError(str(exc))
         return {
             MODEL_COMBINED_LAYOUT: step_time,
