@@ -4,19 +4,21 @@ Run with:
 
     traceml run examples/quickstart.py
 
-Use ``--steps`` to change the number of optimizer steps::
+Use ``--steps`` for a shorter smoke test::
 
     traceml run examples/quickstart.py --args --steps 20
 
-The example defaults to 128 completed steps so the end-of-run summaries
-clear every diagnosis gate. Step Memory needs at least 50 completed steps
-before it diagnoses at all. Step Time needs 2 steps for warning-only
-bottleneck diagnoses and 20 steps for critical ones.
+By default, training runs for at least 128 optimizer steps and six seconds.
+Step Memory needs 50 completed steps to make a diagnosis. The system and
+process samplers need time to collect data. A short run with ``--steps``
+may finish before those samplers collect a reading.
 """
 
 from __future__ import annotations
 
 import argparse
+from itertools import chain, repeat
+from time import monotonic
 
 import torch
 from torch import nn
@@ -25,7 +27,8 @@ from torch.utils.data import DataLoader, TensorDataset
 import traceml_ai as traceml
 
 SEED = 42
-NUM_STEPS = 128
+MIN_STEPS = 128
+MIN_TRAINING_SECONDS = 6.0
 BATCH_SIZE = 64
 INPUT_DIM = 128
 HIDDEN_DIM = 256
@@ -47,8 +50,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--steps",
         type=positive_int,
-        default=NUM_STEPS,
-        help="Number of optimizer steps to run.",
+        help="Run exactly this many optimizer steps; by default, train for "
+        f"at least {MIN_STEPS} steps and {MIN_TRAINING_SECONDS:g} seconds.",
     )
     return parser.parse_args()
 
@@ -99,10 +102,14 @@ def main() -> None:
     model = TinyMLP().to(device)
     optimizer = torch.optim.AdamW(model.parameters(), lr=1e-3)
     criterion = nn.CrossEntropyLoss()
-    dataloader = build_dataloader(args.steps)
+    min_steps = args.steps or MIN_STEPS
+    dataloader = build_dataloader(min_steps)
+    min_seconds = MIN_TRAINING_SECONDS if args.steps is None else 0.0
 
     model.train()
-    for step, (x, y) in enumerate(dataloader, start=1):
+    started_at = next_log = monotonic()
+    batches = chain.from_iterable(repeat(dataloader))
+    for step, (x, y) in enumerate(batches, start=1):
         x = x.to(device)
         y = y.to(device)
 
@@ -113,11 +120,15 @@ def main() -> None:
             loss.backward()
             optimizer.step()
 
-        if step % 32 == 0:
-            print(f"step {step:03d}/{args.steps} | loss: {loss.item():.4f}")
+        now = monotonic()
+        if now >= next_log:
+            print(f"step {step:03d} | loss: {loss.item():.4f}")
+            next_log = now + 1.0
 
-    traceml.summary(print_text=True)
-    print("Done.")
+        if step >= min_steps and now - started_at >= min_seconds:
+            break
+
+    print(f"Done. Trained {step} steps.")
 
 
 if __name__ == "__main__":

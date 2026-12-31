@@ -174,6 +174,10 @@ Standard run with the default summary:
 traceml run examples/quickstart.py
 ```
 
+The quickstart trains on generated data for at least six seconds so TraceML
+can sample system and process metrics. For a shorter smoke test, append
+`--args --steps 20`. A short run may finish before those samplers record data.
+
 For the live browser dashboard, install the dashboard extra and select
 dashboard mode. It listens on `http://127.0.0.1:8765` by default:
 
