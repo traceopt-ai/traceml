@@ -79,55 +79,6 @@ def _render_section(
         lines.append("")
 
 
-def _scalar(value: Any) -> str:
-    if value is None:
-        return "n/a"
-    return _escape(str(value))
-
-
-def _kv_lines(key: str, value: Any, indent: str = "") -> list[str]:
-    title = str(key).replace("_", " ").title()
-    if isinstance(value, dict):
-        if not value:
-            return [f"{indent}- **{title}**: n/a"]
-        lines = [f"{indent}- **{title}**:"]
-        for sub_key, sub_value in value.items():
-            lines.extend(_kv_lines(str(sub_key), sub_value, indent + "  "))
-        return lines
-    if isinstance(value, (list, tuple)):
-        if not value:
-            return [f"{indent}- **{title}**: n/a"]
-        if all(not isinstance(item, (dict, list, tuple)) for item in value):
-            joined = ", ".join(_scalar(item) for item in value)
-            return [f"{indent}- **{title}**: {joined}"]
-        lines = [f"{indent}- **{title}**:"]
-        for item in value:
-            if isinstance(item, dict):
-                pairs = ", ".join(
-                    f"{sub_key}: {_scalar(sub_value)}"
-                    for sub_key, sub_value in item.items()
-                )
-                lines.append(f"{indent}  - {pairs}")
-            else:
-                lines.append(f"{indent}  - {_scalar(item)}")
-        return lines
-    return [f"{indent}- **{title}**: {_scalar(value)}"]
-
-
-def _render_kv_block(
-    title: str, block: dict[str, Any], lines: list[str]
-) -> None:
-    lines.append(f"## {title}")
-    lines.append("")
-    if not block:
-        lines.append("_No data available._")
-        lines.append("")
-        return
-    for key, value in block.items():
-        lines.extend(_kv_lines(str(key), value))
-    lines.append("")
-
-
 def build_compare_markdown(payload: dict[str, Any]) -> str:
     """Render a compare payload dict as a standalone Markdown document.
 
@@ -154,6 +105,16 @@ def build_compare_markdown(payload: dict[str, Any]) -> str:
         lines.append(f"- **Generated at**: {_escape(str(generated_at))}")
     lines.append("")
 
+    verdict = _as_dict(payload.get("verdict"))
+    lines.append("## Verdict")
+    lines.append("")
+    lines.append(
+        f"- **Status**: {_escape(verdict.get('status', 'INCONCLUSIVE'))}"
+    )
+    lines.append(f"- **Why**: {_escape(verdict.get('why', 'n/a'))}")
+    lines.append(f"- **Action**: {_escape(verdict.get('action', 'n/a'))}")
+    lines.append("")
+
     warnings = payload.get("warnings") or []
     if warnings:
         lines.append("## Warnings")
@@ -174,13 +135,6 @@ def build_compare_markdown(payload: dict[str, Any]) -> str:
         for text in ci_policy_lines:
             lines.append(f"- {_escape(text)}")
         lines.append("")
-
-    verdict = payload.get("verdict")
-    _render_kv_block(
-        "Verdict",
-        verdict if isinstance(verdict, dict) else {},
-        lines,
-    )
 
     return "\n".join(lines).rstrip() + "\n"
 

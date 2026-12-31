@@ -113,8 +113,9 @@ def _payload() -> dict[str, Any]:
             },
         },
         "verdict": {
-            "status": "no regression",
-            "summary": "Candidate is within tolerance.",
+            "status": "EQUIVALENT",
+            "why": "Primary training signals stayed stable.",
+            "action": "No immediate action is required.",
         },
         "text": "",
     }
@@ -203,24 +204,36 @@ def test_unavailable_section_renders_not_available_line() -> None:
     assert "| Metric | Run A | Run B | Delta (A → B) |" not in markdown
 
 
-def test_warnings_and_verdict_are_rendered() -> None:
+def test_warnings_are_rendered() -> None:
     payload = _payload()
     payload["warnings"] = [
         "Summary schema versions differ: A uses 1.6, B uses 1.7."
     ]
-    payload["verdict"] = {
-        "status": "regression",
-        "summary": "Step time regressed.",
-    }
     markdown = build_compare_markdown(payload)
     assert "## Warnings" in markdown
     assert (
         r"- Summary schema versions differ\: A uses 1.6, B uses 1.7."
         in markdown
     )
-    assert "## Verdict" in markdown
-    assert "- **Status**: regression" in markdown
-    assert "- **Summary**: Step time regressed." in markdown
+
+
+def test_verdict_comes_first_with_status_why_and_action() -> None:
+    lhs = _ci_payload()
+    rhs = _ci_payload()
+    rhs["step_time"]["global"]["average"]["total_step_ms"] = 330.0
+    payload = _build_compare(lhs, rhs)
+    payload["warnings"] = ["Summary schema versions differ."]
+
+    sections = _plain(build_compare_markdown(payload)).split("\n## ")
+
+    assert sections[1].splitlines() == [
+        "Verdict",
+        "",
+        "- **Status**: REGRESSION",
+        "- **Why**: CPU Step Time increased by 10.0%.",
+        "- **Action**: Inspect the changed section before drawing strong "
+        "conclusions.",
+    ]
 
 
 def test_verdict_block_is_always_included() -> None:
@@ -228,6 +241,7 @@ def test_verdict_block_is_always_included() -> None:
     payload["verdict"] = {}
     markdown = build_compare_markdown(payload)
     assert "## Verdict" in markdown
+    assert "- **Status**: INCONCLUSIVE" in markdown
 
 
 def test_ci_policy_renders_only_when_present() -> None:
@@ -338,7 +352,7 @@ def test_compare_preserves_unrelated_markdown(tmp_path, monkeypatch, capsys):
     assert Path(result["artifacts"]["json"]).exists()
     assert Path(result["artifacts"]["txt"]).exists()
     assert "markdown" not in result["artifacts"]
-    assert result["verdict"]["status"] == "no regression"
+    assert result["verdict"]["status"] == "EQUIVALENT"
     assert other.read_text(encoding="utf8") == "A different document"
     assert "Compare Markdown unavailable" in capsys.readouterr().err
 
