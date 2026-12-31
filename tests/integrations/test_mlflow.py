@@ -466,7 +466,7 @@ def test_history_turned_off_names_no_history(
     assert line == (
         "[TraceML] MLflow: the diagnosis report needs local history, and "
         "this run keeps none: drop --no-history (or set history_enabled: "
-        "false in traceml.yaml) to keep it.\n"
+        "true in traceml.yaml) to keep it.\n"
     )
     assert "telemetry mode" not in line
     assert session.calls == []

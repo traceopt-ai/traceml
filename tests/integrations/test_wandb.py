@@ -251,7 +251,7 @@ def test_history_turned_off_names_no_history(
     line = capsys.readouterr().err
     assert line == (
         "[TraceML] W&B: the diagnosis report needs local history, and this "
-        "run keeps none: drop --no-history (or set history_enabled: false in "
+        "run keeps none: drop --no-history (or set history_enabled: true in "
         "traceml.yaml) to keep it.\n"
     )
     assert "telemetry mode" not in line

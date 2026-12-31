@@ -107,7 +107,7 @@ def _history_off_message() -> Optional[str]:
         )
     return (
         "the diagnosis report needs local history, and this run keeps none: "
-        "drop --no-history (or set history_enabled: false in traceml.yaml) "
+        "drop --no-history (or set history_enabled: true in traceml.yaml) "
         "to keep it."
     )
 
