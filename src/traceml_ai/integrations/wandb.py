@@ -215,12 +215,13 @@ def log_training_report(
         ``True`` when every write that had something to write succeeded.
         A summary with no diagnosis and no Step Time averages gets the
         card only and still returns ``True``. ``False`` on non-primary
-        ranks, in telemetry mode, without a run, without ``wandb``, when
+        ranks, in telemetry mode, with ``--no-history`` or
+        ``history_enabled: false``, without a run, without ``wandb``, when
         the summary request fails, when the payload cannot be rendered, or
         when a write failed.
 
         The helper publishes on global rank 0 only, also for a payload
-        passed with ``final_summary=``. The telemetry-mode check runs only
+        passed with ``final_summary=``. The local-history check runs only
         when the helper fetches the summary itself. That request is made
         once a run has been resolved; it fails when no TraceML session
         context is available, the aggregator reports an error, or the
