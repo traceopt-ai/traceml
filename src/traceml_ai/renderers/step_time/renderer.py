@@ -20,7 +20,6 @@ from traceml_ai.diagnostics.common import label_stale_note
 from traceml_ai.diagnostics.step_time.api import StepDiagnosis
 from traceml_ai.diagnostics.trends import (
     DEFAULT_TREND_CONFIG,
-    compute_trend_pct,
     format_trend_pct,
 )
 from traceml_ai.renderers.base_renderer import BaseRenderer
@@ -196,7 +195,7 @@ class StepTimeRenderer(BaseRenderer):
         ):
             table.add_row(
                 "Trend",
-                *[_metric_trend_label(m, single_rank) for m in metrics],
+                *[_metric_trend_label(m) for m in metrics],
             )
             table.add_row("")
 
@@ -257,12 +256,11 @@ def _format_skew(value: float | None) -> str:
     return "n/a" if value is None else f"+{value * 100:.1f}%"
 
 
-def _metric_trend_label(metric, single_rank: bool) -> str:
+def _metric_trend_label(metric) -> str:
     if metric is None or metric.series is None:
         return "—"
-    series = metric.series.worst if single_rank else metric.series.median
     return format_trend_pct(
-        compute_trend_pct(series, config=DEFAULT_TREND_CONFIG),
+        metric.trend_pct,
         deadband_pct=DEFAULT_TREND_CONFIG.deadband_pct,
     )
 

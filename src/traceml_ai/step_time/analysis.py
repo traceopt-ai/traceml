@@ -13,6 +13,7 @@ from typing import Mapping, NamedTuple, Optional, Sequence
 
 import numpy as np
 
+from traceml_ai.analytics.trends import compute_trend_evidence
 from traceml_ai.step_time.model import (
     DiagnosisClock,
     StepTimeCoverage,
@@ -530,25 +531,37 @@ def _build_metrics(
             worst,
             population=len(measured_ranks),
         )
+        series = (
+            _build_series(
+                metric,
+                rank_facts,
+                measured_ranks,
+                steps,
+            )
+            if metric in DISPLAY_METRICS
+            else None
+        )
+        # With one rank, the median and worst series are identical.
+        evidence = (
+            compute_trend_evidence(series.median)
+            if series is not None
+            else None
+        )
         metrics.append(
             StepTimeMetric(
                 metric=metric,
-                series=(
-                    _build_series(
-                        metric,
-                        rank_facts,
-                        measured_ranks,
-                        steps,
-                    )
-                    if metric in DISPLAY_METRICS
-                    else None
-                ),
+                series=series,
                 median_total=median,
                 worst_total=worst,
                 worst_rank=int(worst_rank),
                 skew_pct=skew_pct,
                 representative_rank=int(representative_rank),
                 representative_total=float(values[representative_rank]),
+                trend_pct=(
+                    evidence.delta_pct_vs_baseline
+                    if evidence is not None
+                    else None
+                ),
             )
         )
     return metrics

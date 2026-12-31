@@ -187,7 +187,6 @@ def _apply_trend_note(
     step_metric: Optional[StepTimeMetric],
     residual_metric: Optional[StepTimeMetric],
     input_wait_metric: Optional[StepTimeMetric],
-    single_rank: bool,
     residual_share: Optional[float],
     input_bound_share: Optional[float],
     thresholds: DiagnosisThresholds,
@@ -199,7 +198,6 @@ def _apply_trend_note(
         trend_note = build_step_trend_note(
             diagnosis_kind=diagnosis.kind,
             steps_used=diagnosis.steps_used,
-            single_rank=single_rank,
             step_metric=step_metric,
             residual_metric=residual_metric,
             input_wait_metric=input_wait_metric,
@@ -431,7 +429,6 @@ def diagnose_step_time_window(
         step_metric=context.step_metric,
         residual_metric=context.residual_metric,
         input_wait_metric=context.input_wait_metric,
-        single_rank=context.single_rank,
         residual_share=context.residual_share,
         input_bound_share=context.input_bound_share,
         thresholds=thresholds,
