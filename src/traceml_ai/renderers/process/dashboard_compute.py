@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import time
 from collections import deque
-from typing import Any, Deque, List, Optional, Sequence, Tuple
+from typing import Any, Deque, Optional, Sequence, Tuple
 
 from traceml_ai.renderers.shared.freshness import CachedPayloadTTL
 from traceml_ai.renderers.shared.run_series import maximum, mean
@@ -113,11 +113,7 @@ class ProcessDashboardComputer:
         try:
             with self._db.connect() as conn:
                 self._advance(conn)
-                newest_timestamp_unix_ns = self._db.newest_timestamp_unix_ns(
-                    conn
-                )
-                ranks = self._rank_snapshots(conn, newest_timestamp_unix_ns)
-                out = self._build_payload(ranks)
+                out = self._read_payload(conn)
         except Exception:
             return self._return_stale()
 
@@ -148,44 +144,33 @@ class ProcessDashboardComputer:
         self._last_completed_seq = end_seq
 
     # --- per-rank facts --------------------------------------------------
-    def _rank_snapshots(
-        self,
-        conn: Any,
-        newest_timestamp_unix_ns: Optional[int],
-    ) -> Tuple[RankSnapshot, ...]:
-        """Every rank's own state, read on its own clock.
-
-        The per-rank read and the freshness verdict live in
-        ``reporting.read_rank_clock``, shared with the terminal so both
-        surfaces judge a rank identically.
-        """
+    def _read_payload(self, conn: Any) -> ProcessDashboardPayload:
+        """Use the same rank observations for the cards and reporting status."""
         clock = read_rank_clock(
             self._db,
             conn,
-            newest_timestamp_unix_ns=newest_timestamp_unix_ns,
+            newest_timestamp_unix_ns=self._db.newest_timestamp_unix_ns(conn),
             configured_interval_s=self._configured_interval_s,
         )
-        return tuple(
-            self._snapshot_for(
-                rank_id,
-                clock.by_rank.get(rank_id, []),
-                clock.newest_by_rank[rank_id],
-                clock=clock,
-            )
+        ranks = tuple(
+            self._snapshot_for(rank_id, clock)
             for rank_id in sorted(clock.newest_by_rank)
         )
+        # Rank ages are relative to the newest arrival. If all ranks stop,
+        # only the wall clock can tell when that last arrival goes stale.
+        fresh_until_s = (
+            clock.now_s + clock.policy.stale_after_s
+            if clock.now_s > 0
+            else None
+        )
+        return self._build_payload(ranks, fresh_until_s=fresh_until_s)
 
-    def _snapshot_for(
-        self,
-        rank_id: int,
-        rows: List[Any],
-        newest_row: Any,
-        *,
-        clock: RankClock,
-    ) -> RankSnapshot:
+    def _snapshot_for(self, rank_id: int, clock: RankClock) -> RankSnapshot:
+        newest_row = clock.newest_by_rank[rank_id]
         # A worker can restart and reset its sequence counter within the window.
         rows = sorted(
-            rows, key=lambda r: _optional_int(r["timestamp_unix_ns"]) or 0
+            clock.by_rank.get(rank_id, []),
+            key=lambda r: _optional_int(r["timestamp_unix_ns"]) or 0,
         )
 
         # Teardown can clear CUDA fields. Keep the last known device, leaving
@@ -231,7 +216,10 @@ class ProcessDashboardComputer:
 
     # --- describing ------------------------------------------------------
     def _build_payload(
-        self, ranks: Tuple[RankSnapshot, ...] = ()
+        self,
+        ranks: Tuple[RankSnapshot, ...],
+        *,
+        fresh_until_s: Optional[float] = None,
     ) -> ProcessDashboardPayload:
         live = tuple(r for r in ranks if r.freshness == "fresh")
         stale = tuple(r for r in ranks if r.freshness == "stale")
@@ -258,6 +246,7 @@ class ProcessDashboardComputer:
             gpu_available=(
                 any(r.gpu_reported for r in ranks) or any(self._gpu_history)
             ),
+            fresh_until_s=fresh_until_s,
         )
 
     def _return_stale(self) -> ProcessDashboardPayload:

@@ -115,11 +115,24 @@ def test_one_rank_names_its_trainer_process(panel):
     assert panel["context"].text == "Rank 0 · Trainer process only"
 
 
-def test_many_ranks_show_the_reporting_count(panel):
-    process_section.update_process_section(panel, _payload(ranks=(0, 1, 2)))
-    assert panel["context"].text == (
-        "3 ranks reporting · one trainer process per rank"
+def test_reporting_count_ages_out_and_recovers(panel, monkeypatch):
+    now = 110
+    monkeypatch.setattr(process_section, "time", lambda: now)
+    data = replace(_payload(ranks=(0, 1, 2)), fresh_until_s=now)
+    process_section.update_process_section(panel, data)
+    live = "3 ranks reporting · one trainer process per rank"
+    assert panel["context"].text == live
+    summary = panel["rank_summary"].content
+
+    now += 1
+    process_section.update_process_section(panel, data)
+    assert panel["context"].text == "No recent samples · Showing last readings"
+    assert panel["rank_summary"].content == summary
+
+    process_section.update_process_section(
+        panel, replace(data, fresh_until_s=now + 6)
     )
+    assert panel["context"].text == live
 
 
 def test_a_stale_rank_is_not_counted_as_reporting(panel):
@@ -373,7 +386,7 @@ def test_summary_keeps_stale_ranks_and_distinguishes_zero_from_missing(panel):
 
 
 # --- the whole path ------------------------------------------------------
-def test_the_card_renders_the_same_from_a_real_database(panel, tmp_path):
+def test_trainer_card_from_a_real_database(panel, tmp_path, monkeypatch):
     """Show normalized CPU and both CUDA peaks after a final CPU-only sample."""
     import sqlite3
 
@@ -395,7 +408,8 @@ def test_the_card_renders_the_same_from_a_real_database(panel, tmp_path):
                 0,
                 0,
                 seq,
-                round((1_700_000_000.0 + seq) * 1_000_000_000),
+                # The worker's clock can lag behind the aggregator's.
+                int((1_699_999_900 + seq) * 1e9),
                 200.0,
                 8,
                 4.0 * GIB,
@@ -410,6 +424,7 @@ def test_the_card_renders_the_same_from_a_real_database(panel, tmp_path):
     payload = ProcessDashboardComputer(
         db_path=str(path), dashboard_max_rows=1
     ).compute()
+    monkeypatch.setattr(process_section, "time", lambda: 1_700_000_002)
     process_section.update_process_section(panel, payload)
 
     assert panel["tile_els"]["alloc"].visible
@@ -420,6 +435,11 @@ def test_the_card_renders_the_same_from_a_real_database(panel, tmp_path):
     assert not panel["rank_summary"].visible
     assert panel["context"].text == "Rank 0 · Trainer process only"
     assert "Peak" in panel["tiles"]["rss"].content
+
+    monkeypatch.setattr(process_section, "time", lambda: 1_700_000_602)
+    process_section.update_process_section(panel, payload)
+    assert panel["context"].text == "No recent samples · Showing last readings"
+    assert "6.0" in panel["tiles"]["alloc"].content
 
 
 def test_every_class_the_card_emits_has_a_rule_behind_it(panel):

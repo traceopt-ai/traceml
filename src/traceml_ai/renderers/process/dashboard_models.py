@@ -89,6 +89,7 @@ class ProcessDashboardPayload:
     metrics: TrainerMetrics = field(default_factory=TrainerMetrics)
     has_data: bool = False
     gpu_available: bool = False
+    fresh_until_s: Optional[float] = None
 
 
 __all__ = [
