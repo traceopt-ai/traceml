@@ -37,6 +37,9 @@ from typing import (
     Tuple,
 )
 
+from traceml_ai.aggregator.sqlite_writers import (
+    dataloader_config as dataloader_config_writer,
+)
 from traceml_ai.aggregator.sqlite_writers import process as process_writer
 from traceml_ai.aggregator.sqlite_writers import (
     runtime_environment as runtime_environment_writer,
@@ -218,6 +221,43 @@ class ProcessRecord(Record):
     gpu_mem_total_bytes: Optional[float]
 
 
+@_record("dataloader_config", "dataloader_config")
+class DataLoaderConfigRecord(Record):
+    """Resolved runtime configuration for a training DataLoader."""
+
+    observed_timestamp_unix_ns: int
+    rank: Optional[int]
+    global_rank: Optional[int]
+    local_rank: Optional[int]
+    world_size: Optional[int]
+    local_world_size: Optional[int]
+    node_rank: Optional[int]
+    hostname: Optional[str]
+    pid: Optional[int]
+    timestamp_unix_ns: Optional[int]
+    seq: Optional[int]
+    loader_index: Optional[int]
+    fingerprint: Optional[str]
+    step_at_capture: Optional[int]
+    overflow_count: Optional[int]
+    batch_size: Optional[int]
+    num_workers: Optional[int]
+    pin_memory: Optional[int]
+    pin_memory_device: Optional[str]
+    persistent_workers: Optional[int]
+    prefetch_factor: Optional[int]
+    drop_last: Optional[int]
+    timeout: Optional[float]
+    multiprocessing_context: Optional[str]
+    sampler_type: Optional[str]
+    batch_sampler_type: Optional[str]
+    dataset_type: Optional[str]
+    dataset_len: Optional[int]
+    is_iterable_dataset: Optional[int]
+    custom_collate_fn: Optional[int]
+    has_worker_init_fn: Optional[int]
+
+
 @_record("runtime_environment", "runtime_environment")
 class RuntimeEnvironmentRecord(Record):
     """One rank's runtime and distributed-training environment."""
@@ -267,6 +307,7 @@ _RECORD_BY_TABLE = {cls.TABLE: cls for cls in RECORD_TYPES}
 # projection list; every table they write has a record.
 _WRITERS = (
     runtime_environment_writer,
+    dataloader_config_writer,
     system_writer,
     process_writer,
     step_time_writer,
@@ -278,6 +319,7 @@ _WRITERS = (
 # not expose the tables they write; a test checks this against their DDL.
 _WRITER_STREAMS = {
     runtime_environment_writer: ("runtime_environment",),
+    dataloader_config_writer: ("dataloader_config",),
     system_writer: ("system", "system_gpu"),
     process_writer: ("process",),
     step_time_writer: ("step_time",),

@@ -115,6 +115,23 @@ class dataloader_timing_scope:
         return False
 
 
+def _capture_dataloader_config(loader) -> None:
+    """Capture resolved DataLoader settings once per distinct config."""
+    try:
+        from traceml_ai.runtime.dataloader_config import (
+            extract_dataloader_config,
+        )
+        from traceml_ai.runtime.dataloader_config_state import (
+            publish_dataloader_config,
+        )
+
+        info = extract_dataloader_config(loader)
+        publish_dataloader_config(info)
+    except Exception:
+        # Fail-open: config capture must never affect the DataLoader.
+        pass
+
+
 def _traceml_dataloader_iter(self):
     it = _ORIG_DATALOADER_ITER(self)
 
@@ -122,11 +139,15 @@ def _traceml_dataloader_iter(self):
         yield from it
         return
 
+    config_captured = False
     while True:
         try:
             if not _timing_allowed():
                 batch = next(it)
             else:
+                if not config_captured:
+                    config_captured = True
+                    _capture_dataloader_config(self)
                 with timed_region(
                     name="_traceml_internal:dataloader_next",
                     scope="step",
