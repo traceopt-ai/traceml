@@ -554,17 +554,25 @@ class NiceGUIDisplayDriver(BaseDisplayDriver):
 
             # Apply updates WITHOUT holding the lock
             for layout, data in data_snapshot.items():
-                for _client_id, cards, update_fn in subs_snapshot.get(
+                for client_id, cards, update_fn in subs_snapshot.get(
                     layout, []
                 ):
-                    if isinstance(data, LayoutError):
-                        render_error(cards, data.message)
-                        continue
                     try:
-                        update_fn(cards, data)
+                        if isinstance(data, LayoutError):
+                            render_error(cards, data.message)
+                            continue
+                        try:
+                            update_fn(cards, data)
+                        except Exception:
+                            # Best-effort: keep the UI alive if a section
+                            # fails.
+                            render_error(cards, "could not update")
                     except Exception:
-                        # Best-effort: keep the UI alive if a section fails.
-                        render_error(cards, "could not update")
+                        # The page is gone (e.g. NiceGUI deleted a client
+                        # that never opened its socket, so no disconnect
+                        # ever fired). Drop it; never stop the other pages.
+                        if client_id is not None:
+                            self._prune_client(client_id)
 
             # Refresh the staleness indicator(s) on every UI tick so a wedged
             # display loop stops looking fresh (computed UI-side, not at swap).
