@@ -1304,6 +1304,7 @@ def test_trend_abstains_when_required_share_is_unavailable(
             median=rising,
             worst=rising,
         ),
+        trend_pct=9.0,
     )
 
     note = build_step_trend_note(
