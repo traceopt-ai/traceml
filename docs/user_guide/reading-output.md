@@ -697,7 +697,8 @@ What to do next:
 
 - inspect work happening around the traced training step
 - inspect rank imbalance
-- inspect CPU-side delays, logging, checkpointing, validation, and unobserved transfer paths
+- inspect CPU-side delays, logging, checkpointing, validation, and unobserved
+  transfer paths (for example `tensor.cuda()`)
 
 ---
 

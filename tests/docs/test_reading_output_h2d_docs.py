@@ -17,3 +17,5 @@ def test_reading_output_explains_cuda_is_not_timed_as_h2d() -> None:
     assert "`tensor.to(device)`" in content
     assert "`tensor.cuda()` is not timed" in content
     assert "unobserved transfer paths (for example `tensor.cuda()`)" in content
+    residual = content.split("### `RESIDUAL-HEAVY`")[1].split("\n---\n")[0]
+    assert "`tensor.cuda()`" in residual
