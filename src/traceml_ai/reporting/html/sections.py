@@ -168,11 +168,29 @@ def _section_card(
     )
 
 
+def _is_watch_summary(payload: Dict[str, Any]) -> bool:
+    """Whether the summary was recorded by a watch run (no step data)."""
+    run_context = payload.get("run_context")
+    if not isinstance(run_context, dict):
+        return False
+    run = run_context.get("run")
+    if not isinstance(run, dict):
+        return False
+    return run.get("profile") == "watch"
+
+
 def render_sections(payload: Dict[str, Any]) -> str:
-    """Render the four section cards in their fixed display order."""
+    """Render the section cards in display order.
+
+    Watch summaries only record system and process data, so their step cards
+    are omitted. Run summaries, and older summaries without a profile field,
+    keep all four cards.
+    """
+    order = (
+        ("system", "process") if _is_watch_summary(payload) else _SECTION_ORDER
+    )
     return "".join(
-        _section_card(name, payload.get(name) or {}, payload)
-        for name in _SECTION_ORDER
+        _section_card(name, payload.get(name) or {}, payload) for name in order
     )
 
 

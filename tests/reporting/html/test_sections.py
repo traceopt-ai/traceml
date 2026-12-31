@@ -136,6 +136,40 @@ def test_unknown_node_row_is_not_given_a_node_prefix(
     assert "nunknown" not in out
 
 
+def test_watch_summary_shows_only_system_and_process_cards(
+    make_payload,
+) -> None:
+    payload = make_payload()
+    payload["run_context"] = {"run": {"profile": "watch"}}
+    out = render_sections(payload)
+    assert "Step time" not in out
+    assert "Step memory" not in out
+    assert "System" in out
+    assert "Process" in out
+
+
+def test_run_summary_without_step_data_keeps_all_four_cards(
+    make_payload,
+) -> None:
+    payload = make_payload()
+    payload["run_context"] = {"run": {"profile": "run"}}
+    del payload["step_time"]
+    del payload["step_memory"]
+    out = render_sections(payload)
+    for title in ("Step time", "Step memory", "System", "Process"):
+        assert title in out
+
+
+def test_summary_without_profile_field_keeps_all_four_cards(
+    make_payload,
+) -> None:
+    payload = make_payload()
+    payload["run_context"] = {"run": {}}
+    out = render_sections(payload)
+    for title in ("Step time", "Step memory", "System", "Process"):
+        assert title in out
+
+
 def test_section_subtitle_uses_plural_for_two_nodes(
     make_payload, make_section
 ) -> None:
