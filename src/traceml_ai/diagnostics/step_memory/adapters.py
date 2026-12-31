@@ -48,6 +48,9 @@ class StepMemorySummaryTrendSignals:
     early: bool
     confirmed: bool
     score: float
+    trend_window_steps: Optional[int] = None
+    missing_steps: Optional[int] = None
+    avg_growth_bytes_per_step: Optional[float] = None
 
 
 @dataclass(frozen=True)
@@ -98,6 +101,7 @@ def _build_trend_signals(
     thresholds: StepMemoryDiagnosisThresholds,
 ) -> StepMemorySummaryTrendSignals:
     evidence = evaluate_step_memory_window_creep(
+        steps=metric.series.steps,
         worst_series_bytes=metric.series.worst,
         median_series_bytes=metric.series.median,
         steps_used=int(metric.summary.steps_used or 0),
@@ -121,6 +125,9 @@ def _trend_evidence_to_summary_signals(
         early=evidence.early,
         confirmed=evidence.confirmed,
         score=evidence.score,
+        trend_window_steps=evidence.trend_window_steps,
+        missing_steps=evidence.missing_steps,
+        avg_growth_bytes_per_step=evidence.avg_growth_bytes_per_step,
     )
 
 

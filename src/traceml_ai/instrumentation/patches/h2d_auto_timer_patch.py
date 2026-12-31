@@ -120,10 +120,10 @@ class h2d_auto_timer:
     """
     Context manager that enables H2D timing during its scope.
 
-    Assumes ``patch_h2d()`` has been called once at process startup. When the
-    patch is not installed this context manager is a no-op so code paths that
-    don't call ``patch_h2d`` (manual / selective mode without H2D) are
-    unaffected.
+    Automatic timing assumes ``patch_h2d()`` has been called once at process
+    startup. When the patch is not installed (manual / selective mode without
+    H2D), plain ``.to()`` calls are unaffected, and an object wrapped with
+    ``wrap_h2d()`` is timed only while this scope is active.
 
     ``include_step_time=True`` is for a framework-owned input transfer that
     occurs outside its main ``trace_step`` envelope. Each qualifying transfer

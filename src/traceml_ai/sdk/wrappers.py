@@ -6,15 +6,22 @@ import functools
 import types
 from typing import Any, Callable, Iterator
 
+import torch
 import torch.nn as nn
 from torch.utils.data import DataLoader
 
 from traceml_ai.instrumentation.h2d import should_time_h2d
 from traceml_ai.instrumentation.patches.dataloader_patch import (
+    _timing_allowed as _dataloader_timing_allowed,
+)
+from traceml_ai.instrumentation.patches.dataloader_patch import (
     is_traceml_dataloader_iterator,
 )
 from traceml_ai.instrumentation.patches.forward_auto_timer_patch import (
     _enabled as _in_traced_step,
+)
+from traceml_ai.instrumentation.patches.h2d_auto_timer_patch import (
+    _enabled as _in_h2d_scope,
 )
 from traceml_ai.instrumentation.step_events import TimeScope
 from traceml_ai.sdk.instrumentation_policy import (
@@ -23,7 +30,7 @@ from traceml_ai.sdk.instrumentation_policy import (
     require_manual_wrapper_allowed,
 )
 from traceml_ai.utils.batch_size import record_step_batch_size
-from traceml_ai.utils.timing import timed_region
+from traceml_ai.utils.timing import in_active_step_region, timed_region
 
 
 def _is_torch_dataloader_iterator(obj: Any) -> bool:
@@ -56,6 +63,13 @@ class _WrappedDataLoaderIterator:
         return self
 
     def __next__(self) -> Any:
+        if (
+            not _dataloader_timing_allowed()
+            or torch.is_inference_mode_enabled()
+            or not torch.is_grad_enabled()
+        ):
+            return next(self._iterator)
+
         with timed_region(
             name="_traceml_internal:dataloader_next",
             scope=TimeScope.STEP,
@@ -96,6 +110,11 @@ class _WrappedBackwardHandle:
         self._loss = loss
 
     def backward(self, *args: Any, **kwargs: Any) -> Any:
+        if not in_active_step_region() or not manual_instrumentation_active(
+            "backward"
+        ):
+            return self._loss.backward(*args, **kwargs)
+
         with timed_region(
             name="_traceml_internal:backward_time",
             scope=TimeScope.STEP,
@@ -123,6 +142,9 @@ def wrap_dataloader_fetch(obj: Any) -> Any:
       prevent duplicate instrumentation.
     - Custom iterators remain allowed even when torch DataLoader auto patching
       is active.
+    - During inference, wrap the entire loop (including batch fetching) in
+      `torch.no_grad()` or `torch.inference_mode()`; `model.eval()` alone does
+      not disable fetch timing.
     """
     if manual_wrapper_disabled():
         return obj
@@ -253,6 +275,11 @@ def wrap_optimizer(optimizer: Any) -> Any:
     # schedulers read step.__func__, and deepcopy rebinds a method to the copy.
     @functools.wraps(getattr(step_fn, "__func__", step_fn))
     def _wrapped_step(self: Any, /, *args: Any, **kwargs: Any) -> Any:
+        if not in_active_step_region() or not manual_instrumentation_active(
+            "optimizer"
+        ):
+            return self._traceml_original_step(*args, **kwargs)
+
         with timed_region(
             name="_traceml_internal:optimizer_step",
             scope=TimeScope.STEP,
@@ -295,7 +322,11 @@ class _WrappedH2D:
         self._obj = obj
 
     def to(self, *args: Any, **kwargs: Any) -> Any:
-        if not should_time_h2d(self._obj, args, kwargs):
+        if (
+            not _in_h2d_scope()
+            or not manual_instrumentation_active("h2d")
+            or not should_time_h2d(self._obj, args, kwargs)
+        ):
             return self._obj.to(*args, **kwargs)
 
         with timed_region(
@@ -336,7 +367,8 @@ def wrap_h2d(obj: Any) -> Any:
     .. code-block:: python
 
         x = traceml.wrap_h2d(x)
-        x = x.to(device)           # timed as _traceml_internal:h2d_time
+        with traceml.trace_step(model):
+            x = x.to(device)       # timed as _traceml_internal:h2d_time
 
     Notes
     -----

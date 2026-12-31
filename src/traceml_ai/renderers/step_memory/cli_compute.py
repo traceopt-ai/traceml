@@ -98,6 +98,7 @@ class StepMemoryCLIComputer:
                     status_message=msg,
                     gpu_total_bytes=self._last_ok.gpu_total_bytes,
                     rank_reporting=rank_reporting,
+                    stale=True,
                 )
 
         return StepMemoryCombinedResult(

@@ -7,6 +7,8 @@ from typing import Any, Dict, List
 
 from nicegui import ui
 
+from traceml_ai.utils.formatting import clip_line
+
 _SOURCE_NAMES = {
     "step_time": "Step time",
     "step_memory": "Step memory",
@@ -14,7 +16,6 @@ _SOURCE_NAMES = {
     "process": "Process",
 }
 _NEUTRAL_KINDS = ("NO_DATA", "WARMUP", "NO_GPU", "INCOMPLETE_DATA")
-_MAX_LINE_CHARS = 130
 
 # Fixed SVG paths keep the dashboard self-contained.
 _ICONS = {
@@ -139,10 +140,7 @@ def _notice_html(item: Dict[str, Any], *, first: bool) -> str:
 
 def _line_text(value: Any) -> str:
     """Truncate before escaping so the cap never splits an HTML entity."""
-    text = str(value or "").strip()
-    if len(text) > _MAX_LINE_CHARS:
-        text = text[: _MAX_LINE_CHARS - 3] + "…"
-    return html.escape(text)
+    return html.escape(clip_line(value))
 
 
 def _row_html(item: Dict[str, Any]) -> str:

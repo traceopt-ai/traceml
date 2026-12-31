@@ -23,9 +23,13 @@ class StepMemoryCombinedResult:
     step, so a rank that stopped freezes them; this names it. None when
     the status was not read or could not be read; empty when it was read
     and no rank has reported.
+
+    `stale` is True when an earlier tick measured the metrics and this tick
+    found none.
     """
 
     metrics: List[StepMemoryCombinedMetric]
     status_message: str
     gpu_total_bytes: Optional[float] = None
     rank_reporting: Optional[Tuple[RankReporting, ...]] = None
+    stale: bool = False

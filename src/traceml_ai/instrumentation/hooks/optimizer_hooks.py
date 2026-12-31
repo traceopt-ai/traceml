@@ -1,3 +1,4 @@
+import threading
 import time
 
 import torch
@@ -7,12 +8,65 @@ from torch.optim.optimizer import (
 )
 
 from traceml_ai.instrumentation.step_events import TimeEvent, TimeScope
+from traceml_ai.runtime.arming import is_tracing_armed
+from traceml_ai.runtime.state import should_record_trace_events
 from traceml_ai.utils.cuda_event_pool import get_cuda_event
-from traceml_ai.utils.timing import record_event
+from traceml_ai.utils.timing import _traceml_disabled, record_event
 
-# Per-optimizer in-flight timing state
-_OPT_INFLIGHT = {}
+_OPT_TLS = threading.local()
 _HANDLES = None
+
+
+def _enabled() -> bool:
+    return bool(getattr(_OPT_TLS, "_traceml_optimizer_enabled", False))
+
+
+def _inflight() -> dict[int, tuple]:
+    inflight = getattr(_OPT_TLS, "_traceml_opt_inflight", None)
+    if inflight is None:
+        inflight = {}
+        _OPT_TLS._traceml_opt_inflight = inflight
+    return inflight
+
+
+def _should_time_optimizer_step() -> bool:
+    return (
+        is_tracing_armed()
+        and _enabled()
+        and not _traceml_disabled()
+        and should_record_trace_events()
+    )
+
+
+class optimizer_auto_timer:
+    """
+    Context manager that enables automatic optimizer step timing during its
+    scope.
+
+    The previous thread-local state is restored on exit so nested tracing
+    contexts preserve the outer context's timing state. Exiting the outermost
+    scope clears any in-flight optimizer timing left behind by an exception;
+    unresolved CUDA event references are dropped rather than returned to the
+    reuse pool, matching ``StepCapture._abort()``.
+    """
+
+    def __init__(self, enabled: bool = True) -> None:
+        self._enabled = bool(enabled)
+        self._prev_enabled = False
+
+    def __enter__(self) -> "optimizer_auto_timer":
+        self._prev_enabled = _enabled()
+        _OPT_TLS._traceml_optimizer_enabled = self._enabled
+        return self
+
+    def __exit__(self, exc_type, exc, tb) -> bool:
+        _OPT_TLS._traceml_optimizer_enabled = self._prev_enabled
+        if not self._prev_enabled:
+            # Drop unresolved CUDA event references so PyTorch retires them
+            # safely instead of returning unrecorded/in-flight events to the
+            # reuse pool.
+            _inflight().clear()
+        return False
 
 
 def install_optimizer_time_hooks() -> None:
@@ -23,6 +77,7 @@ def install_optimizer_time_hooks() -> None:
     - Uses CUDA events without synchronization
     - GPU timing is resolved later by the sampler
     - Safe for AMP, non-AMP, DDP
+    - Only records while inside an active automatic traced step on this thread
     - Idempotent
     """
     global _HANDLES
@@ -30,6 +85,12 @@ def install_optimizer_time_hooks() -> None:
         return
 
     def pre_hook(optimizer, args, kwargs):
+        inflight = _inflight()
+        opt_id = id(optimizer)
+        if not _should_time_optimizer_step():
+            inflight.pop(opt_id, None)
+            return
+
         cpu_start = time.time()
 
         gpu_start = gpu_end = None
@@ -45,7 +106,7 @@ def install_optimizer_time_hooks() -> None:
                 gpu_start = gpu_end = None
                 device = "cpu"
 
-        _OPT_INFLIGHT[id(optimizer)] = (
+        inflight[opt_id] = (
             cpu_start,
             gpu_start,
             gpu_end,
@@ -53,8 +114,8 @@ def install_optimizer_time_hooks() -> None:
         )
 
     def post_hook(optimizer, args, kwargs):
-        rec = _OPT_INFLIGHT.pop(id(optimizer), None)
-        if rec is None:
+        rec = _inflight().pop(id(optimizer), None)
+        if rec is None or not _should_time_optimizer_step():
             return
 
         cpu_start, gpu_start, gpu_end, device = rec
@@ -120,7 +181,8 @@ def reset_optimizer_timing() -> None:
             except Exception:
                 pass
         _HANDLES = None
-    _OPT_INFLIGHT.clear()
+    _inflight().clear()
+    _OPT_TLS._traceml_optimizer_enabled = False
     try:
         if hasattr(torch.optim.Optimizer, "_traceml_opt_hooks_installed"):
             torch.optim.Optimizer._traceml_opt_hooks_installed = False

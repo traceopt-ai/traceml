@@ -24,6 +24,7 @@ import torch.nn as nn
 
 from traceml_ai.instrumentation.hooks.optimizer_hooks import (
     ensure_optimizer_timing_installed,
+    optimizer_auto_timer,
 )
 from traceml_ai.instrumentation.patches.backward_auto_timer_patch import (
     backward_auto_timer,
@@ -108,6 +109,24 @@ def _should_auto_install_optimizer_timing() -> bool:
     return getattr(cfg, "mode", "auto") == "auto"
 
 
+def _optimizer_hooks_may_record() -> bool:
+    """
+    Return False when manual wrappers own optimizer timing.
+
+    Hooks left from an auto run stay installed, so a manual or selective step
+    must silence them. Without an init config no wrapper can own the timing,
+    so hooks that were installed directly record like the other patches.
+    """
+    try:
+        from traceml_ai.sdk.instrumentation_policy import (
+            manual_instrumentation_active,
+        )
+    except Exception:
+        return False
+
+    return not manual_instrumentation_active("optimizer")
+
+
 def _publish_runtime_environment(model: nn.Module) -> None:
     """Queue rank-scoped runtime environment info once, fail-open."""
     if has_runtime_environment_info():
@@ -183,6 +202,7 @@ def trace_step(model: nn.Module):
                 forward_auto_timer(model),
                 backward_auto_timer(),
                 h2d_auto_timer(),
+                optimizer_auto_timer(enabled=_optimizer_hooks_may_record()),
             ):
                 if _should_auto_install_optimizer_timing():
                     ensure_optimizer_timing_installed()
