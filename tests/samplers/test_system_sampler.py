@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import threading
 from types import SimpleNamespace
 
 import pytest
@@ -131,3 +132,48 @@ def test_nullable_system_sample_round_trips_through_wire_schema() -> None:
     wire = sample.to_wire()
     assert "ts" not in wire
     assert SystemSample.from_wire(wire) == sample
+
+
+def test_first_cpu_sample_in_sampling_thread_is_missing(monkeypatch) -> None:
+    calls = {}
+    lock = threading.Lock()
+
+    def fake_cpu_percent(interval=None):
+        with lock:
+            count = calls.get(threading.get_ident(), 0)
+            calls[threading.get_ident()] = count + 1
+        return 0.0 if count == 0 else 37.5
+
+    monkeypatch.setattr(system_module.psutil, "cpu_percent", fake_cpu_percent)
+
+    sampler = SystemSampler.__new__(SystemSampler)
+    sampler.logger = _Logger()
+    sampler._init_cpu()
+
+    result = {}
+
+    def sample_twice():
+        result["first"] = sampler._sample_cpu()
+        result["second"] = sampler._sample_cpu()
+
+    worker = threading.Thread(target=sample_twice)
+    worker.start()
+    worker.join()
+
+    assert result["first"] is None
+    assert result["second"] == 37.5
+
+
+def test_measured_zero_cpu_sample_is_kept(monkeypatch) -> None:
+    monkeypatch.setattr(
+        system_module.psutil,
+        "cpu_percent",
+        lambda interval=None: 0.0,
+    )
+
+    sampler = SystemSampler.__new__(SystemSampler)
+    sampler.logger = _Logger()
+    sampler._init_cpu()
+
+    assert sampler._sample_cpu() is None
+    assert sampler._sample_cpu() == 0.0
