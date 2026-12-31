@@ -333,6 +333,35 @@ def test_warning_renders_summary_text_literally():
     assert r"\[click\](example) \<b\>markup\</b\>" in markdown
 
 
+def test_table_cell_text_cannot_add_columns_or_lines() -> None:
+    payload = _payload()
+    payload["sections"]["step_time"]["diagnosis"] = {
+        "lhs": "INPUT | BOUND",
+        "rhs": "BALANCED\n## Verdict",
+        "changed": True,
+    }
+    markdown = build_compare_markdown(payload)
+    assert (
+        r"| Step time diagnosis | INPUT \| BOUND | BALANCED \#\# Verdict "
+        "| changed |"
+    ) in markdown.splitlines()
+
+
+def test_section_notes_are_rendered_below_their_table() -> None:
+    lhs = _ci_payload()
+    rhs = _ci_payload()
+    rhs["step_time"]["global"]["window"]["diagnosis_clock"] = "gpu"
+    payload = _build_compare(lhs, rhs)
+
+    sections = _plain(build_compare_markdown(payload)).split("\n## ")
+
+    step_time = next(s for s in sections if s.startswith("Step Time"))
+    assert step_time.rstrip().endswith(
+        "|\n\n- Selected-clock phase metrics are unavailable because their "
+        "clocks differ or are missing (A: cpu, B: gpu)."
+    )
+
+
 def test_compare_preserves_unrelated_markdown(tmp_path, monkeypatch, capsys):
     from traceml_ai.reporting.compare import command as compare_command
 
