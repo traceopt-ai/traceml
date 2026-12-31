@@ -63,7 +63,7 @@ H2D events occur only when transfers are observed; absent H2D alone does not
 mean timing coverage is incomplete. Automatic H2D timing covers
 `tensor.to(device)` calls that move a CPU tensor to a CUDA device inside
 `trace_step(model)`. `tensor.cuda()` is not timed: a batch moved that way
-shows no H2D row, and its time inside the traced step lands in Residual. To
+adds no H2D time, and its time inside the traced step lands in Residual. To
 see the transfer, use `.to(device)` inside the traced step:
 
 ```python
