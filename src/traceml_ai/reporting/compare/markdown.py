@@ -13,8 +13,8 @@ the existing JSON and text artifacts so CI systems that render Markdown
 natively (PR descriptions, GitHub Actions step summaries) can consume
 per-metric A/B values, deltas, warnings, and the CI policy verdict directly.
 
-Section titles, table rows, and CI policy lines come from the text formatter,
-so the Markdown and text reports show the same values.
+Section titles, section diagnoses, table rows, and CI policy lines come from
+the text formatter, so the Markdown and text reports show the same values.
 """
 
 from __future__ import annotations
@@ -24,7 +24,9 @@ from pathlib import Path
 from typing import Any
 
 from traceml_ai.reporting.compare.formatters import (
+    DIAGNOSIS_LABEL_BY_SECTION,
     _format_ci_policy,
+    _format_section_diagnosis,
     _rows_for_section,
     _section_title,
 )
@@ -59,15 +61,17 @@ def _render_section(
         lines.append("_Not available for this comparison._")
         lines.append("")
     else:
+        label, _, change = _format_section_diagnosis(
+            DIAGNOSIS_LABEL_BY_SECTION.get(name, "Diagnosis"), section
+        ).partition(": ")
+        lines.append(f"**{label}**: {_escape(change)}")
+        lines.append("")
         rows = _rows_for_section(name, section)
         if rows:
             lines.append("| Metric | Run A | Run B | Delta (A → B) |")
             lines.append("| --- | --- | --- | --- |")
             for cells in rows:
                 lines.append(f"| {' | '.join(map(_escape, cells))} |")
-            lines.append("")
-        else:
-            lines.append("_No metrics reported._")
             lines.append("")
     notes = section.get("notes") or ()
     rendered_note = False

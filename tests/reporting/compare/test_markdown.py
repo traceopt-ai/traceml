@@ -186,11 +186,53 @@ def test_section_diagnosis_change_is_shown() -> None:
         "rhs": "INPUT-BOUND",
         "changed": True,
     }
-    markdown = build_compare_markdown(payload)
+    markdown = _plain(build_compare_markdown(payload))
     assert (
-        "| Step time diagnosis | BALANCED | INPUT-BOUND | changed |"
-        in markdown
-    )
+        "## Step Time (GPU comparison clock)\n\n"
+        "**Step time diagnosis**: BALANCED -> INPUT-BOUND (changed)\n\n"
+        "| Metric | Run A | Run B | Delta (A → B) |\n"
+    ) in markdown
+
+
+def test_section_diagnoses_match_the_text_report() -> None:
+    lhs = _ci_payload()
+    rhs = _ci_payload()
+    rhs["step_memory"]["diagnosis"]["status"] = "MEMORY CREEP"
+    lhs["system"]["diagnosis"] = {"status": "NORMAL"}
+    payload = _build_compare(lhs, rhs)
+
+    markdown = _plain(build_compare_markdown(payload))
+    lines = [
+        line.replace("**", "")
+        for line in markdown.splitlines()
+        if " diagnosis**: " in line
+    ]
+
+    assert lines == [
+        "Step time diagnosis: BALANCED -> BALANCED (same)",
+        "Step memory diagnosis: BALANCED -> MEMORY CREEP (changed)",
+        "Process diagnosis: n/a -> n/a (same)",
+        "System diagnosis: NORMAL -> n/a (changed)",
+    ]
+    text = build_compare_text(payload)
+    assert all(line in text for line in lines)
+
+
+def test_section_without_rows_shows_its_diagnosis_and_no_table() -> None:
+    lhs = _ci_payload()
+    rhs = _ci_payload()
+    for summary in (lhs, rhs):
+        summary["step_memory"] = {"diagnosis": {"status": "NO GPU"}}
+    payload = _build_compare(lhs, rhs)
+
+    sections = _plain(build_compare_markdown(payload)).split("\n## ")
+
+    step_memory = next(s for s in sections if s.startswith("Step Memory"))
+    assert step_memory.splitlines() == [
+        "Step Memory",
+        "",
+        "**Step memory diagnosis**: NO GPU -> NO GPU (same)",
+    ]
 
 
 def test_unavailable_section_renders_not_available_line() -> None:
@@ -335,15 +377,34 @@ def test_warning_renders_summary_text_literally():
 
 def test_table_cell_text_cannot_add_columns_or_lines() -> None:
     payload = _payload()
+    metrics = payload["sections"]["step_time"]["metrics"]
+    metrics["compute_ms"]["label"] = "Compute | GPU\n## Verdict"
+    markdown = build_compare_markdown(payload)
+    assert (
+        r"| Compute \| GPU \#\# Verdict | 50.0 ms | 40.0 ms "
+        "| -10.0 ms (-20.0%) |"
+    ) in markdown.splitlines()
+
+
+@pytest.mark.parametrize(
+    ("status", "shown"),
+    [
+        ("BALANCED\n## Verdict", r"BALANCED \#\# Verdict"),
+        ("BALANCED\n\n- item", "BALANCED  - item"),
+        ("BALANCED\r\n| a | b |", r"BALANCED \| a \| b \|"),
+        ("BALANCED\u2028<!-- note", r"BALANCED \<\!-- note"),
+    ],
+)
+def test_diagnosis_text_stays_on_its_own_line(status, shown) -> None:
+    payload = _payload()
     payload["sections"]["step_time"]["diagnosis"] = {
         "lhs": "INPUT | BOUND",
-        "rhs": "BALANCED\n## Verdict",
+        "rhs": status,
         "changed": True,
     }
     markdown = build_compare_markdown(payload)
     assert (
-        r"| Step time diagnosis | INPUT \| BOUND | BALANCED \#\# Verdict "
-        "| changed |"
+        rf"**Step time diagnosis**: INPUT \| BOUND -\> {shown} (changed)"
     ) in markdown.splitlines()
 
 
