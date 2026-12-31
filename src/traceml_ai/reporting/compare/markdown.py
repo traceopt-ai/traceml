@@ -15,8 +15,8 @@ per-metric A/B values, deltas, warnings, and the CI policy verdict directly.
 
 Section titles, section diagnoses, table rows, and CI policy lines come from
 the text formatter, so the Markdown and text reports show the same values.
-As in the text report, the CI policy block follows the verdict and comes
-before the sections.
+As in the text report, the CI policy block follows the verdict, and warnings
+come after the sections.
 """
 
 from __future__ import annotations
@@ -129,6 +129,11 @@ def build_compare_markdown(payload: dict[str, Any]) -> str:
             lines.append(f"- {_escape(text)}")
         lines.append("")
 
+    sections = _as_dict(payload.get("sections"))
+    for name, section in sections.items():
+        if isinstance(section, dict):
+            _render_section(str(name), section, lines)
+
     warnings = payload.get("warnings") or []
     if warnings:
         lines.append("## Warnings")
@@ -136,11 +141,6 @@ def build_compare_markdown(payload: dict[str, Any]) -> str:
         for warning in warnings:
             lines.append(f"- {_escape(str(warning))}")
         lines.append("")
-
-    sections = _as_dict(payload.get("sections"))
-    for name, section in sections.items():
-        if isinstance(section, dict):
-            _render_section(str(name), section, lines)
 
     return "\n".join(lines).rstrip() + "\n"
 

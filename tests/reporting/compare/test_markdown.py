@@ -308,9 +308,10 @@ def test_ci_policy_renders_only_when_present() -> None:
     )
 
 
-def test_ci_policy_comes_between_the_verdict_and_the_sections() -> None:
+def test_blocks_follow_the_order_of_the_text_report() -> None:
     lhs = _ci_payload()
     rhs = _ci_payload()
+    rhs["schema_version"] = 2
     payload = _build_compare(lhs, rhs)
 
     def headings() -> list[str]:
@@ -323,7 +324,7 @@ def test_ci_policy_comes_between_the_verdict_and_the_sections() -> None:
         "Process",
         "System",
     ]
-    assert headings() == ["Verdict", *sections]
+    assert headings() == ["Verdict", *sections, "Warnings"]
 
     payload["ci_policy"] = build_step_time_ci_policy(
         lhs_payload=lhs,
@@ -331,10 +332,12 @@ def test_ci_policy_comes_between_the_verdict_and_the_sections() -> None:
         compare_payload=payload,
         threshold="5",
     )
-    assert headings() == ["Verdict", "CI Policy", *sections]
+    assert headings() == ["Verdict", "CI Policy", *sections, "Warnings"]
 
+    # The text report prints the warnings under "Notes".
     text = build_compare_text(payload)
-    order = [text.index(name) for name in ["Verdict:", "CI Policy", *sections]]
+    blocks = ["Verdict:", "CI Policy", *sections, "Notes"]
+    order = [text.index(block) for block in blocks]
     assert order == sorted(order)
 
 
