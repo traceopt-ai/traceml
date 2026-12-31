@@ -159,8 +159,8 @@ def default_output_base(
     Behavior
     --------
     - If `output` is provided and non-empty, treat it as a base path.
-      If it ends in `.json` or `.txt`, strip that suffix and use the stem as
-      the base.
+      If it ends in `.json`, `.txt` or `.md`, strip that suffix and use the
+      stem as the base.
     - Otherwise generate:
         `<cwd>/compare/<lhs_label>_vs_<rhs_label>`
     """
@@ -168,7 +168,7 @@ def default_output_base(
         output_text = str(output).strip()
         if output_text:
             base = Path(output_text).expanduser()
-            if base.suffix.lower() in {".json", ".txt"}:
+            if base.suffix.lower() in {".json", ".txt", ".md"}:
                 base = base.with_suffix("")
             return base.resolve()
 

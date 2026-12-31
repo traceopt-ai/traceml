@@ -462,3 +462,19 @@ def test_named_pipe_does_not_block_compare(tmp_path, capsys) -> None:
     assert output.with_suffix(".json").is_file()
     assert output.with_suffix(".txt").is_file()
     assert "not a regular file" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("suffix", ["json", "txt", "md", "MD"])
+def test_output_with_an_artifact_suffix_names_the_same_files(
+    tmp_path, suffix
+) -> None:
+    summaries = _write_summaries(tmp_path)
+    folder = tmp_path / "reports"
+
+    compare_summaries(*summaries, output=folder / f"report.{suffix}")
+
+    assert sorted(path.name for path in folder.iterdir()) == [
+        "report.json",
+        "report.md",
+        "report.txt",
+    ]
