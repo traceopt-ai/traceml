@@ -133,8 +133,8 @@ def test_watch_profile_renders_the_watch_card(
     assert "Verdict:" not in text
     assert "Why:" not in text
     assert (
-        "Next: Wrap your step with trace_step(model), then traceml run."
-        in text
+        "Next: Use traceml run for step timing. "
+        "Custom loops also need trace_step(model)." in text
     )
     assert text.index("Next:") < text.index("Full evidence:")
     assert "Host health:" not in text
