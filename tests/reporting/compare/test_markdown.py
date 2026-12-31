@@ -311,8 +311,8 @@ def test_ci_policy_renders_only_when_present() -> None:
 def test_blocks_follow_the_order_of_the_text_report() -> None:
     lhs = _ci_payload()
     rhs = _ci_payload()
-    rhs["schema_version"] = 2
     payload = _build_compare(lhs, rhs)
+    payload["warnings"] = ["Summary schema versions differ."]
 
     def headings() -> list[str]:
         markdown = build_compare_markdown(payload)
