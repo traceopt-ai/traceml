@@ -10,6 +10,7 @@ Coverage
 - Auto-patch: torch.Tensor.to() is patched and disabled outside trace_step.
 - Auto-patch: event is recorded inside trace_step only.
 - Auto-patch: non-CUDA targets are NOT timed.
+- Auto-patch: tensor.cuda() is NOT timed.
 - wrap_h2d(): wraps any object with a .to() method and records the event.
 - wrap_h2d(): raises when automatic H2D patch is already active.
 - wrap_h2d(): raises for objects without .to().
@@ -415,6 +416,28 @@ class TestH2DAutoTimerPatch:
             mod.patch_h2d()  # second call must be a no-op
         finally:
             # Restore original to avoid contaminating other tests.
+            torch.Tensor.to = mod._ORIG_TENSOR_TO  # type: ignore[assignment]
+            torch.Tensor._traceml_h2d_patched = False  # type: ignore[attr-defined]
+
+    def test_tensor_cuda_is_not_timed(self):
+        """docs/user_guide/reading-output.md says only .to() is timed."""
+        mod = self._mod
+        tensor = torch.ones(4)
+        try:
+            # Fake the moves before patch_h2d(), so a wrapper that it puts on
+            # .cuda() is still in place for the call below.
+            with (
+                patch.object(torch.Tensor, "cuda", _fake_tensor_to),
+                patch.object(mod, "_ORIG_TENSOR_TO", _fake_tensor_to),
+                _fresh_step_capture() as buf,
+                mod.h2d_auto_timer(),
+            ):
+                mod.patch_h2d()
+                tensor.cuda()
+                assert _recorded_h2d_events(buf) == []
+                tensor.to("cuda:0")
+                assert len(_recorded_h2d_events(buf)) == 1
+        finally:
             torch.Tensor.to = mod._ORIG_TENSOR_TO  # type: ignore[assignment]
             torch.Tensor._traceml_h2d_patched = False  # type: ignore[attr-defined]
 
