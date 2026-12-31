@@ -1,13 +1,15 @@
 """Exercise the documented quickstart command on CPU."""
 
 import json
+import os
+import subprocess
 import sys
 
 import pytest
 
 pytest.importorskip("torch")
 
-from tests.integrations.launcher_utils import ROOT, _run
+from tests.integrations.launcher_utils import ROOT, SRC, _run
 
 pytestmark = pytest.mark.skipif(
     sys.platform == "win32",
@@ -32,6 +34,32 @@ def quickstart_run(tmp_path_factory):
 def test_quickstart_prints_one_summary(quickstart_run):
     output, _ = quickstart_run
     assert output.count("TraceML Run Summary") == 1, output
+
+
+def test_quickstart_logs_the_loss_about_once_a_second(quickstart_run):
+    output, _ = quickstart_run
+    loss_lines = [
+        line for line in output.splitlines() if line.startswith("step ")
+    ]
+    assert 1 <= len(loss_lines) <= 10, output
+
+
+def test_steps_option_sets_the_exact_run_length():
+    result = subprocess.run(
+        [
+            sys.executable,
+            str(ROOT / "examples" / "quickstart.py"),
+            "--steps",
+            "20",
+        ],
+        env={**os.environ, "PYTHONPATH": str(SRC), "TRACEML_DISABLED": "1"},
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert result.stdout.splitlines()[-1] == "Done. Trained 20 steps."
 
 
 @pytest.mark.parametrize("section", ["system", "process"])

@@ -8,9 +8,10 @@ Use ``--steps`` for a shorter smoke test::
 
     traceml run examples/quickstart.py --args --steps 20
 
-By default, training runs for at least 128 optimizer steps and six seconds
-so the system and process samplers have time to collect data. A short run
-with ``--steps`` may finish before those samplers collect a reading.
+By default, training runs for at least 128 optimizer steps and six seconds.
+Step Memory needs 50 completed steps to make a diagnosis. The system and
+process samplers need time to collect data. A short run with ``--steps``
+may finish before those samplers collect a reading.
 """
 
 from __future__ import annotations
@@ -49,7 +50,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--steps",
         type=positive_int,
-        help="Run exactly this many optimizer steps.",
+        help="Run exactly this many optimizer steps; by default, train for "
+        f"at least {MIN_STEPS} steps and {MIN_TRAINING_SECONDS:g} seconds.",
     )
     return parser.parse_args()
 
@@ -105,7 +107,7 @@ def main() -> None:
     min_seconds = MIN_TRAINING_SECONDS if args.steps is None else 0.0
 
     model.train()
-    started_at = monotonic()
+    started_at = next_log = monotonic()
     batches = chain.from_iterable(repeat(dataloader))
     for step, (x, y) in enumerate(batches, start=1):
         x = x.to(device)
@@ -118,13 +120,15 @@ def main() -> None:
             loss.backward()
             optimizer.step()
 
-        if step % 32 == 0:
+        now = monotonic()
+        if now >= next_log:
             print(f"step {step:03d} | loss: {loss.item():.4f}")
+            next_log = now + 1.0
 
-        if step >= min_steps and monotonic() - started_at >= min_seconds:
+        if step >= min_steps and now - started_at >= min_seconds:
             break
 
-    print("Done.")
+    print(f"Done. Trained {step} steps.")
 
 
 if __name__ == "__main__":
