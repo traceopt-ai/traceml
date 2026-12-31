@@ -106,13 +106,35 @@ their documented `TypeError` before initialization and ownership are checked.
 #### Validation loaders in a plain PyTorch loop
 
 With `mode="auto"`, TraceML times every PyTorch `DataLoader` in the process
-and charges a fetch to the next training step. A validation loader iterated
-between training steps therefore adds its whole pass to that step's Input
-Wait. The Hugging Face and Lightning integrations keep evaluation fetches out
-on their own; a plain loop can use selective mode instead. Turn the automatic
-DataLoader patch off, keep the other phases on, and wrap only the training
-loader and the optimizer, which selective mode does not time on its own. With
-the patch off, `wrap_dataloader_fetch` accepts a PyTorch `DataLoader`:
+and charges a fetch to the next training step, except for fetches made under
+`torch.inference_mode()` or `torch.no_grad()`. Keep the validation loop,
+including its `for` line, inside one of the two and it stays out of Input
+Wait. A validation loader iterated with grad enabled looks like training and
+adds its whole pass to the next step's Input Wait. That includes a loop with
+`torch.no_grad()` only around the forward call:
+
+```python
+for batch in val_loader:  # grad is on here, so the fetch counts
+    with torch.no_grad():
+        model(batch)
+
+with torch.no_grad():  # the whole loop is inside, so no fetch counts
+    for batch in val_loader:
+        model(batch)
+```
+
+Training follows the same rule. A batch fetched with grad off, for example in
+one `no_grad` block with a frozen encoder, is not timed, whether the fetch
+runs before `trace_step` opens or inside it. Input Wait is then missing and
+the report can say `INSUFFICIENT STEP-TIME DATA`. Fetch with grad enabled to
+keep it.
+
+The Hugging Face and Lightning integrations keep evaluation fetches out on
+their own; a plain loop that can't disable grad can use selective mode
+instead. Turn the automatic DataLoader patch off, keep the other phases on,
+and wrap only the training loader and the optimizer, which selective mode does
+not time on its own. With the patch off, `wrap_dataloader_fetch` accepts a
+PyTorch `DataLoader`:
 
 ```python
 traceml.init(

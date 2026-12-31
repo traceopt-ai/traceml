@@ -1,6 +1,7 @@
 import threading
 from collections.abc import Callable
 
+import torch
 from torch.utils.data import DataLoader
 
 from traceml_ai.runtime.arming import is_tracing_armed
@@ -30,7 +31,12 @@ def _timing_allowed() -> bool:
 
     enabled = getattr(_DL_TLS, "_traceml_dl_enabled", None)
     if enabled is None:
-        return not getattr(_DL_TLS, "_traceml_dl_require_scope", False)
+        if getattr(_DL_TLS, "_traceml_dl_require_scope", False):
+            return False
+        # A plain loop fetches before trace_step() opens, so an inference
+        # fetch can't be told apart by the missing step. Disabled grad can:
+        # it is off in both torch.inference_mode() and torch.no_grad().
+        return torch.is_grad_enabled()
     try:
         return bool(enabled())
     except Exception:
@@ -115,38 +121,43 @@ class dataloader_timing_scope:
         return False
 
 
+class _TimedDataLoaderIterator:
+    """Time each fetch of the iterator PyTorch built for a DataLoader.
+
+    A class rather than a generator: a generator is finished once an error
+    passes through it, so a loop that skips a bad batch and calls ``next()``
+    again would see the end of the epoch instead of the next batch.
+    """
+
+    def __init__(self, iterator):
+        self._iterator = iterator
+        self._armed = is_tracing_armed()
+
+    def __iter__(self):
+        return self
+
+    def __len__(self):
+        return len(self._iterator)
+
+    def __next__(self):
+        if not self._armed or not _timing_allowed():
+            return next(self._iterator)
+
+        with timed_region(
+            name="_traceml_internal:dataloader_next",
+            scope="step",
+            record_gpu_events=True,
+        ):
+            return next(self._iterator)
+
+
 def _traceml_dataloader_iter(self):
-    it = _ORIG_DATALOADER_ITER(self)
-
-    if not is_tracing_armed():
-        yield from it
-        return
-
-    while True:
-        try:
-            if not _timing_allowed():
-                batch = next(it)
-            else:
-                with timed_region(
-                    name="_traceml_internal:dataloader_next",
-                    scope="step",
-                    record_gpu_events=True,
-                ):
-                    batch = next(it)
-        except StopIteration:
-            break
-
-        yield batch
+    return _TimedDataLoaderIterator(_ORIG_DATALOADER_ITER(self))
 
 
 def is_traceml_dataloader_iterator(obj) -> bool:
-    """Return whether ``obj`` was created by TraceML's DataLoader patch.
-
-    The patched ``DataLoader.__iter__`` is a generator function, so its return
-    value does not retain PyTorch's native DataLoader iterator type. Keep the
-    generator-specific identification beside the function that creates it.
-    """
-    return getattr(obj, "gi_code", None) is _traceml_dataloader_iter.__code__
+    """Return whether ``obj`` was created by TraceML's DataLoader patch."""
+    return isinstance(obj, _TimedDataLoaderIterator)
 
 
 def patch_dataloader():

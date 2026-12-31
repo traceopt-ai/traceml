@@ -4,7 +4,11 @@ import pytest
 
 torch = pytest.importorskip("torch")
 
-from torch.utils.data import DataLoader, TensorDataset  # noqa: E402
+from torch.utils.data import (  # noqa: E402
+    DataLoader,
+    Dataset,
+    TensorDataset,
+)
 
 from traceml_ai.instrumentation.patches.dataloader_patch import (  # noqa: E402
     _DL_TLS,
@@ -197,3 +201,86 @@ def test_suppression_is_a_no_op_when_disarmed():
         pass
 
     assert _fetch_events() == 0
+
+
+@pytest.mark.parametrize("no_autograd", [torch.inference_mode, torch.no_grad])
+def test_inference_loops_leave_no_pending_fetches(no_autograd):
+    with no_autograd():
+        for _ in range(50):
+            for _ in _loader(20):
+                pass
+
+    assert _fetch_events() == 0
+
+
+def test_an_inference_iterator_is_untimed_wherever_it_was_created():
+    # Accelerate and user code may create an iterator before the loop that
+    # consumes it, so grad mode is read on every fetch.
+    it = iter(_loader(4))
+    with torch.inference_mode():
+        next(it)
+    assert _fetch_events() == 0
+    next(it)
+    assert _fetch_events() == 1
+
+
+def test_an_explicit_scope_still_decides_with_grad_disabled():
+    it = iter(_loader(4))
+    with dataloader_timing_scope(lambda: True), torch.no_grad():
+        next(it)
+    assert _fetch_events() == 1
+
+
+def test_training_after_inference_measures_like_uninterrupted_training():
+    def train() -> list[int]:
+        fetches = []
+        # The fetch comes before the step opens, as in a plain PyTorch loop.
+        for _ in _loader(5):
+            capture = begin_step_capture()
+            fetches.append(_fetch_events())
+            abort_step_capture(capture)
+        return fetches
+
+    uninterrupted = train() + train()
+    abort_step_capture(begin_step_capture())
+
+    first = train()
+    with torch.inference_mode():
+        for _ in _loader(1000):
+            pass
+    assert first + train() == uninterrupted
+
+
+class _OneBadItem(Dataset):
+    def __len__(self) -> int:
+        return 4
+
+    def __getitem__(self, index: int) -> int:
+        if index == 1:
+            raise ValueError("bad item")
+        return index
+
+
+@pytest.mark.parametrize("num_workers", [0, 1])
+@pytest.mark.parametrize("armed", [True, False])
+def test_loop_can_go_on_after_a_batch_that_raised(num_workers, armed):
+    # PyTorch's own iterator hands out the next batch after an error, which
+    # loops that skip corrupt samples rely on.
+    _set_tracing_armed(armed)
+    it = iter(DataLoader(_OneBadItem(), num_workers=num_workers))
+    seen = []
+    while True:
+        try:
+            seen.append(next(it).item())
+        except ValueError:
+            seen.append("bad")
+        except StopIteration:
+            break
+
+    assert seen == [0, "bad", 2, 3]
+    # The four items, the bad one included, and the next() that ends the loop.
+    assert _fetch_events() == (5 if armed else 0)
+
+
+def test_iterator_keeps_its_length():
+    assert len(iter(_loader(3))) == 3

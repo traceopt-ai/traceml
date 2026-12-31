@@ -10,13 +10,6 @@ from __future__ import annotations
 
 import pytest
 
-from traceml_ai.aggregator.display_drivers.nicegui_sections import (
-    formatting as dashboard,
-)
-from traceml_ai.aggregator.display_drivers.nicegui_sections import (
-    step_memory_section,
-    system_section,
-)
 from traceml_ai.measurements.system import (
     PerGPUSummary,
     SystemNodeSummary,
@@ -34,12 +27,23 @@ CAPACITY = 16 * GIB  # a 16 GiB device: 17.18 decimal GB
 
 
 def test_dashboard_cards_agree_on_one_capacity() -> None:
+    pytest.importorskip("nicegui")
+    from traceml_ai.aggregator.display_drivers.nicegui_sections import (
+        formatting as dashboard,
+        system_section,
+    )
+
     expected = ("8.0", "/ 16.0 GiB")
     assert dashboard.format_gb_pair(8 * GIB, CAPACITY) == expected
     assert system_section.format_gb_pair(8 * GIB, CAPACITY) == expected
 
 
 def test_dashboard_step_memory_uses_gibibytes() -> None:
+    pytest.importorskip("nicegui")
+    from traceml_ai.aggregator.display_drivers.nicegui_sections import (
+        step_memory_section,
+    )
+
     assert step_memory_section.BYTES_PER_GB == GIB
 
 

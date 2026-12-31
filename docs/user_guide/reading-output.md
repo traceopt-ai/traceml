@@ -60,7 +60,19 @@ otherwise it selects CPU timing. Read the clock label before comparing values.
 Unmeasured values are omitted or shown as `n/a`, rather than replaced with
 zero. A displayed `0.0 ms` can be a measured value rounded to display precision.
 H2D events occur only when transfers are observed; absent H2D alone does not
-mean timing coverage is incomplete.
+mean timing coverage is incomplete. Automatic H2D timing covers
+`tensor.to(device)` calls that move a CPU tensor to a CUDA device inside
+`trace_step(model)`. `tensor.cuda()` is not timed: a batch moved that way
+adds no H2D time, and its time inside the traced step lands in Residual. To
+see the transfer, use `.to(device)` inside the traced step:
+
+```python
+# Not timed as H2D
+batch = batch.cuda()
+
+# Timed as H2D
+batch = batch.to(device)
+```
 
 Step boundaries differ between trainers and custom loops. See your
 [integration guide](integrations.md) for accumulation, transfers, and optimizer
@@ -286,7 +298,7 @@ with a supported trainer or explicit loop setup.
 | `COMPUTE STRAGGLER` | inspect DDP forward work on the culprit rank, or on every rank when none is named |
 | `H2D STRAGGLER` | inspect host-to-device transfer on the culprit rank, or on every rank when none is named |
 | `STRAGGLER` | inspect sync, collective, or unattributed work around the culprit rank, or on every rank when none is named |
-| `RESIDUAL-HEAVY` | inspect logging, checkpointing, validation, CPU stalls, and unobserved transfer paths |
+| `RESIDUAL-HEAVY` | inspect logging, checkpointing, validation, CPU stalls, and unobserved transfer paths (for example `tensor.cuda()`) |
 | `MEMORY RISING` | inspect retained state and watch the next window |
 | `MEMORY CREEP` | inspect retained tensors and growing caches |
 | `HIGH PRESSURE` | reduce memory load |
@@ -687,7 +699,8 @@ What to do next:
 
 - inspect work happening around the traced training step
 - inspect rank imbalance
-- inspect CPU-side delays, logging, checkpointing, validation, and unobserved transfer paths
+- inspect CPU-side delays, logging, checkpointing, validation, and unobserved
+  transfer paths (for example `tensor.cuda()`)
 
 ---
 

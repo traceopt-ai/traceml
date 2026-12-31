@@ -91,7 +91,12 @@ FINAL_SUMMARY_HTML_NAME = "final_summary.html"
 
 RUN_TITLE = "TraceML Run Summary"
 WATCH_TITLE = "TraceML Watch Summary"
-WATCH_NEXT_ACTION = "Wrap your step with trace_step(model), then traceml run."
+# Watch records no traced steps, so it cannot tell whether the script already
+# has trace_step(model). Keep this one sentence true for every script.
+WATCH_NEXT_ACTION = (
+    "Use traceml run for step timing. "
+    "Custom loops also need trace_step(model)."
+)
 
 # These style names were directly importable from the former monolithic module.
 # Keep that established import surface on the public façade without changing

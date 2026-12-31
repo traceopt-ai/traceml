@@ -36,6 +36,14 @@ which carry the full historical notes for versions predating this file.
 - Host-to-device timing now records transfers that name the GPU by its
   ordinal, such as `batch.to(rank)` or `batch.to(device=0)`. These calls
   were not timed before, so `h2d_ms` can now be higher for such scripts.
+- With automatic DataLoader timing, fetches made under
+  `torch.inference_mode()` or `torch.no_grad()` are no longer timed. An
+  inference or validation loop between training steps used to pile up timing
+  events and add its whole pass to the next step's Input Wait. A loop with
+  `no_grad` only around the forward call still counts, because it fetches
+  with grad on. A script that fetches its training batch with grad off, before
+  or inside `trace_step`, no longer reports Input Wait for that fetch and can
+  lose its verdict.
 - A `LightningModule` deep-copied during `fit` now runs its own
   `training_step`. The forward observer keeps no reference to modules after
   their forward call. A copy that outlives the fit no longer keeps the
@@ -45,6 +53,12 @@ which carry the full historical notes for versions predating this file.
   are never published. Once `TraceMLCallback` has run, fetches on that thread
   are timed only during Lightning training, also in a later manual
   `trace_step` loop.
+
+- A training loop that catches an error from the `DataLoader` and asks for the
+  next batch now gets it, as in plain PyTorch. TraceML used to end the epoch
+  there without an error. PyTorch's iterator is now created by `iter(loader)`,
+  not by the first `next()`. If a script does other work in between, the
+  workers start earlier and Input Wait for the first batch can be lower.
 
 - Live Step Time now shares the final report's one-step startup policy.
   Startup step IDs are excluded after rank alignment, before calculating
@@ -117,6 +131,10 @@ which carry the full historical notes for versions predating this file.
   `fmt_mem_new`, so sub-GiB footprints display in MiB (e.g. `105 MiB` vs
   `136 MiB`) instead of rounding both columns to `0.1 GiB`, while values of
   1 GiB and above stay in GiB.
+
+- `traceml compare` now prints each section diagnosis on its own line, such as
+  `System diagnosis: NORMAL -> MODERATE GPU UTIL (changed)`, so a long one
+  stays readable instead of running across the table columns.
 
 ## [0.5.2] - Unreleased
 

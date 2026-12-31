@@ -853,6 +853,103 @@ def test_compare_gb_rows_hold_and_label_gibibytes() -> None:
     assert " GB" not in text
 
 
+def _card_inner(line: str) -> str:
+    assert line.startswith("|  ") and line.endswith("|")
+    return line[3:-1].rstrip()
+
+
+def test_compare_text_keeps_a_long_diagnosis_readable_and_metric_columns() -> (
+    None
+):
+    status = "HIGH CUDA ALLOCATOR RESERVED/ALLOCATED RATIO"
+    lhs = _payload_with_sections(
+        step_time=_step_time_section(status=status),
+        step_memory=_step_memory_section(status=status),
+    )
+    rhs = _payload_with_sections(
+        step_time=_step_time_section(status=status),
+        step_memory=_step_memory_section(status=status),
+    )
+    for payload in (lhs, rhs):
+        payload["process"]["diagnosis"] = {"status": status}
+        payload["system"]["diagnosis"] = {"status": status}
+
+    compare_payload = _build_compare(lhs, rhs)
+    for section in ("step_time", "step_memory", "process", "system"):
+        diagnosis = compare_payload["sections"][section]["diagnosis"]
+        assert diagnosis["lhs"] == status
+        assert diagnosis["rhs"] == status
+
+    text = build_compare_text(compare_payload)
+    lines = text.splitlines()
+    labels = {
+        "Step Time": "Step time diagnosis",
+        "Step Memory": "Step memory diagnosis",
+        "Process": "Process diagnosis",
+        "System": "System diagnosis",
+    }
+    for title, label in labels.items():
+        start = next(
+            i
+            for i, line in enumerate(lines)
+            if line.startswith("|") and title in _card_inner(line)
+        )
+        header = next(
+            i
+            for i in range(start + 1, len(lines))
+            if _card_inner(lines[i]).startswith("Metric")
+        )
+        diagnosis_text = " ".join(
+            _card_inner(line) for line in lines[start + 1 : header]
+        )
+        assert status in diagnosis_text
+        assert diagnosis_text.count(status) == 2
+        assert f"{label}:" in diagnosis_text
+
+        header_text = _card_inner(lines[header])
+        assert header_text[29:30] == "A"
+        assert header_text[47:48] == "B"
+        assert header_text[65:70] == "Delta"
+        metric = _card_inner(lines[header + 1])
+        assert metric[:28].strip()
+        assert metric[29:46].strip()
+        assert metric[47:64].strip()
+        assert metric[65:].strip()
+
+
+def test_compare_text_skips_the_table_when_a_section_has_no_rows() -> None:
+    no_gpu = {
+        "diagnosis": {
+            "status": "NO GPU",
+            "reason": "No GPU telemetry.",
+            "action": "n/a",
+        },
+        "metadata": {"mode": "no_data"},
+    }
+    lhs = _payload_with_sections(step_memory=no_gpu)
+    rhs = _payload_with_sections(step_memory=no_gpu)
+    compare_payload = _build_compare(lhs, rhs)
+    memory = compare_payload["sections"]["step_memory"]["metrics"]
+    assert memory["peak_reserved_bytes"]["lhs"] is None
+    assert memory["peak_reserved_bytes"]["rhs"] is None
+
+    lines = build_compare_text(compare_payload).splitlines()
+    start = next(
+        i
+        for i, line in enumerate(lines)
+        if line.startswith("|") and "Step Memory" in _card_inner(line)
+    )
+    end = next(
+        i
+        for i in range(start + 1, len(lines))
+        if _card_inner(lines[i]) == "Process"
+    )
+    block = [_card_inner(line) for line in lines[start:end]]
+    assert any(line.startswith("Step memory diagnosis:") for line in block)
+    assert "NO GPU" in " ".join(block)
+    assert not any(line.startswith("Metric") for line in block)
+
+
 def test_compare_gb_row_values_scale_under_one_gib_to_mib() -> None:
     lhs = _payload_with_sections()
     rhs = _payload_with_sections()
@@ -1154,7 +1251,7 @@ def test_compare_shows_system_gpu_utilization_diagnosis_change() -> None:
     assert (
         round(system["metrics"]["gpu_util_avg_percent"]["delta"], 1) == -49.1
     )
-    assert "System diagnosis" in text
+    assert "System diagnosis: NORMAL -> MODERATE GPU UTIL (changed)" in text
     assert "MODERATE GPU UTIL" in text
     assert "GPU util avg" in text
     assert "-49.1 pp" in text

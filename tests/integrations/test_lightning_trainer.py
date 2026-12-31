@@ -660,10 +660,10 @@ def test_lightning_inference_after_fit_records_no_fetches(L):
     )
     drain_step_time_batches()
 
+    # Grad stays on: a grad-off loop is untimed even without the callback.
     model.eval()
-    with torch.inference_mode():
-        for x, _ in val:
-            model(x)
+    for x, _ in val:
+        model(x)
 
     assert begin_step_capture().timing_events == []
 

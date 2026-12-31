@@ -2,17 +2,12 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Optional
 
 from traceml_ai.step_time.model import StepTimeMetric
 
-from ..trends import (
-    DEFAULT_TREND_CONFIG,
-    TrendConfig,
-    compute_trend_pct,
-    format_trend_pct,
-)
+from ..trends import format_trend_pct
 
 
 @dataclass(frozen=True)
@@ -25,7 +20,6 @@ class StepTrendHeuristicConfig:
     worsening_threshold_pct: float = 0.08
     improving_threshold_pct: float = 0.08
     near_warn_fraction: float = 0.90
-    trend: TrendConfig = field(default_factory=lambda: DEFAULT_TREND_CONFIG)
 
 
 DEFAULT_STEP_TREND_HEURISTICS = StepTrendHeuristicConfig()
@@ -33,18 +27,12 @@ DEFAULT_STEP_TREND_HEURISTICS = StepTrendHeuristicConfig()
 
 def _safe_metric_trend_pct(
     metric: Optional[StepTimeMetric],
-    *,
-    single_rank: bool,
-    cfg: StepTrendHeuristicConfig,
 ) -> Optional[float]:
-    """Safely compute trend percentage for one metric."""
+    """Safely read the cached trend percentage for one metric."""
     try:
         if metric is None or metric.series is None:
             return None
-        series = metric.series.worst if single_rank else metric.series.median
-        if not series:
-            return None
-        return compute_trend_pct(series, config=cfg.trend)
+        return metric.trend_pct
     except Exception:
         return None
 
@@ -68,7 +56,6 @@ def build_step_trend_note(
     *,
     diagnosis_kind: str,
     steps_used: int,
-    single_rank: bool,
     step_metric: Optional[StepTimeMetric],
     residual_metric: Optional[StepTimeMetric],
     input_wait_metric: Optional[StepTimeMetric],
@@ -85,15 +72,9 @@ def build_step_trend_note(
         if not cfg.enabled or steps_used < cfg.min_steps:
             return None
 
-        step_tr = _safe_metric_trend_pct(
-            step_metric, single_rank=single_rank, cfg=cfg
-        )
-        residual_tr = _safe_metric_trend_pct(
-            residual_metric, single_rank=single_rank, cfg=cfg
-        )
-        input_wait_tr = _safe_metric_trend_pct(
-            input_wait_metric, single_rank=single_rank, cfg=cfg
-        )
+        step_tr = _safe_metric_trend_pct(step_metric)
+        residual_tr = _safe_metric_trend_pct(residual_metric)
+        input_wait_tr = _safe_metric_trend_pct(input_wait_metric)
 
         step_state = _trend_state(step_tr, cfg=cfg)
         residual_state = _trend_state(residual_tr, cfg=cfg)

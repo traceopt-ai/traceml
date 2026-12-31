@@ -11,8 +11,8 @@ from typing import Literal
 
 import pytest
 
+from traceml_ai.analytics.trends import compute_trend_evidence
 from traceml_ai.diagnostics.step_time.api import (
-    DEFAULT_THRESHOLDS,
     StepDiagnosis,
     diagnose_step_time_window,
 )
@@ -27,8 +27,15 @@ from traceml_ai.diagnostics.step_time.rules import (
     RankStragglerRule,
     ResidualHeavyRule,
 )
-from traceml_ai.diagnostics.step_time.trend import build_step_trend_note
-from traceml_ai.renderers.step_time.renderer import format_cli_diagnosis
+from traceml_ai.diagnostics.step_time.trend import (
+    build_step_trend_note,
+    _safe_metric_trend_pct,
+)
+from traceml_ai.renderers.step_time.renderer import (
+    _metric_trend_label,
+    format_cli_diagnosis,
+)
+from traceml_ai.step_time import analysis
 from traceml_ai.step_time.model import (
     StepTimeSeries,
     StepTimeValues,
@@ -49,7 +56,6 @@ from tests.step_time.factories import (
     time_metric as _time_metric,
     timing_row as _timing_row,
     window_from_events,
-    window_from_rank_averages,
 )
 
 
@@ -1299,12 +1305,12 @@ def test_trend_abstains_when_required_share_is_unavailable(
             median=rising,
             worst=rising,
         ),
+        trend_pct=9.0,
     )
 
     note = build_step_trend_note(
         diagnosis_kind=kind,
         steps_used=120,
-        single_rank=False,
         step_metric=metric,
         residual_metric=metric,
         input_wait_metric=metric,
@@ -1341,3 +1347,133 @@ def test_largest_compute_phase_uses_one_eligible_rank_cohort() -> None:
     )
 
     assert context.largest_compute == "Backward"
+
+
+def _rising_input_wait_events(
+    steps: int, rise: float = 80.0
+) -> dict[int, dict]:
+    per_step: dict[int, dict] = {}
+    for step in range(steps):
+        input_wait = 10.0 + step * (rise / float(max(1, steps - 1)))
+        per_step[step] = {
+            "_traceml_internal:dataloader_next": _event_stats(
+                gpu_ms=input_wait
+            ),
+            "_traceml_internal:h2d_time": _event_stats(gpu_ms=0.0),
+            "_traceml_internal:forward_time": _event_stats(gpu_ms=20.0),
+            "_traceml_internal:backward_time": _event_stats(gpu_ms=30.0),
+            "_traceml_internal:optimizer_step": _event_stats(gpu_ms=10.0),
+            "_traceml_internal:step_time": _event_stats(gpu_ms=60.0),
+        }
+    return per_step
+
+
+def test_analyzer_calculates_trend_once_per_metric(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calculated = []
+
+    def counted(series):
+        calculated.append(series)
+        return compute_trend_evidence(series)
+
+    monkeypatch.setattr(analysis, "compute_trend_evidence", counted)
+    steps = 240
+    window = window_from_events(
+        {0: _rising_input_wait_events(steps)}, max_rows=steps
+    )
+    with_series = [m for m in window.metrics if m.series is not None]
+    assert len(calculated) == len(with_series)
+    # With one rank, the median and worst series are the same numbers.
+    assert all(m.series.median == m.series.worst for m in with_series)
+    step_metric = next(m for m in with_series if m.metric == "step_time")
+    assert step_metric.trend_pct is not None
+    assert step_metric.trend_pct > 0.0
+
+
+def test_multi_rank_trend_follows_the_median_series() -> None:
+    steps = 240
+    # Flat, moderate and steep ranks, so each statistic has its own trend.
+    window = window_from_events(
+        {
+            0: _rising_input_wait_events(steps, rise=0.0),
+            1: _rising_input_wait_events(steps, rise=20.0),
+            2: _rising_input_wait_events(steps, rise=80.0),
+        },
+        max_rows=steps,
+    )
+    input_wait = next(m for m in window.metrics if m.metric == "input_wait")
+    median = compute_trend_evidence(input_wait.series.median)
+    worst = compute_trend_evidence(input_wait.series.worst)
+    assert input_wait.trend_pct == median.delta_pct_vs_baseline
+    assert input_wait.trend_pct != 0.0
+    assert input_wait.trend_pct != worst.delta_pct_vs_baseline
+    # Forward is flat on every rank: a measured 0% is a value, not missing.
+    forward = next(m for m in window.metrics if m.metric == "forward")
+    assert forward.trend_pct is not None
+    assert forward.trend_pct == 0.0
+
+
+def test_single_rank_trend_matches_median_and_worst_series() -> None:
+    steps = 240
+    window = window_from_events(
+        {0: _rising_input_wait_events(steps)}, max_rows=steps
+    )
+    input_wait = next(m for m in window.metrics if m.metric == "input_wait")
+    assert input_wait.series.median == input_wait.series.worst
+    for series in (input_wait.series.median, input_wait.series.worst):
+        evidence = compute_trend_evidence(series)
+        assert input_wait.trend_pct == evidence.delta_pct_vs_baseline
+
+
+@pytest.mark.parametrize(("steps", "available"), [(99, False), (100, True)])
+def test_diagnosis_trend_note_needs_100_steps(
+    steps: int,
+    available: bool,
+) -> None:
+    result = _diagnose_summary_events(
+        {0: _rising_input_wait_events(steps)}, max_rows=steps
+    )
+    assert result.primary.kind == "INPUT_BOUND"
+    assert (result.primary.note is not None) == available
+
+
+def test_diagnosis_trend_note_available_at_240_steps() -> None:
+    result = _diagnose_summary_events(
+        {0: _rising_input_wait_events(240)}, max_rows=240
+    )
+    assert result.primary.kind == "INPUT_BOUND"
+    assert result.primary.note is not None
+    assert result.primary.note.startswith("Trend: input wait is ")
+
+
+def test_diagnosis_and_terminal_reuse_cached_trend_evidence() -> None:
+    series = [50.0] * 240  # flat: recomputed pct would be 0.0
+    metric = _time_metric("step_time", median=50.0, worst=50.0, steps=240)
+    metric = replace(
+        metric,
+        series=StepTimeSeries(median=series, worst=series),
+        trend_pct=0.10,
+    )
+
+    # Diagnosis reads the cached 10%, not a recomputed 0.0 from the series.
+    assert _safe_metric_trend_pct(metric) == 0.10
+    note = build_step_trend_note(
+        diagnosis_kind="COMPUTE_BOUND",
+        steps_used=240,
+        step_metric=metric,
+        residual_metric=None,
+        input_wait_metric=None,
+        residual_share=None,
+        input_bound_share=None,
+        residual_warn_threshold=0.1,
+        input_warn_threshold=0.1,
+    )
+    assert note is not None
+    assert "worsening" in note
+    assert "10.0%" in note
+
+    # Terminal reads the same cached evidence and formats it.
+    label = _metric_trend_label(metric)
+    assert "↑" in label
+    assert "10.0%" in label

@@ -313,3 +313,15 @@ def test_mlflow_extra_requires_skinny_with_the_full_package_pin() -> None:
     pytest.fail(
         "mlflow-skinny not found in the mlflow optional dependency group"
     )
+
+
+def test_project_urls_are_defined() -> None:
+    """PyPI must link to the docs, repository, changelog and issues."""
+    assert _toml is not None, "no TOML parser available"
+
+    data = _toml.loads(PYPROJECT.read_text(encoding="utf-8"))
+    urls = data["project"].get("urls", {})
+
+    for label in ("Documentation", "Repository", "Changelog", "Issues"):
+        assert label in urls, f"{label} missing from [project.urls]"
+        assert urls[label].startswith("https://"), f"{label} must use https"

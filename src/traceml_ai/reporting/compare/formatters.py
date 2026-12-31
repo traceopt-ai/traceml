@@ -117,18 +117,13 @@ def _format_delta(metric: Dict[str, Any]) -> str:
     return base
 
 
-def _diagnosis_row(
-    label: str, section: Dict[str, Any]
-) -> tuple[str, str, str, str]:
+def _format_section_diagnosis(label: str, section: Dict[str, Any]) -> str:
+    """Format a section diagnosis on its own line."""
     diagnosis = section.get("diagnosis", {})
     lhs = diagnosis.get("lhs") or "n/a"
     rhs = diagnosis.get("rhs") or "n/a"
-    return (
-        label,
-        str(lhs),
-        str(rhs),
-        "changed" if lhs != rhs else "same",
-    )
+    delta = "changed" if lhs != rhs else "same"
+    return f"{label}: {lhs} -> {rhs} ({delta})"
 
 
 def _metric_row(metric: Dict[str, Any]) -> tuple[str, str, str, str]:
@@ -148,12 +143,7 @@ def _rows_for_section(
     section_name: str,
     section: Dict[str, Any],
 ) -> list[tuple[str, str, str, str]]:
-    rows = [
-        _diagnosis_row(
-            DIAGNOSIS_LABEL_BY_SECTION.get(section_name, "Diagnosis"),
-            section,
-        )
-    ]
+    rows: list[tuple[str, str, str, str]] = []
     metrics = section.get("metrics", {})
     for key in TEXT_METRIC_ORDER_BY_SECTION.get(section_name, ()):
         metric = metrics.get(key)
@@ -318,10 +308,19 @@ class CompareTextFormatter(Formatter[Dict[str, Any], str]):
             if isinstance(section, dict):
                 _append_card_line(lines)
                 _append_card_line(lines, _section_title(section_name, section))
-                for text in _format_table_rows(
-                    _rows_for_section(section_name, section)
-                ):
-                    _append_wrapped_card_line(lines, text)
+                _append_wrapped_card_line(
+                    lines,
+                    _format_section_diagnosis(
+                        DIAGNOSIS_LABEL_BY_SECTION.get(
+                            section_name, "Diagnosis"
+                        ),
+                        section,
+                    ),
+                )
+                rows = _rows_for_section(section_name, section)
+                if rows:
+                    for text in _format_table_rows(rows):
+                        _append_wrapped_card_line(lines, text)
 
         notes = self._notes(payload)
         if notes:

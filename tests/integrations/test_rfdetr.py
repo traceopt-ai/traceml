@@ -97,6 +97,7 @@ def test_rfdetr_module_import_does_not_load_training_dependencies():
 
 
 def test_init_preserves_defaults_factory_signature_and_arguments(rf_factory):
+    pytest.importorskip("pytorch_lightning")
     assert rfdetr.init() is rf_factory.effective
     assert inspect.signature(rf_factory.training.build_trainer) == (
         inspect.signature(rf_factory.original)
@@ -133,6 +134,7 @@ def test_init_preserves_defaults_factory_signature_and_arguments(rf_factory):
 def test_init_is_idempotent_and_existing_rf_callback_is_not_duplicated(
     rf_factory,
 ):
+    pytest.importorskip("pytorch_lightning")
     rfdetr.init()
     wrapped = rf_factory.training.build_trainer
     rfdetr.init()
@@ -285,6 +287,7 @@ def test_explicit_ddp_strategy_requires_ordinary_launcher(
 
 @pytest.mark.parametrize("device", ["cpu", "cuda:0"])
 def test_supported_resolved_device(rf_factory, device):
+    pytest.importorskip("pytorch_lightning")
     rf_factory.trainer.strategy.root_device = device
     rfdetr.init()
     returned = rf_factory.training.build_trainer(
@@ -471,6 +474,7 @@ def test_skipped_adapter_does_not_accumulate_fetches(
 
 
 def test_qualified_release_has_no_version_warning(rf_factory, capsys):
+    pytest.importorskip("pytorch_lightning")
     rfdetr.init()
     rf_factory.training.build_trainer(
         rf_factory.train_config, rf_factory.model_config
@@ -482,6 +486,7 @@ def test_qualified_release_has_no_version_warning(rf_factory, capsys):
 def test_unqualified_version_warns_once_without_blocking(
     rf_factory, monkeypatch, capsys, installed_version
 ):
+    pytest.importorskip("pytorch_lightning")
     monkeypatch.setattr(rfdetr, "version", lambda package: installed_version)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
@@ -525,6 +530,7 @@ def test_source_checkout_without_package_metadata_warns(
 def test_automatic_factory_is_lazy_and_reuses_manual_setup(
     rf_factory, monkeypatch, manual
 ):
+    pytest.importorskip("pytorch_lightning")
     calls = []
     monkeypatch.setattr(
         lightning, "init", lambda: calls.append(True) or rf_factory.effective
@@ -592,6 +598,7 @@ def test_automatic_factory_preserves_incompatible_configuration(
 def test_automatic_factory_failure_preserves_native_trainer(
     rf_factory, monkeypatch, capsys
 ):
+    pytest.importorskip("pytorch_lightning")
     rfdetr._enable_auto_attach(rf_factory.training)
 
     def unavailable():

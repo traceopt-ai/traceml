@@ -378,7 +378,9 @@ def test_init_warns_and_noops_when_aggregator_unreachable(
 
     assert cfg.disabled is True
     assert started == []  # never started after a failed preflight
-    assert "[TraceML]" in capsys.readouterr().err  # detached loudly
+    warning = capsys.readouterr().err
+    assert "[TraceML]" in warning  # detached loudly
+    assert "traceml run <script>" in warning
     assert initialization.get_init_config() is cfg  # no-op config stored
 
     from traceml_ai.sdk.wrappers import wrap_h2d
@@ -402,13 +404,16 @@ def test_init_raises_when_aggregator_unreachable_and_strict(
         lifecycle, "start_runtime", lambda *a, **k: started.append(1)
     )
 
-    with pytest.raises(RuntimeError, match="could not reach the aggregator"):
+    with pytest.raises(
+        RuntimeError, match="could not reach the aggregator"
+    ) as exc_info:
         initialization.init(
             mode="manual",
             connect_timeout_sec=1.0,
             on_missing_aggregator="raise",
         )
 
+    assert "traceml run <script>" in str(exc_info.value)
     assert started == []  # never started after a failed preflight
     assert initialization.get_init_config() is None  # config not stored
 
