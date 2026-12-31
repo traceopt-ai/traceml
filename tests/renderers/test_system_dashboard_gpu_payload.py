@@ -240,6 +240,80 @@ def test_unreported_power_stays_none(tmp_path: Path) -> None:
     assert out.overview.gpu_util.value == 25.0
 
 
+@pytest.mark.parametrize(
+    ("capacity", "mem_used", "expected_capacity"),
+    [
+        (None, None, None),
+        (0.0, None, None),
+        (0.0, 0.0, None),
+        (10.0, 0.0, 10.0),
+    ],
+)
+def test_partial_gpu_readings_without_capacity_are_reported(
+    tmp_path: Path,
+    capacity: Optional[float],
+    mem_used: Optional[float],
+    expected_capacity: Optional[float],
+) -> None:
+    db = tmp_path / "partial.db"
+    rows = [
+        {
+            "gpu_idx": 0,
+            "util": 80.0,
+            "mem_used_bytes": mem_used,
+            "mem_total_bytes": capacity,
+            "temperature_c": 60.0,
+            "power_usage_w": 50.0,
+            "power_limit_w": capacity,
+        }
+    ]
+    _write(db, lambda seq: rows)
+    out = _payload(db)
+
+    assert out.rollups.gpus == (
+        GpuRow(gpu_idx=0, power_limit=expected_capacity, reported=True),
+    )
+    assert out.overview.gpu_util == OverviewMetric(80.0, (80.0,) * TICKS)
+    assert out.overview.gpu_temperature == OverviewMetric(
+        60.0, (60.0,) * TICKS
+    )
+    assert out.overview.gpu_power == OverviewMetric(50.0, (50.0,) * TICKS)
+    assert out.overview.gpu_memory == OverviewMetric(
+        mem_used, (mem_used,) * TICKS, expected_capacity
+    )
+    device = out.gpu_devices[0]
+    assert device.utilization == out.overview.gpu_util
+    assert device.temperature == out.overview.gpu_temperature
+    assert device.power == out.overview.gpu_power
+    assert device.memory == out.overview.gpu_memory
+
+
+@pytest.mark.parametrize("util", [0.0, None])
+def test_positive_temperature_distinguishes_partial_gpu_from_placeholder(
+    tmp_path: Path, util: Optional[float]
+) -> None:
+    db = tmp_path / "partial_temp.db"
+    rows = [
+        {
+            "gpu_idx": 0,
+            "util": util,
+            "mem_used_bytes": None,
+            "mem_total_bytes": None,
+            "temperature_c": 60.0,
+            "power_usage_w": None,
+            "power_limit_w": None,
+        }
+    ]
+    _write(db, lambda seq: rows)
+    out = _payload(db)
+
+    assert out.rollups.gpus[0].reported
+    assert out.gpu_devices[0].utilization.value == util
+    assert out.gpu_devices[0].temperature.value == 60.0
+    assert out.gpu_devices[0].power.value is None
+    assert out.gpu_devices[0].memory.total is None
+
+
 def test_empty_database_payload_keeps_the_schema(tmp_path: Path) -> None:
     db = tmp_path / "e.db"
     with sqlite_database(db, init_summary_schema):

@@ -26,22 +26,32 @@ def positive(value: Any) -> Optional[float]:
 
 
 def gpu_reported(row: Any) -> bool:
-    """Whether a GPU row contains a positive hardware-capacity signal.
+    """Whether a GPU row contains any positive hardware reading.
 
-    The current sampler writes ``None`` when NVML cannot read a device.
-    Older traces may contain an all-zero placeholder for the same state;
-    neither form is a measurement of 0 W, 0 C, or 0 GiB.
+    NVML queries can fail independently, so a measured utilization,
+    temperature, power, or memory reading must not depend on knowing
+    the device's capacity. Older traces may store an all-zero placeholder
+    instead of missing readings; neither represents a reported device.
 
     ``row`` is either a mapping-style row (``dict``, ``sqlite3.Row``) or a
     ``_GpuRow``. Every System surface that aggregates GPU rows uses this
     one predicate: the final summary here, and the dashboard and terminal
     renderers, which re-export it from ``renderers.system.common``.
     """
+    columns = (
+        "mem_total_bytes",
+        "power_limit_w",
+        "util",
+        "mem_used_bytes",
+        "temperature_c",
+        "power_usage_w",
+    )
     if isinstance(row, _GpuRow):
-        mem_total, power_limit = row.mem_total_bytes, row.power_limit_w
+        values = (getattr(row, column) for column in columns)
     else:
-        mem_total, power_limit = row["mem_total_bytes"], row["power_limit_w"]
-    return positive(mem_total) is not None or positive(power_limit) is not None
+        available = row.keys()
+        values = (row[column] for column in columns if column in available)
+    return any(positive(value) is not None for value in values)
 
 
 @dataclass
@@ -388,8 +398,10 @@ def _aggregate_gpu(rows: list[_GpuRow]) -> Dict[int, PerGPUSummary]:
             mem_peak_bytes=_max_optional(
                 row.mem_used_bytes for row in gpu_rows
             ),
+            # A device can report other readings without a capacity.
+            # Nonpositive capacities cannot define pressure or headroom.
             mem_total_bytes=_max_optional(
-                row.mem_total_bytes for row in gpu_rows
+                positive(row.mem_total_bytes) for row in gpu_rows
             ),
             temp_avg_c=_average_optional(
                 row.temperature_c for row in gpu_rows
@@ -399,7 +411,9 @@ def _aggregate_gpu(rows: list[_GpuRow]) -> Dict[int, PerGPUSummary]:
                 row.power_usage_w for row in gpu_rows
             ),
             power_peak_w=_max_optional(row.power_usage_w for row in gpu_rows),
-            power_limit_w=_max_optional(row.power_limit_w for row in gpu_rows),
+            power_limit_w=_max_optional(
+                positive(row.power_limit_w) for row in gpu_rows
+            ),
         )
     return out
 
