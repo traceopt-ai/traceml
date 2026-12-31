@@ -422,7 +422,8 @@ def _start_runtime_for_init(
     if probe.status == lifecycle.PROBE_UNREACHABLE:
         raise RuntimeError(
             f"TraceML could not reach the aggregator at {host}:{port} "
-            f"after {connect_timeout_sec:.0f}s. Start it with "
+            f"after {connect_timeout_sec:.0f}s. Use `traceml run <script>`, "
+            "start a separate aggregator with "
             "`traceml serve` (matching --aggregator-host/--aggregator-port), "
             "or call traceml.init(disabled=True) to run without tracing."
         )
