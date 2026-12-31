@@ -444,7 +444,7 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help=(
             "Optional output base path. "
-            "Writes both <base>.json and <base>.txt. "
+            "Writes <base>.json, <base>.txt and <base>.md. "
             "Default: compare/<left>_vs_<right> in the current directory."
         ),
     )

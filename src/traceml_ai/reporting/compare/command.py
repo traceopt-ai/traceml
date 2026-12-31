@@ -58,7 +58,7 @@ def compare_summaries(
     -----------------
     - `<output_base>.json`
     - `<output_base>.txt`
-    - `<output_base>.md`
+    - `<output_base>.md` (best-effort)
     """
     lhs_payload = load_summary_json(lhs_path)
     rhs_payload = load_summary_json(rhs_path)

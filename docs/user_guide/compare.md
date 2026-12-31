@@ -38,7 +38,14 @@ prints a comparison and saves:
 ```text
 compare/reference_vs_candidate.json
 compare/reference_vs_candidate.txt
+compare/reference_vs_candidate.md
 ```
+
+The Markdown report shows the same rows as the text report. Use it where
+Markdown is rendered, such as a pull request comment or a GitHub Actions step
+summary. If it cannot be written, TraceML says so on stderr, keeps any earlier
+Markdown report, and still saves the JSON and text reports. The exit code does
+not change. A `.md` file that TraceML did not write is never replaced.
 
 The default names come from the input filenames, or their parent folders when
 both files are named `final_summary.json`. Compare uses the saved JSON reports;
@@ -58,7 +65,8 @@ means the candidate is slower; a negative delta means it is faster.
 | Peak reserved memory and memory skew | Whether memory use or rank imbalance increased. |
 | Process and system measurements | CPU, RAM, and GPU context for the change. |
 
-The text report groups forward, backward, and optimizer timing into **Compute**.
+The text and Markdown reports group forward, backward, and optimizer timing
+into **Compute**.
 The comparison JSON retains those individual phases for closer inspection.
 For compatibility, its legacy `rss_avg_gb` and `ram_avg_gb` keys retain their
 names, but their values are GiB calculated as bytes divided by `1024³`.
@@ -71,7 +79,7 @@ individual measurements, see [Reading the Output](reading-output.md).
 
 ## Choose an output name
 
-Use `--output` to choose the base path for both artifacts:
+Use `--output` to choose the base path for all three files:
 
 ```bash
 traceml compare \
@@ -80,8 +88,9 @@ traceml compare \
   --output artifacts/reference-vs-candidate
 ```
 
-This writes `artifacts/reference-vs-candidate.json` and
-`artifacts/reference-vs-candidate.txt`. You can also store the original
+This writes `artifacts/reference-vs-candidate.json`,
+`artifacts/reference-vs-candidate.txt`, and
+`artifacts/reference-vs-candidate.md`. You can also store the original
 summaries as [W&B or MLflow artifacts](integrations/wandb-mlflow.md) and compare
 them later.
 
@@ -113,7 +122,7 @@ memory and the other measurements remain context.
 
 The threshold must be finite and nonnegative. Invalid input or output failures
 return `1`; invalid command-line usage returns `2`. Evaluated CI results,
-including inconclusive ones, are saved in the JSON and text artifacts.
+including inconclusive ones, are saved in the JSON, text, and Markdown reports.
 
 The percentage change is `100 × (candidate − reference) / reference`.
 The decision uses aggregate Step Time from each saved summary. Guard measurement

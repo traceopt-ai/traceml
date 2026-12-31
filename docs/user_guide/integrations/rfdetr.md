@@ -171,8 +171,8 @@ Use `--accelerator cpu` in both runs for CPU training. The example also accepts
 `auto`, which selects CUDA when available and otherwise CPU. Use fresh run names
 and checkpoint directories for each attempt; the example refuses an existing
 checkpoint directory. Final summaries live under `logs/<run-name>/`; the
-comparison writes JSON and text files under `comparisons/`. RF-DETR writes its
-checkpoints and training configuration to `--output-dir`.
+comparison writes JSON, text, and Markdown files under `comparisons/`. RF-DETR
+writes its checkpoints and training configuration to `--output-dir`.
 
 Look for changes in Input Wait, Step Time and rank imbalance. More workers may
 help, have no effect, or slow training. Keep the dataset, batch size, topology,
