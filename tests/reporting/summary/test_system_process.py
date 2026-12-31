@@ -15,7 +15,10 @@ from tests.sqlite_fixtures import (
     summary_database,
 )
 from traceml_ai.measurements.process import read_process_measurements
-from traceml_ai.measurements.system import read_system_measurements
+from traceml_ai.measurements.system import (
+    gpu_reported,
+    read_system_measurements,
+)
 from traceml_ai.measurements.window import (
     AnalysisWindow,
     resolve_analysis_window,
@@ -356,6 +359,120 @@ def test_system_measurements_skip_an_unreported_gpu_placeholder(tmp_path):
     assert unreported.temp_avg_c is None
     assert unreported.power_avg_w is None
     assert unreported.power_limit_w is None
+
+
+@pytest.mark.parametrize(
+    ("capacity", "mem_used", "expected_capacity"),
+    [
+        (None, None, None),
+        (0.0, None, None),
+        (0.0, 0.0, None),
+        (10.0, 0.0, 10.0),
+    ],
+)
+def test_system_summary_keeps_readings_without_gpu_capacity(
+    tmp_path, capacity, mem_used, expected_capacity
+):
+    db_path = tmp_path / "partial_gpu.db"
+    with summary_database(db_path) as conn:
+        insert_system_sample(
+            conn,
+            row_id=1,
+            rank=0,
+            ts=10.0,
+            gpu_available=True,
+            gpu_count=1,
+            gpu_samples=(
+                {
+                    "gpu_idx": 0,
+                    "util": 80.0,
+                    "mem_used_bytes": mem_used,
+                    "mem_total_bytes": capacity,
+                    "temperature_c": 60.0,
+                    "power_usage_w": 50.0,
+                    "power_limit_w": capacity,
+                },
+            ),
+        )
+
+    with closing(sqlite3.connect(db_path)) as connection:
+        data = read_system_measurements(connection)
+    gpu = data.cluster.nodes["0"].per_gpu[0]
+    assert gpu.util_avg_percent == 80.0
+    assert gpu.temp_avg_c == 60.0
+    assert gpu.power_avg_w == 50.0
+    assert gpu.mem_avg_bytes == mem_used
+    assert gpu.mem_total_bytes == expected_capacity
+    assert gpu.power_limit_w == expected_capacity
+
+    result = SystemSummarySection().build(str(db_path))
+    metrics = result.payload["global"]["average"]
+    assert metrics["gpu_util_percent"] == 80.0
+    assert metrics["gpu_temp_c"] == 60.0
+    assert metrics["gpu_power_w"] == 50.0
+    assert metrics["gpu_mem_bytes"] == mem_used
+    assert metrics["gpu_mem_percent"] == (0.0 if expected_capacity else None)
+    assert metrics["gpu_headroom_bytes"] == expected_capacity
+
+
+@pytest.mark.parametrize(
+    ("column", "field", "value"),
+    [
+        ("util", "util_avg_percent", 80.0),
+        ("mem_used_bytes", "mem_avg_bytes", 5.0),
+        ("mem_total_bytes", "mem_total_bytes", 10.0),
+        ("temperature_c", "temp_avg_c", 60.0),
+        ("power_usage_w", "power_avg_w", 50.0),
+        ("power_limit_w", "power_limit_w", 70.0),
+    ],
+)
+def test_any_positive_gpu_reading_is_retained(tmp_path, column, field, value):
+    db_path = tmp_path / "gpu_one_reading.db"
+    row = {
+        "gpu_idx": 0,
+        "util": None,
+        "mem_used_bytes": None,
+        "mem_total_bytes": None,
+        "temperature_c": None,
+        "power_usage_w": None,
+        "power_limit_w": None,
+    }
+    row[column] = value
+    with summary_database(db_path) as conn:
+        insert_system_sample(
+            conn,
+            row_id=1,
+            rank=0,
+            ts=10.0,
+            gpu_available=True,
+            gpu_count=1,
+            gpu_samples=(row,),
+        )
+
+    with closing(sqlite3.connect(db_path)) as connection:
+        data = read_system_measurements(connection)
+    gpu = data.cluster.nodes["0"].per_gpu[0]
+    assert getattr(gpu, field) == value
+    assert gpu_reported(row)
+
+
+def test_gpu_reported_rejects_a_row_without_the_gpu_columns():
+    with pytest.raises(KeyError):
+        gpu_reported({"gpu_idx": 0})
+
+
+def test_gpu_reported_rejects_a_lone_zero_reading():
+    row = dict.fromkeys(
+        (
+            "mem_total_bytes",
+            "power_limit_w",
+            "mem_used_bytes",
+            "temperature_c",
+            "power_usage_w",
+        )
+    )
+    row["util"] = 0.0
+    assert not gpu_reported(row)
 
 
 def test_system_measurements_use_selected_time_window(tmp_path):

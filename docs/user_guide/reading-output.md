@@ -253,6 +253,9 @@ Under **Resources → GPUs**, select a card to plot one line per GPU over
 the last 60 seconds. Utilization and power show the average across reporting
 GPUs at each sample, averaged over time. Memory and temperature show the
 highest reading on any GPU in that window. Gaps indicate missing readings.
+A device can report utilization, temperature, or power even when its memory
+capacity and power limit are unavailable. A GPU sample with only zero or
+missing values counts as unreported.
 
 With multiple GPUs, **Device summary** shows average utilization, peak
 memory, average power and peak temperature for each GPU over the same
