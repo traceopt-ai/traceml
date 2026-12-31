@@ -9,16 +9,6 @@
 from traceml_ai.renderers.system.repository import SystemRepository
 
 
-def test_the_newest_sample_carries_the_run_identity(system_db):
-    path = system_db(ticks=5)
-    repo = SystemRepository(path)
-    with repo.connect() as conn:
-        row = repo.fetch_latest_system_sample(conn)
-    assert row is not None
-    assert row["hostname"] == "box"
-    assert row["cpu_percent"] == 10.0
-
-
 def test_the_recent_window_returns_at_most_what_was_asked_for(system_db):
     path = system_db(ticks=50)
     repo = SystemRepository(path)

@@ -291,27 +291,27 @@ class NiceGUIDisplayDriver(BaseDisplayDriver):
         # ---- Registration ----
         self._registered: bool = False
 
-        # ---- One Step Time refresh feeds the header and model sections. ----
-        self._step_time_session = LiveStepTimeSession(
-            db_path=self._settings.db_path
-        )
-        self._model_diagnostics = ModelDiagnosticsRenderer(
-            db_path=self._settings.db_path
-        )
-
-        # ---- Independent layout renderers ----
+        # Both run and watch show the header and resource panels.
+        db_path = settings.db_path
         self._renderers: List[DashboardRenderer] = [
-            ContextRenderer(db_path=self._settings.db_path),
+            ContextRenderer(db_path=db_path),
             SystemRenderer(
-                db_path=self._settings.db_path,
-                sampler_interval_s=self._settings.sampler_interval_sec,
+                db_path=db_path,
+                sampler_interval_s=settings.sampler_interval_sec,
             ),
             ProcessRenderer(
-                db_path=self._settings.db_path,
-                sampler_interval_s=self._settings.sampler_interval_sec,
+                db_path=db_path,
+                sampler_interval_s=settings.sampler_interval_sec,
             ),
-            StepMemoryRenderer(db_path=self._settings.db_path),
         ]
+
+        # Watch has no training loop or step panels.
+        self._step_time_session: Optional[LiveStepTimeSession] = None
+        self._model_diagnostics: Optional[ModelDiagnosticsRenderer] = None
+        if settings.profile != "watch":
+            self._step_time_session = LiveStepTimeSession(db_path=db_path)
+            self._model_diagnostics = ModelDiagnosticsRenderer(db_path=db_path)
+            self._renderers.append(StepMemoryRenderer(db_path=db_path))
 
         # ---- UI server config (resolved via traceml.yaml/env/CLI) ----
         self._port: int = settings.dashboard_port
@@ -682,12 +682,12 @@ class NiceGUIDisplayDriver(BaseDisplayDriver):
                 new_data[layout] = LayoutError(str(e))
 
         context = new_data.get(CONTEXT_LAYOUT)
-        if isinstance(context, dict) and self._settings.profile != "watch":
+        if isinstance(context, dict) and MODEL_COMBINED_LAYOUT in new_data:
             # Keep presentation-only progress out of the renderer's cache.
             new_data[CONTEXT_LAYOUT] = {
                 **context,
                 "latest_shared_step": _latest_shared_step(
-                    context, new_data.get(MODEL_COMBINED_LAYOUT)
+                    context, new_data[MODEL_COMBINED_LAYOUT]
                 ),
             }
 
@@ -704,6 +704,9 @@ class NiceGUIDisplayDriver(BaseDisplayDriver):
 
     def _compute_model_payloads(self) -> Dict[str, Any]:
         """Fan one live Step Time result to the hero and diagnostics rail."""
+        if self._step_time_session is None or self._model_diagnostics is None:
+            return {}
+
         try:
             step_time = self._step_time_session.refresh()
         except Exception as exc:

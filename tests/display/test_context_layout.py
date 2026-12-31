@@ -30,6 +30,7 @@ from tests.sqlite_fixtures import (  # noqa: E402
 )
 from traceml_ai.aggregator.display_drivers.layout import (  # noqa: E402
     CONTEXT_LAYOUT,
+    PROCESS_LAYOUT,
     SYSTEM_LAYOUT,
 )
 from traceml_ai.aggregator.display_drivers.nicegui import (  # noqa: E402
@@ -95,26 +96,23 @@ def test_context_renderer_owns_its_layout(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize("profile", ("run", "watch"))
 def test_driver_feeds_context_layout_in_both_profiles(
-    tmp_path: Path, profile: str, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, profile: str
 ) -> None:
     db = tmp_path / "t.db"
     _write(db)
     driver = _driver(db, profile)
-    monkeypatch.setattr(
-        driver._step_time_session, "refresh", lambda: {"steps": []}
-    )
-    monkeypatch.setattr(
-        driver._model_diagnostics,
-        "get_dashboard_renderable",
-        lambda _st: {"items": []},
-    )
-    driver._register_once()
-    assert CONTEXT_LAYOUT in driver._layout_content_fns
     driver._ui_ready = True
     driver.tick()
     ctx = driver.latest_data[CONTEXT_LAYOUT]
     assert ctx["ranks_reporting"] == 2
     assert ctx["world_size"] == 2
+    if profile == "watch":
+        assert set(driver.latest_data) == {
+            CONTEXT_LAYOUT,
+            SYSTEM_LAYOUT,
+            PROCESS_LAYOUT,
+        }
+        assert "latest_shared_step" not in ctx
     # The System payload no longer carries the strip's facts.
     system = driver.latest_data[SYSTEM_LAYOUT]
     # The System payload is typed now; its context carries only the fields

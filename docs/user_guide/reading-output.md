@@ -268,6 +268,8 @@ CPU and peak memory over the same 60 seconds. Memory values include the
 host or device capacity when available. Rank colors match the chart.
 The table stays the same when you switch metrics. Stale ranks remain
 visible but are excluded from the cards while other ranks are reporting.
+If all ranks stop reporting, **Trainer process** shows “No recent samples”
+and keeps the last readings visible until new samples arrive.
 
 `traceml watch` provides system and process visibility without training-step
 measurements or a performance verdict. To diagnose step timing, use `run`

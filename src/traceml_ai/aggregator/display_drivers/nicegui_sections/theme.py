@@ -28,12 +28,9 @@ CARD_BORDER = "#dfe5ec"
 INK = "#1f2937"
 MUTED = "#6b7280"
 ORANGE = "#FF8C00"
-ORANGE_TOP = "#FFAF38"
 BORDER = "rgba(17,24,39,0.10)"
 
-# CPU/GPU traces: GPU = brand orange (hero metric), CPU = clean blue.
 C_CPU = "#2563eb"
-C_GPU = ORANGE
 C_STEP_TIME = "#3569ed"
 
 GPU_ICON = (
@@ -388,11 +385,8 @@ body{{
 {_HEADER_CSS}
 {_DIAGNOSTICS_CSS}
 {_SYSTEM_CSS}
-.meta-l{{font-family:var(--mono); font-size:9px; letter-spacing:.12em; color:var(--muted);}}
-.meta-v{{font-family:var(--mono); font-size:14px; font-weight:600; color:var(--ink); font-variant-numeric:tabular-nums;}}
 @keyframes tml-rise{{from{{opacity:0;transform:translateY(18px);}}to{{opacity:1;transform:none;}}}}
 .reveal{{animation:tml-rise .7s cubic-bezier(.2,.7,.2,1) both;}}
-.d1{{animation-delay:.07s;}} .d2{{animation-delay:.13s;}} .d3{{animation-delay:.19s;}} .d4{{animation-delay:.25s;}}
 .ctitle{{font-family:var(--sans); font-weight:600; font-size:var(--text-lg); color:var(--ink);}}
 .cmeta{{font-family:var(--sans); font-size:var(--text-sm); color:var(--muted);}}
 {_TIMING_CSS}
@@ -404,11 +398,9 @@ body{{
 }}
 .kpi::before{{content:''; position:absolute; left:0; top:0; height:100%; width:3px; background:var(--acc,var(--orange)); opacity:.85;}}
 .klab{{font-family:var(--sans); font-size:var(--text-xs); text-transform:uppercase; color:var(--muted); font-weight:600;}}
-.kq{{display:block; margin-top:2px; text-transform:none; letter-spacing:0; color:var(--muted); font-weight:500; font-size:9px;}}
 .kval{{font-family:var(--sans); font-size:var(--text-metric); font-weight:600; color:var(--ink); font-variant-numeric:tabular-nums; margin-top:4px; line-height:1.2; letter-spacing:-.03em;}}
 /* Allow a break before the unit but keep totals such as "/ 141 GiB" together. */
 .kunit{{display:inline-block; font-size:var(--text-sm); letter-spacing:normal; white-space:nowrap; color:var(--muted); font-weight:500; margin-left:2px;}}
-.ksub{{font-family:var(--sans); font-size:var(--text-xs); color:var(--muted); margin-top:2px; min-height:13px;}}
 </style>
 """
 
