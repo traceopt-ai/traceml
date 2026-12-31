@@ -514,9 +514,15 @@ def _launch_disabled_process(
     launch_context: LaunchContext,
 ) -> None:
     """Launch the target script natively with TraceML disabled."""
+    # Name the source the user can act on: a job script or a container image that
+    # sets the variable has no flag to remove.
+    disabled_by = (
+        "--disable-traceml"
+        if getattr(args, "disable_traceml", False)
+        else "TRACEML_DISABLED=1"
+    )
     print(
-        "[TraceML] TraceML is disabled via --disable-traceml. "
-        "Running natively."
+        f"[TraceML] TraceML is disabled via {disabled_by}. Running natively."
     )
     launcher_cmd = torchrun_cfg.to_command()
     launched_with_torchrun = _is_torchrun_command(launcher_cmd)

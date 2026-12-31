@@ -2235,9 +2235,59 @@ def test_disabled_launch_runs_script_directly_and_skips_traceml_setup(
     assert observed["capture_output"] is False
     assert observed["manifest_path"] is None
     assert not (tmp_path / "logs").exists()
-    assert capsys.readouterr().err.splitlines()[-1] == (
+    out = capsys.readouterr()
+    assert (
+        "[TraceML] TraceML is disabled via --disable-traceml. Running natively."
+        in (out.out)
+    )
+    assert out.err.splitlines()[-1] == (
         "[TraceML] Training failed — torchrun exited with code 17."
     )
+
+
+def test_disabled_by_the_environment_variable_names_the_variable(
+    monkeypatch, tmp_path, capsys
+) -> None:
+    script = tmp_path / "train.py"
+    script.write_text("print('native')\n", encoding="utf-8")
+    parser = build_parser()
+    args = parser.parse_args(["run", str(script)])
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("TRACEML_DISABLED", "1")
+
+    class _Proc:
+        pid = 12346
+        returncode = 0
+
+        def wait(self):
+            return self.returncode
+
+    def _forbidden(*args, **kwargs):
+        raise AssertionError("TraceML setup must not run when disabled")
+
+    monkeypatch.setattr(
+        launcher_commands, "start_training_process", lambda *a, **k: _Proc()
+    )
+    monkeypatch.setattr(
+        launcher_commands, "install_shutdown_handlers", lambda *a, **k: None
+    )
+    monkeypatch.setattr(
+        launcher_commands, "start_aggregator_process", _forbidden
+    )
+    monkeypatch.setattr(launcher_commands, "write_code_manifest", _forbidden)
+    monkeypatch.setattr(launcher_commands, "write_run_manifest", _forbidden)
+    monkeypatch.setattr(launcher_commands, "update_run_manifest", _forbidden)
+
+    with pytest.raises(SystemExit) as exc:
+        launcher_commands.launch_process(str(script), args)
+
+    assert exc.value.code == 0
+    out = capsys.readouterr()
+    assert (
+        "[TraceML] TraceML is disabled via TRACEML_DISABLED=1. Running natively."
+        in out.out
+    )
+    assert "--disable-traceml" not in out.out
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX signal semantics")
