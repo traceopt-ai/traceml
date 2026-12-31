@@ -15,6 +15,8 @@ per-metric A/B values, deltas, warnings, and the CI policy verdict directly.
 
 Section titles, section diagnoses, table rows, and CI policy lines come from
 the text formatter, so the Markdown and text reports show the same values.
+As in the text report, the CI policy block follows the verdict and comes
+before the sections.
 """
 
 from __future__ import annotations
@@ -89,7 +91,7 @@ def build_compare_markdown(payload: dict[str, Any]) -> str:
     The function is pure: it reads only ``payload`` and returns a string.
     Sections with ``available`` set to false render an explicit not-available
     line, warnings are rendered as a bullet list, the verdict block is always
-    included, and the CI policy block appears only when the payload carries
+    included, and the CI policy block follows it only when the payload carries
     one (i.e., when a ``max_step_time_regression_pct`` threshold was given).
     """
     lhs = _as_dict(payload.get("lhs"))
@@ -119,6 +121,14 @@ def build_compare_markdown(payload: dict[str, Any]) -> str:
     lines.append(f"- **Action**: {_escape(verdict.get('action', 'n/a'))}")
     lines.append("")
 
+    ci_policy_lines = _format_ci_policy(payload.get("ci_policy"))
+    if ci_policy_lines:
+        lines.append("## CI Policy")
+        lines.append("")
+        for text in ci_policy_lines:
+            lines.append(f"- {_escape(text)}")
+        lines.append("")
+
     warnings = payload.get("warnings") or []
     if warnings:
         lines.append("## Warnings")
@@ -131,14 +141,6 @@ def build_compare_markdown(payload: dict[str, Any]) -> str:
     for name, section in sections.items():
         if isinstance(section, dict):
             _render_section(str(name), section, lines)
-
-    ci_policy_lines = _format_ci_policy(payload.get("ci_policy"))
-    if ci_policy_lines:
-        lines.append("## CI Policy")
-        lines.append("")
-        for text in ci_policy_lines:
-            lines.append(f"- {_escape(text)}")
-        lines.append("")
 
     return "\n".join(lines).rstrip() + "\n"
 

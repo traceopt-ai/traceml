@@ -308,6 +308,36 @@ def test_ci_policy_renders_only_when_present() -> None:
     )
 
 
+def test_ci_policy_comes_between_the_verdict_and_the_sections() -> None:
+    lhs = _ci_payload()
+    rhs = _ci_payload()
+    payload = _build_compare(lhs, rhs)
+
+    def headings() -> list[str]:
+        markdown = build_compare_markdown(payload)
+        return re.findall(r"^## (.+)$", markdown, flags=re.MULTILINE)
+
+    sections = [
+        "Step Time (CPU comparison clock)",
+        "Step Memory",
+        "Process",
+        "System",
+    ]
+    assert headings() == ["Verdict", *sections]
+
+    payload["ci_policy"] = build_step_time_ci_policy(
+        lhs_payload=lhs,
+        rhs_payload=rhs,
+        compare_payload=payload,
+        threshold="5",
+    )
+    assert headings() == ["Verdict", "CI Policy", *sections]
+
+    text = build_compare_text(payload)
+    order = [text.index(name) for name in ["Verdict:", "CI Policy", *sections]]
+    assert order == sorted(order)
+
+
 def test_compare_summaries_writes_markdown_artifact(
     tmp_path: Path,
     monkeypatch,
