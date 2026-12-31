@@ -343,3 +343,17 @@ def test_metric_trend_label_missing_series_returns_dash() -> None:
         skew_pct=0.0,
     )
     assert _metric_trend_label(metric) == "—"
+
+
+def test_metric_trend_label_unmeasured_trend_returns_dash() -> None:
+    series = [0.0] * 240  # zero baseline: there is no percentage to show
+    metric = StepTimeMetric(
+        metric="h2d",
+        series=StepTimeSeries(median=series, worst=series),
+        median_total=0.0,
+        worst_total=0.0,
+        worst_rank=0,
+        skew_pct=0.0,
+        trend_pct=None,
+    )
+    assert _metric_trend_label(metric) == "—"
