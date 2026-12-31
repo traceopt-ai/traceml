@@ -766,9 +766,9 @@ def test_hf_post_training_loader_is_untimed_and_training_can_resume(
         assert not capture.timing_events
         # Ordinary DataLoaders bypass Trainer.evaluate/predict's own scopes.
         # A larger loader also guards against silently accumulating events.
+        # Grad stays on: a grad-off loop is untimed even without the callback.
         loader = torch.utils.data.DataLoader(torch.arange(1000), batch_size=1)
-        with torch.inference_mode():
-            assert sum(batch.numel() for batch in loader) == 1000
+        assert sum(batch.numel() for batch in loader) == 1000
         assert begin_step_capture() is capture
         assert not capture.timing_events
         assert not _drain_step_time_queue()

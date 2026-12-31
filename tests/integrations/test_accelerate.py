@@ -64,13 +64,13 @@ def _drain_step_time_queue() -> list:
 
 def _reset_traceml_state() -> None:
     """Reset TraceML's step counter, recording state, and step-time queue."""
-    from traceml_ai.runtime.state import (
-        configure_trace_recording,
-        reset_trace_session_state,
-    )
     from traceml_ai.instrumentation.step_events import (
         abort_step_capture,
         begin_step_capture,
+    )
+    from traceml_ai.runtime.state import (
+        configure_trace_recording,
+        reset_trace_session_state,
     )
 
     reset_trace_session_state()
@@ -234,6 +234,43 @@ def test_accelerate_recipe_emits_dataloader_next_over_real_loader():
         f"real DataLoader: StepTimeBatch(es) {dark} of {num_steps} carry no "
         "event."
     )
+
+
+@pytest.mark.skipif(not HAS_ACCELERATE, reason="accelerate not installed")
+def test_accelerate_inference_between_training_rounds_adds_no_fetches():
+    """A prepared loader read under inference_mode must not inflate Input Wait.
+
+    Accelerate fetches one batch ahead, so the events per step are not one
+    each: the rounds are compared with the same rounds without inference.
+    """
+    from accelerate import Accelerator
+    from torch.utils.data import DataLoader, TensorDataset
+
+    def fetches_per_step(with_inference: bool) -> list[int]:
+        _reset_traceml_state()
+        _install_auto_instrumentation()
+        accelerator = Accelerator(cpu=True)
+        data = TensorDataset(torch.randn(24, INPUT_DIM))
+        model, train_loader, test_loader = accelerator.prepare(
+            _TinyMLP(), DataLoader(data, batch_size=4), DataLoader(data)
+        )
+        for _ in range(2):
+            for (batch,) in train_loader:
+                with traceml.trace_step(accelerator.unwrap_model(model)):
+                    accelerator.backward(model(batch).sum())
+            if with_inference:
+                with torch.inference_mode():
+                    for (batch,) in test_loader:
+                        model(batch)
+        return [
+            sum(
+                evt.name == "_traceml_internal:dataloader_next"
+                for evt in batch.events
+            )
+            for batch in _drain_step_time_queue()
+        ]
+
+    assert fetches_per_step(True) == fetches_per_step(False)
 
 
 @pytest.mark.skipif(not HAS_ACCELERATE, reason="accelerate not installed")
