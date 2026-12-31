@@ -7,6 +7,9 @@ which carry the full historical notes for versions predating this file.
 
 ## [Unreleased]
 
+- When all ranks stop reporting, the Trainer process dashboard now shows
+  “No recent samples” and keeps the last readings visible.
+
 - `traceml.final_summary(through_step=N)` reports on the steps up to N and adds
   `step_coverage`, which says whether every expected rank completed step N and
   lists the steps and ranks included. The printed report has a line that says

@@ -424,7 +424,9 @@ def test_trainer_card_from_a_real_database(panel, tmp_path, monkeypatch):
     payload = ProcessDashboardComputer(
         db_path=str(path), dashboard_max_rows=1
     ).compute()
-    monkeypatch.setattr(process_section, "time", lambda: 1_700_000_002)
+    # One-second samples use the five-second minimum freshness window.
+    last_seen_s = 1_700_000_002
+    monkeypatch.setattr(process_section, "time", lambda: last_seen_s + 5)
     process_section.update_process_section(panel, payload)
 
     assert panel["tile_els"]["alloc"].visible
@@ -436,7 +438,7 @@ def test_trainer_card_from_a_real_database(panel, tmp_path, monkeypatch):
     assert panel["context"].text == "Rank 0 · Trainer process only"
     assert "Peak" in panel["tiles"]["rss"].content
 
-    monkeypatch.setattr(process_section, "time", lambda: 1_700_000_602)
+    monkeypatch.setattr(process_section, "time", lambda: last_seen_s + 6)
     process_section.update_process_section(panel, payload)
     assert panel["context"].text == "No recent samples · Showing last readings"
     assert "6.0" in panel["tiles"]["alloc"].content
