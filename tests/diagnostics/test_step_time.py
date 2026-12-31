@@ -1379,16 +1379,16 @@ def test_analyzer_precomputes_trend_evidence_once_per_series() -> None:
     assert step_metric.trend_pct_worst > 0.0
 
 
-@pytest.mark.parametrize("steps", [99, 100])
-def test_diagnosis_trend_note_unavailable_below_trend_window(
+@pytest.mark.parametrize(("steps", "available"), [(99, False), (100, True)])
+def test_diagnosis_trend_note_needs_100_steps(
     steps: int,
+    available: bool,
 ) -> None:
     result = _diagnose_summary_events(
         {0: _rising_input_wait_events(steps)}, max_rows=steps
     )
     assert result.primary.kind == "INPUT_BOUND"
-    # Heuristic gate (min_steps=100) and/or trend min_points (200) withhold it.
-    assert result.primary.note is None
+    assert (result.primary.note is not None) == available
 
 
 def test_diagnosis_trend_note_available_at_240_steps() -> None:
