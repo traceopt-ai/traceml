@@ -3,11 +3,15 @@
 from __future__ import annotations
 
 import copy
+import re
 from pathlib import Path
 from typing import Any
 
 from traceml_ai.reporting.compare.command import compare_summaries
 from traceml_ai.reporting.compare.markdown import build_compare_markdown
+from traceml_ai.reporting.compare.policy import build_step_time_ci_policy
+from traceml_ai.reporting.compare.render import build_compare_text
+from traceml_ai.reporting.compare.sections.base import numeric_metric
 from tests.reporting.compare.test_compare import _build_compare, _ci_payload
 
 
@@ -18,18 +22,45 @@ def _numeric_metric(
     lhs: Any,
     rhs: Any,
     *,
-    direction: str | None = "higher_is_worse",
     delta_unit: str | None = None,
 ) -> dict[str, Any]:
-    return {
-        "key": key,
-        "label": label,
-        "unit": unit,
-        "lhs": lhs,
-        "rhs": rhs,
-        "direction": direction,
-        "delta_unit": delta_unit,
-    }
+    return numeric_metric(
+        key=key,
+        label=label,
+        unit=unit,
+        lhs=lhs,
+        rhs=rhs,
+        direction="higher_is_worse",
+        delta_unit=delta_unit,
+    ).to_dict()
+
+
+def _plain(markdown: str) -> str:
+    """Drop the escapes, as a Markdown viewer does."""
+    return re.sub(r"\\(.)", r"\1", markdown)
+
+
+def _markdown_table_rows(markdown: str) -> list[str]:
+    return [
+        " ".join(line.replace("|", " ").split())
+        for line in _plain(markdown).splitlines()
+        if line.startswith("| ")
+        and not line.startswith(("| Metric |", "| --- |"))
+    ]
+
+
+def _text_table_rows(text: str) -> list[str]:
+    rows = []
+    in_table = False
+    for line in text.splitlines():
+        cells = line.strip("|").split()
+        if cells == ["Metric", "A", "B", "Delta"]:
+            in_table = True
+        elif not cells or line.startswith("+"):
+            in_table = False
+        elif in_table:
+            rows.append(" ".join(cells))
+    return rows
 
 
 def _payload() -> dict[str, Any]:
@@ -46,8 +77,8 @@ def _payload() -> dict[str, Any]:
                     "step_time_ms": _numeric_metric(
                         "step_time_ms", "GPU Step Time", "ms", 100.0, 120.0
                     ),
-                    "forward_ms": _numeric_metric(
-                        "forward_ms", "Forward", "ms", 50.0, 40.0
+                    "compute_ms": _numeric_metric(
+                        "compute_ms", "Compute", "ms", 50.0, 40.0
                     ),
                 },
                 "notes": [],
@@ -95,11 +126,35 @@ def test_renders_one_table_per_available_section() -> None:
     assert "## Step Time" in markdown
     assert "## Step Memory" in markdown
     assert markdown.count("| Metric | Run A | Run B | Delta (A → B) |") == 2
-    assert "| GPU Step Time | 100.0 ms | 120.0 ms | +20.0 ms |" in markdown
-    assert "| Forward | 50.0 ms | 40.0 ms | -10.0 ms |" in markdown
-    assert "| Peak reserved | 10.00 GiB | 12.00 GiB | +2.00 GiB |" in markdown
+    assert (
+        "| GPU Step Time | 100.0 ms | 120.0 ms | +20.0 ms (+20.0%) |"
+        in markdown
+    )
+    assert "| Compute | 50.0 ms | 40.0 ms | -10.0 ms (-20.0%) |" in markdown
+    assert (
+        "| Peak reserved | 10.0 GiB | 12.0 GiB | +2.00 GiB (+20.0%) |"
+        in markdown
+    )
     assert "| Memory skew | 10.0% | 11.2% | +1.2 pp |" in markdown
-    assert "_Compared on the GPU clock._" in markdown
+    assert "## Step Time (GPU comparison clock)" in markdown
+
+
+def test_tables_hold_the_rows_of_the_text_report() -> None:
+    lhs = _ci_payload()
+    rhs = _ci_payload()
+    rhs["step_time"]["diagnosis"]["status"] = "INPUT-BOUND"
+    rhs["step_time"]["global"]["average"]["total_step_ms"] = 330.0
+    for summary, peak in ((lhs, 2.0 * 1024**2), (rhs, 6.0 * 1024**2)):
+        memory = summary["step_memory"]["global"]
+        memory["worst"]["peak_reserved_bytes"]["value"] = peak
+        memory["median"]["peak_reserved_bytes"]["value"] = peak
+    payload = _build_compare(lhs, rhs)
+
+    rows = _markdown_table_rows(build_compare_markdown(payload))
+
+    assert rows == _text_table_rows(build_compare_text(payload))
+    assert "CPU Step Time 300.0 ms 330.0 ms +30.0 ms (+10.0%)" in rows
+    assert "Peak reserved 2.00 MiB 6.00 MiB +4.00 MiB (+200.0%)" in rows
 
 
 def test_rows_do_not_call_an_equivalent_pair_a_regression() -> None:
@@ -116,16 +171,18 @@ def test_rows_do_not_call_an_equivalent_pair_a_regression() -> None:
     assert "regression" not in markdown.lower()
 
 
-def test_text_metrics_render_values_without_numeric_delta() -> None:
+def test_section_diagnosis_change_is_shown() -> None:
     payload = _payload()
-    payload["sections"]["step_time"]["metrics"]["dominant_phase"] = {
-        "key": "dominant_phase",
-        "label": "Dominant phase",
-        "lhs": "input",
-        "rhs": "forward",
+    payload["sections"]["step_time"]["diagnosis"] = {
+        "lhs": "BALANCED",
+        "rhs": "INPUT-BOUND",
+        "changed": True,
     }
     markdown = build_compare_markdown(payload)
-    assert "| Dominant phase | input | forward | — |" in markdown
+    assert (
+        "| Step time diagnosis | BALANCED | INPUT-BOUND | changed |"
+        in markdown
+    )
 
 
 def test_unavailable_section_renders_not_available_line() -> None:
@@ -167,20 +224,25 @@ def test_verdict_block_is_always_included() -> None:
 
 
 def test_ci_policy_renders_only_when_present() -> None:
-    markdown = build_compare_markdown(_payload())
-    assert "## CI Policy" not in markdown
+    lhs = _ci_payload()
+    rhs = _ci_payload()
+    rhs["step_time"]["global"]["average"]["total_step_ms"] = 330.0
+    payload = _build_compare(lhs, rhs)
+    assert "## CI Policy" not in build_compare_markdown(payload)
 
-    payload = _payload()
-    payload["ci_policy"] = {
-        "threshold_pct": 5.0,
-        "regression_pct": 20.0,
-        "status": "fail",
-    }
-    markdown = build_compare_markdown(payload)
+    payload["ci_policy"] = build_step_time_ci_policy(
+        lhs_payload=lhs,
+        rhs_payload=rhs,
+        compare_payload=payload,
+        threshold="5",
+    )
+    markdown = _plain(build_compare_markdown(payload))
     assert "## CI Policy" in markdown
-    assert "- **Threshold Pct**: 5.0" in markdown
-    assert "- **Regression Pct**: 20.0" in markdown
-    assert "- **Status**: fail" in markdown
+    assert "- Result: SLOWER_IN_THIS_PAIR" in markdown
+    assert "- Threshold: 5.0% maximum Step Time regression" in markdown
+    assert (
+        "- Evidence: CPU Step Time 300.0 ms -> 330.0 ms (+10.0%)" in markdown
+    )
 
 
 def test_compare_summaries_writes_markdown_artifact(
@@ -234,12 +296,13 @@ def test_compare_summaries_writes_markdown_artifact(
 
 def test_missing_run_still_formats_units():
     payload = _payload()
-    metric = payload["sections"]["step_memory"]["metrics"][
-        "peak_reserved_bytes"
-    ]
-    metric.update(unit="gb", lhs=10.0, rhs=None)
+    payload["sections"]["step_memory"]["metrics"]["peak_reserved_bytes"] = (
+        _numeric_metric(
+            "peak_reserved_bytes", "Peak reserved", "gb", 10.0, None
+        )
+    )
     markdown = build_compare_markdown(payload)
-    assert "| Peak reserved | 10.00 GiB | n/a | — |" in markdown
+    assert "| Peak reserved | 10.0 GiB | n/a | n/a |" in markdown
 
 
 def test_warning_renders_summary_text_literally():
