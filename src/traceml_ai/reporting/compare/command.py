@@ -77,19 +77,21 @@ def compare_summaries(
             threshold=max_step_time_regression_pct,
         )
     compare_payload["text"] = build_compare_text(compare_payload)
-    compare_markdown = build_compare_markdown(compare_payload)
 
     output_base = default_output_base(lhs_path, rhs_path, output=output)
     json_path, txt_path = write_compare_artifacts(
         output_base=output_base,
         payload=compare_payload,
     )
+    # JSON and text are the primary artifacts and are already on disk, so no
+    # Markdown failure may end the command.
     markdown_path = None
     try:
         markdown_path = write_compare_markdown_artifact(
-            output_base=output_base, markdown=compare_markdown
+            output_base=output_base,
+            markdown=build_compare_markdown(compare_payload),
         )
-    except OSError as exc:
+    except Exception as exc:
         print(
             f"[TraceML] Compare Markdown unavailable: {exc}",
             file=sys.stderr,

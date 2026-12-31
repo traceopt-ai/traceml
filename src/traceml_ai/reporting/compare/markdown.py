@@ -189,6 +189,11 @@ def _check_markdown_destination(path: Path) -> None:
     """Accept only a free path or an earlier TraceML report."""
     if path.is_symlink():
         raise FileExistsError(f"Markdown destination is a symlink: {path}")
+    # Opening a named pipe would wait for a writer.
+    if path.exists() and not path.is_file():
+        raise FileExistsError(
+            f"Markdown destination is not a regular file: {path}"
+        )
     try:
         with path.open("rb") as stream:
             owned = (

@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import copy
 import json
+import os
 import re
+import threading
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from traceml_ai.reporting.compare import command as compare_command
 from traceml_ai.reporting.compare import markdown as compare_markdown
 from traceml_ai.reporting.compare.command import compare_summaries
 from traceml_ai.reporting.compare.markdown import build_compare_markdown
@@ -401,3 +404,47 @@ def test_failed_markdown_write_keeps_the_earlier_report(
         "[TraceML] Compare Markdown unavailable: disk full"
         in capsys.readouterr().err
     )
+
+
+def test_markdown_formatting_error_keeps_json_and_text(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    def fail(payload):
+        raise ValueError("bad payload")
+
+    monkeypatch.setattr(compare_command, "build_compare_markdown", fail)
+    output = tmp_path / "result"
+
+    result = compare_summaries(*_write_summaries(tmp_path), output=output)
+
+    assert "markdown" not in result["artifacts"]
+    assert output.with_suffix(".json").is_file()
+    assert output.with_suffix(".txt").is_file()
+    assert (
+        "[TraceML] Compare Markdown unavailable: bad payload"
+        in capsys.readouterr().err
+    )
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs named pipes")
+def test_named_pipe_does_not_block_compare(tmp_path, capsys) -> None:
+    output = tmp_path / "result"
+    os.mkfifo(output.with_suffix(".md"))
+    results = []
+    # Opening a pipe with no writer waits forever, so a daemon thread turns
+    # that hang into a failed assertion.
+    worker = threading.Thread(
+        target=lambda paths: results.append(
+            compare_summaries(*paths, output=output)
+        ),
+        args=(_write_summaries(tmp_path),),
+        daemon=True,
+    )
+    worker.start()
+    worker.join(timeout=10)
+
+    assert results, "compare is still waiting on the named pipe"
+    assert "markdown" not in results[0]["artifacts"]
+    assert output.with_suffix(".json").is_file()
+    assert output.with_suffix(".txt").is_file()
+    assert "not a regular file" in capsys.readouterr().err
