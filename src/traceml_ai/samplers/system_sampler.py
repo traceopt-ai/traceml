@@ -96,6 +96,10 @@ class SystemSampler(BaseSampler):
         blocking on the first real measurement.
         """
         self.cpu_logical_core_count = 0
+        # psutil keeps cpu_percent state per thread, so the warm-up below does
+        # not prepare the thread that later takes the samples. The first
+        # sample in that thread is therefore skipped once.
+        self._cpu_sample_seen = False
         try:
             psutil.cpu_percent(interval=None)
             self.cpu_logical_core_count = psutil.cpu_count(logical=True)
@@ -140,12 +144,23 @@ class SystemSampler(BaseSampler):
     def _sample_cpu(self) -> Optional[float]:
         """
         Sample current CPU utilization.
+
+        The first cpu_percent call in a thread has no previous reading to
+        compare against and reports 0.0 whatever the CPU is doing. Skip that
+        value once instead of storing a made-up zero. A measured 0.0 in a
+        later call is kept as is.
         """
         try:
-            return float(psutil.cpu_percent(interval=None))
+            value = float(psutil.cpu_percent(interval=None))
         except Exception as e:
             self.logger.error(f"[TraceML] CPU sampling failed: {e}")
             return None
+
+        if not getattr(self, "_cpu_sample_seen", False):
+            self._cpu_sample_seen = True
+            return None
+
+        return value
 
     def _sample_ram(self) -> Optional[float]:
         """
