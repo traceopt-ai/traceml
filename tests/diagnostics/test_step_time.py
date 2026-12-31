@@ -11,6 +11,7 @@ from typing import Literal
 
 import pytest
 
+from traceml_ai.analytics.trends import compute_trend_evidence
 from traceml_ai.diagnostics.step_time.api import (
     StepDiagnosis,
     diagnose_step_time_window,
@@ -35,6 +36,7 @@ from traceml_ai.renderers.step_time.renderer import (
     _metric_trend_label,
     format_cli_diagnosis,
 )
+from traceml_ai.step_time import analysis
 from traceml_ai.step_time.model import (
     StepTimeSeries,
     StepTimeValues,
@@ -1310,7 +1312,6 @@ def test_trend_abstains_when_required_share_is_unavailable(
     note = build_step_trend_note(
         diagnosis_kind=kind,
         steps_used=120,
-        single_rank=False,
         step_metric=metric,
         residual_metric=metric,
         input_wait_metric=metric,
@@ -1366,18 +1367,37 @@ def _rising_input_wait_events(steps: int) -> dict[int, dict]:
     return per_step
 
 
-def test_analyzer_precomputes_trend_evidence_once_per_series() -> None:
+def test_analyzer_calculates_trend_once_per_metric(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calculated = []
+
+    def counted(series):
+        calculated.append(series)
+        return compute_trend_evidence(series)
+
+    monkeypatch.setattr(analysis, "compute_trend_evidence", counted)
     steps = 240
     window = window_from_events(
         {0: _rising_input_wait_events(steps)}, max_rows=steps
     )
-    by_key = {metric.metric: metric for metric in window.metrics}
-    step_metric = by_key["step_time"]
-    assert step_metric.series is not None
-    # Evidence is computed once per series during analysis.
+    with_series = [m for m in window.metrics if m.series is not None]
+    assert len(calculated) == len(with_series)
+    # With one rank, the median and worst series are the same numbers.
+    assert all(m.series.median == m.series.worst for m in with_series)
+    step_metric = next(m for m in with_series if m.metric == "step_time")
     assert step_metric.trend_pct is not None
-    assert step_metric.trend_pct_worst is not None
-    assert step_metric.trend_pct_worst > 0.0
+    assert step_metric.trend_pct > 0.0
+
+
+def test_multi_rank_trend_follows_the_median_series() -> None:
+    steps = 240
+    rising = _rising_input_wait_events(steps)
+    flat = {step: rising[0] for step in rising}
+    window = window_from_events({0: flat, 1: flat, 2: rising}, max_rows=steps)
+    input_wait = next(m for m in window.metrics if m.metric == "input_wait")
+    assert input_wait.series.worst[-1] > input_wait.series.worst[0]
+    assert input_wait.trend_pct == 0.0
 
 
 @pytest.mark.parametrize(("steps", "available"), [(99, False), (100, True)])
@@ -1408,16 +1428,14 @@ def test_diagnosis_and_terminal_reuse_cached_trend_evidence() -> None:
         metric,
         series=StepTimeSeries(median=series, worst=series),
         trend_pct=0.10,
-        trend_pct_worst=0.10,
     )
 
     cfg = DEFAULT_STEP_TREND_HEURISTICS
     # Diagnosis reads the cached 10%, not a recomputed 0.0 from the series.
-    assert _safe_metric_trend_pct(metric, single_rank=False, cfg=cfg) == 0.10
+    assert _safe_metric_trend_pct(metric, cfg=cfg) == 0.10
     note = build_step_trend_note(
         diagnosis_kind="COMPUTE_BOUND",
         steps_used=240,
-        single_rank=False,
         step_metric=metric,
         residual_metric=None,
         input_wait_metric=None,
@@ -1431,6 +1449,6 @@ def test_diagnosis_and_terminal_reuse_cached_trend_evidence() -> None:
     assert "10.0%" in note
 
     # Terminal reads the same cached evidence and formats it.
-    label = _metric_trend_label(metric, single_rank=False)
+    label = _metric_trend_label(metric)
     assert "↑" in label
     assert "10.0%" in label

@@ -195,7 +195,7 @@ class StepTimeRenderer(BaseRenderer):
         ):
             table.add_row(
                 "Trend",
-                *[_metric_trend_label(m, single_rank) for m in metrics],
+                *[_metric_trend_label(m) for m in metrics],
             )
             table.add_row("")
 
@@ -256,12 +256,11 @@ def _format_skew(value: float | None) -> str:
     return "n/a" if value is None else f"+{value * 100:.1f}%"
 
 
-def _metric_trend_label(metric, single_rank: bool) -> str:
+def _metric_trend_label(metric) -> str:
     if metric is None or metric.series is None:
         return "—"
-    evidence = metric.trend_pct_worst if single_rank else metric.trend_pct
     return format_trend_pct(
-        evidence if evidence is not None else None,
+        metric.trend_pct,
         deadband_pct=DEFAULT_TREND_CONFIG.deadband_pct,
     )
 

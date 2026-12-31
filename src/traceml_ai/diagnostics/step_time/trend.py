@@ -33,17 +33,13 @@ DEFAULT_STEP_TREND_HEURISTICS = StepTrendHeuristicConfig()
 def _safe_metric_trend_pct(
     metric: Optional[StepTimeMetric],
     *,
-    single_rank: bool,
     cfg: StepTrendHeuristicConfig,
 ) -> Optional[float]:
     """Safely read the cached trend percentage for one metric."""
     try:
         if metric is None or metric.series is None:
             return None
-        evidence = metric.trend_pct_worst if single_rank else metric.trend_pct
-        if evidence is None:
-            return None
-        return evidence
+        return metric.trend_pct
     except Exception:
         return None
 
@@ -67,7 +63,6 @@ def build_step_trend_note(
     *,
     diagnosis_kind: str,
     steps_used: int,
-    single_rank: bool,
     step_metric: Optional[StepTimeMetric],
     residual_metric: Optional[StepTimeMetric],
     input_wait_metric: Optional[StepTimeMetric],
@@ -84,15 +79,9 @@ def build_step_trend_note(
         if not cfg.enabled or steps_used < cfg.min_steps:
             return None
 
-        step_tr = _safe_metric_trend_pct(
-            step_metric, single_rank=single_rank, cfg=cfg
-        )
-        residual_tr = _safe_metric_trend_pct(
-            residual_metric, single_rank=single_rank, cfg=cfg
-        )
-        input_wait_tr = _safe_metric_trend_pct(
-            input_wait_metric, single_rank=single_rank, cfg=cfg
-        )
+        step_tr = _safe_metric_trend_pct(step_metric, cfg=cfg)
+        residual_tr = _safe_metric_trend_pct(residual_metric, cfg=cfg)
+        input_wait_tr = _safe_metric_trend_pct(input_wait_metric, cfg=cfg)
 
         step_state = _trend_state(step_tr, cfg=cfg)
         residual_state = _trend_state(residual_tr, cfg=cfg)

@@ -328,11 +328,9 @@ def test_metric_trend_label_uses_cached_evidence_not_series_recompute() -> (
         worst_rank=0,
         skew_pct=0.0,
         trend_pct=0.10,
-        trend_pct_worst=0.10,
     )
     # Terminal formats the cached 10%, not a recomputed 0.0 from the series.
-    assert _metric_trend_label(metric, single_rank=False) == "↑ +10.0%"
-    assert _metric_trend_label(metric, single_rank=True) == "↑ +10.0%"
+    assert _metric_trend_label(metric) == "↑ +10.0%"
 
 
 def test_metric_trend_label_missing_series_returns_dash() -> None:
@@ -344,4 +342,4 @@ def test_metric_trend_label_missing_series_returns_dash() -> None:
         worst_rank=0,
         skew_pct=0.0,
     )
-    assert _metric_trend_label(metric, single_rank=False) == "—"
+    assert _metric_trend_label(metric) == "—"

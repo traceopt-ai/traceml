@@ -541,13 +541,9 @@ def _build_metrics(
             if metric in DISPLAY_METRICS
             else None
         )
-        median_evidence = (
+        # With one rank, the median and worst series are identical.
+        evidence = (
             compute_trend_evidence(series.median)
-            if series is not None
-            else None
-        )
-        worst_evidence = (
-            compute_trend_evidence(series.worst)
             if series is not None
             else None
         )
@@ -562,13 +558,8 @@ def _build_metrics(
                 representative_rank=int(representative_rank),
                 representative_total=float(values[representative_rank]),
                 trend_pct=(
-                    median_evidence.delta_pct_vs_baseline
-                    if median_evidence is not None
-                    else None
-                ),
-                trend_pct_worst=(
-                    worst_evidence.delta_pct_vs_baseline
-                    if worst_evidence is not None
+                    evidence.delta_pct_vs_baseline
+                    if evidence is not None
                     else None
                 ),
             )
