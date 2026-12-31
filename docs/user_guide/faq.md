@@ -165,7 +165,7 @@ traceml compare logs/reference/final_summary.json logs/candidate/final_summary.j
 ```
 
 The comparison shows changes in timing, memory, and diagnosis, and writes
-JSON and text reports. See [Compare Runs](compare.md).
+JSON, text, and Markdown reports. See [Compare Runs](compare.md).
 
 ## Can I catch training regressions in CI?
 

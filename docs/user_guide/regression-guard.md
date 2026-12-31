@@ -73,7 +73,7 @@ traceml compare \
 ```
 
 The reference comes first. A candidate more than 5% slower fails the check.
-TraceML saves JSON and text comparison reports.
+TraceML saves JSON, text, and Markdown comparison reports.
 
 Both runs need matching normalized declarations and expected topology,
 completed training and launcher outcomes, and positive Step Time on a common
@@ -179,7 +179,7 @@ traceml compare \
 ```
 
 The first summary is always the reference and the second is the candidate.
-TraceML writes both JSON and text comparison artifacts before returning the
+TraceML writes the JSON, text, and Markdown reports before returning the
 CI exit code. This tiny CPU workload can vary by tens of percent between
 identical runs, so the wide threshold demonstrates the complete workflow rather
 than a meaningful performance verdict.
@@ -409,6 +409,6 @@ telemetry delivery, or support for changing process membership.
 | Launcher completion is incomplete | Inspect the per-node launcher output and the root manifest to find the missing, invalid, conflicting, or failed node outcome. |
 | Step Time is unavailable on a common clock | Confirm that both finalized summaries contain measured positive CPU Step Time, or measured positive GPU Step Time. |
 
-Preserve both `final_summary.json` files and the generated comparison JSON and
-text report when investigating a CI failure. Manifests and SQLite databases
-are not inputs to the comparison.
+Preserve both `final_summary.json` files and the generated comparison JSON,
+text, and Markdown reports when investigating a CI failure. Manifests and
+SQLite databases are not inputs to the comparison.

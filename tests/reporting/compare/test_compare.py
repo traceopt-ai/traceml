@@ -475,8 +475,12 @@ def test_compare_artifacts_keep_dotted_run_labels(
     assert result["artifacts"]["txt"] == str(
         compare_dir / "lr_0.1_vs_lr_0.01.txt"
     )
+    assert result["artifacts"]["markdown"] == str(
+        compare_dir / "lr_0.1_vs_lr_0.01.md"
+    )
     assert sorted(p.name for p in compare_dir.iterdir()) == [
         "lr_0.1_vs_lr_0.01.json",
+        "lr_0.1_vs_lr_0.01.md",
         "lr_0.1_vs_lr_0.01.txt",
     ]
 

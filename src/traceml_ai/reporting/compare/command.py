@@ -4,14 +4,19 @@ Top-level compare command implementation for TraceML.
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any
 
 from traceml_ai.reporting.compare.core import build_compare_payload
 from traceml_ai.reporting.compare.io import (
     default_output_base,
     load_summary_json,
     write_compare_artifacts,
+)
+from traceml_ai.reporting.compare.markdown import (
+    build_compare_markdown,
+    write_compare_markdown_artifact,
 )
 from traceml_ai.reporting.compare.policy import build_step_time_ci_policy
 from traceml_ai.reporting.compare.render import build_compare_text
@@ -21,10 +26,10 @@ def compare_summaries(
     lhs_path: str | Path,
     rhs_path: str | Path,
     *,
-    output: Optional[str | Path] = None,
-    max_step_time_regression_pct: Optional[str] = None,
+    output: str | Path | None = None,
+    max_step_time_regression_pct: str | None = None,
     print_to_stdout: bool = True,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """
     Compare two TraceML final summary JSON files.
 
@@ -53,6 +58,7 @@ def compare_summaries(
     -----------------
     - `<output_base>.json`
     - `<output_base>.txt`
+    - `<output_base>.md` (best-effort)
     """
     lhs_payload = load_summary_json(lhs_path)
     rhs_payload = load_summary_json(rhs_path)
@@ -77,15 +83,32 @@ def compare_summaries(
         output_base=output_base,
         payload=compare_payload,
     )
+    # JSON and text are the primary artifacts and are already on disk, so no
+    # Markdown failure may end the command.
+    markdown_path = None
+    try:
+        markdown_path = write_compare_markdown_artifact(
+            output_base=output_base,
+            markdown=build_compare_markdown(compare_payload),
+        )
+    except Exception as exc:
+        print(
+            f"[TraceML] Compare Markdown unavailable: {exc}",
+            file=sys.stderr,
+        )
 
     compare_payload.setdefault("artifacts", {})
     compare_payload["artifacts"]["base"] = str(output_base)
     compare_payload["artifacts"]["json"] = str(json_path)
     compare_payload["artifacts"]["txt"] = str(txt_path)
+    if markdown_path is not None:
+        compare_payload["artifacts"]["markdown"] = str(markdown_path)
 
     if print_to_stdout:
         print(compare_payload["text"])
         print(f"[TraceML] Compare JSON: {json_path}")
         print(f"[TraceML] Compare TXT:  {txt_path}")
+        if markdown_path is not None:
+            print(f"[TraceML] Compare MD:   {markdown_path}")
 
     return compare_payload

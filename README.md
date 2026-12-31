@@ -306,8 +306,8 @@ traceml compare before/final_summary.json after/final_summary.json
 +--------------------------------------------------------------------------------------+
 ```
 
-TraceML keeps the comparison evidence in JSON and text so the result is easy to
-review, archive, or use in automation. See
+TraceML keeps the comparison evidence in JSON, text, and Markdown so the result
+is easy to review, archive, or use in automation. See
 [Compare Runs](https://traceopt-ai.github.io/traceml/user_guide/compare/).
 
 ## Performance regression checks
@@ -322,7 +322,8 @@ traceml compare \
   --output compare/reference-vs-candidate
 ```
 
-TraceML writes JSON and text reports before returning the CI exit code.
+TraceML writes JSON, text, and Markdown reports before returning the CI exit
+code.
 See [Regression Guard](https://traceopt-ai.github.io/traceml/user_guide/regression-guard/)
 for comparability requirements and supported environments.
 

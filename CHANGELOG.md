@@ -15,6 +15,13 @@ which carry the full historical notes for versions predating this file.
 - When all ranks stop reporting, the Trainer process dashboard now shows
   “No recent samples” and keeps the last readings visible.
 
+- `traceml compare` now also writes a Markdown report, `<base>.md`, next to the
+  JSON and text files. It starts with the verdict and the CI policy result, if
+  any, and shows the same section diagnoses and rows as the text report, for
+  pull requests and GitHub Actions step summaries. A Markdown failure is reported
+  on stderr and never affects the other two files or the exit code.
+  `--output report.md` now names `report.json`, `report.txt` and `report.md`.
+
 - `traceml.final_summary(through_step=N)` reports on the steps up to N and adds
   `step_coverage`, which says whether every expected rank completed step N and
   lists the steps and ranks included. The printed report has a line that says
