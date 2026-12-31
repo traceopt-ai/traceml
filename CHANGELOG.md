@@ -7,6 +7,11 @@ which carry the full historical notes for versions predating this file.
 
 ## [Unreleased]
 
+- Dashboard: a plain HTTP request (curl, health check, link preview) to the
+  dashboard URL no longer freezes live updates on every open page. A page
+  deleted before its websocket connects is now dropped from the update loop
+  (#822).
+
 - When all ranks stop reporting, the Trainer process dashboard now shows
   “No recent samples” and keeps the last readings visible.
 
