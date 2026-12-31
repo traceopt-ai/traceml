@@ -15,6 +15,7 @@ The record uses the same projection code as the SQLite row, so their projected f
 |---|---|---|
 | `StepTimeRecord` | `step_time` | `step_time_samples` |
 | `StepMemoryRecord` | `step_memory` | `step_memory_samples` |
+| `StepBatchSizeRecord` | `step_batch_size` | `step_batch_size_samples` |
 | `SystemRecord` | `system` | `system_samples` |
 | `SystemGpuRecord` | `system_gpu` | `system_gpu_samples` |
 | `ProcessRecord` | `process` | `process_samples` |
@@ -97,11 +98,12 @@ The default is `step_time`.
 |---|---|
 | `step_time` | `StepTimeRecord` |
 | `step_memory` | `StepMemoryRecord` |
+| `step_batch_size` | `StepBatchSizeRecord` |
 | `process` | `ProcessRecord` |
 | `system` | `SystemRecord` and `SystemGpuRecord` |
 | `all` | every record, including `RuntimeEnvironmentRecord` and `StdoutStderrRecord` |
 
-The setting accepts only these five names, comma separated.
+The setting accepts only these six names, comma separated.
 `RuntimeEnvironmentRecord` and `StdoutStderrRecord` are reachable only through `all`.
 An unknown name, or a value that names no stream, raises `ValueError` when the aggregator starts with an exporter set.
 The message lists the supported names.
@@ -113,6 +115,7 @@ The fields vary by stream, and so does the key that identifies one row.
 |---|---|---|
 | `step_time` | step of a rank | `(global_rank, step)` |
 | `step_memory` | step and device of a rank | `(global_rank, device, step)` |
+| `step_batch_size` | step of a rank | `(global_rank, step)` |
 | `system` | host snapshot of a node's local rank 0 | `(global_rank, seq)` |
 | `system_gpu` | GPU in that host snapshot | `(global_rank, seq, gpu_idx)` |
 | `process` | process snapshot of a rank | `(global_rank, seq)` |
@@ -189,6 +192,27 @@ The two peaks are PyTorch's peak allocated and peak reserved memory on `device` 
 | `step` | int | | the row had no integer step |
 | `peak_alloc_bytes` | float | bytes | the row had no peak |
 | `peak_reserved_bytes` | float | bytes | the row had no peak |
+
+### StepBatchSizeRecord
+
+One record per completed step for one rank.
+`batch_bytes` is the sum of observed input tensor payload bytes across micro-batches in that step, and `n_batches` is how many micro-batches were aggregated.
+
+| Field | Type | Unit | `None` means |
+|---|---|---|---|
+| `observed_timestamp_unix_ns` | int | ns | see common fields |
+| `rank` | int | | see common fields |
+| `global_rank` | int | | see common fields |
+| `local_rank` | int | | see common fields |
+| `world_size` | int | | see common fields |
+| `local_world_size` | int | | see common fields |
+| `node_rank` | int | | see common fields |
+| `hostname` | str | | see common fields |
+| `timestamp_unix_ns` | int | ns | see common fields |
+| `seq` | int | | see common fields |
+| `step` | int | | the row had no integer step |
+| `batch_bytes` | int | bytes | the row had no valid byte total |
+| `n_batches` | int | | the row had no valid micro-batch count |
 
 ### SystemRecord
 

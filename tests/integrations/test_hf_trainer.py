@@ -351,6 +351,41 @@ def test_hf_trainer_callback_counts_update_boundary_when_scaler_skips(
         ] == expected
 
 
+@pytest.mark.parametrize(
+    ("grad_accum", "rows_per_step"), [(1, [4, 4, 4, 2]), (2, [8, 6])]
+)
+def test_hf_trainer_batch_size_belongs_to_the_consuming_step(
+    tmp_path, grad_accum, rows_per_step
+):
+    """Accelerate fetches one batch ahead and delivers it to the next step."""
+    from traceml_ai.instrumentation.step_events import (
+        drain_step_batch_size_batches,
+    )
+
+    _reset_traceml_state()
+    drain_step_batch_size_batches()
+    init()
+    dataset = _TinyTokenizedDataset(num_rows=14)
+    Trainer(
+        model=_build_tiny_model(),
+        args=_build_training_args(
+            str(tmp_path),
+            max_steps=len(rows_per_step),
+            gradient_accumulation_steps=grad_accum,
+            use_cpu=True,
+        ),
+        train_dataset=dataset,
+        callbacks=[TraceMLTrainerCallback()],
+    ).train()
+
+    row_bytes = sum(value.nbytes for value in dataset[0].values())
+    recorded = [
+        sum(event.batch_bytes for event in batch.events)
+        for batch in drain_step_batch_size_batches()
+    ]
+    assert recorded == [rows * row_bytes for rows in rows_per_step]
+
+
 def test_hf_trainer_optional_callback_preserves_training():
     """Conditional callback registration preserves losses and parameters."""
     max_steps = 4

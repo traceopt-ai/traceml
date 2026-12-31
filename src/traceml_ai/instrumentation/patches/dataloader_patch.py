@@ -4,6 +4,7 @@ from collections.abc import Callable
 from torch.utils.data import DataLoader
 
 from traceml_ai.runtime.arming import is_tracing_armed
+from traceml_ai.utils.batch_size import record_step_batch_size
 from traceml_ai.utils.timing import timed_region
 
 _ORIG_DATALOADER_ITER = DataLoader.__iter__
@@ -133,6 +134,7 @@ def _traceml_dataloader_iter(self):
                     record_gpu_events=True,
                 ):
                     batch = next(it)
+                record_step_batch_size(batch, prefetched=True)
         except StopIteration:
             break
 

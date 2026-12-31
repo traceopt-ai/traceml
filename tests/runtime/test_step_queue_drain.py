@@ -13,6 +13,7 @@ import pytest
 
 from traceml_ai.instrumentation import step_events
 from traceml_ai.instrumentation.step_events import (
+    StepBatchSizeBatch,
     StepCapture,
     StepMemoryEvent,
     StepTimeBatch,
@@ -55,7 +56,11 @@ def _steps(exporter: Mock, table: str) -> list[int]:
 def step_queues(monkeypatch):
     """Fresh production-size step queues and an idle step capture."""
     monkeypatch.delenv("TRACEML_DISABLED", raising=False)
-    for name in ("_STEP_TIME_QUEUE", "_STEP_MEMORY_QUEUE"):
+    for name in (
+        "_STEP_TIME_QUEUE",
+        "_STEP_MEMORY_QUEUE",
+        "_STEP_BATCH_SIZE_QUEUE",
+    ):
         monkeypatch.setattr(step_events, name, Queue(maxsize=2048))
     monkeypatch.setattr(step_events, "_ACTIVE_STEP_CAPTURE", StepCapture())
     configure_trace_recording()
@@ -125,8 +130,11 @@ def test_fast_rank_delivers_every_step_past_the_queue_bound(
         lambda step: step_events.publish_step_memory_event(
             StepMemoryEvent(step, "cpu", 0, None, None)
         ),
+        lambda step: step_events.publish_step_batch_size_batch(
+            StepBatchSizeBatch(step)
+        ),
     ],
-    ids=["time", "memory"],
+    ids=["time", "memory", "batch_size"],
 )
 def test_step_queue_requests_a_drain_at_its_high_water_mark(
     step_queues, monkeypatch, publish

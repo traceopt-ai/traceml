@@ -21,6 +21,7 @@ from traceml_ai.runtime.state import (
     get_trace_session_state,
     mark_trace_step_flushed,
 )
+from traceml_ai.utils.batch_size import record_step_batch_size
 from traceml_ai.utils.step_memory import StepMemoryTracker
 from traceml_ai.utils.timing import timed_region
 
@@ -413,6 +414,7 @@ class TraceMLCallback(_CallbackBase):
             # Lightning moves the batch before on_train_batch_start fires, so
             # the traced step opens here to keep the transfer inside it.
             self._open_step_region()
+            record_step_batch_size(batch)
             if not _lightning_uses_cuda(trainer, pl_module):
                 return original(batch, *args, **kwargs)
             with h2d_auto_timer():

@@ -79,6 +79,11 @@ which carry the full historical notes for versions predating this file.
   observations analyzed; track original counts or truncation at the call
   site if needed. The stable instrumentation API is unchanged.
 
+- `traceml run` now records the size of the input batches in bytes for every
+  step of every rank, in the SQLite table `step_batch_size_samples` and in the
+  new export stream `step_batch_size`. The micro-batches of a step are summed
+  and counted.
+
 - When ranks do not report finished, the `traceml run` telemetry line now
   names the missing ranks and points at `aggregator/finalization_warning.json`
   instead of the aggregator stderr log. Other finalization warnings show their

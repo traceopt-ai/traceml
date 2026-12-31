@@ -16,6 +16,7 @@ from traceml_ai.aggregator.sqlite_writers import process as process_projection
 from traceml_ai.aggregator.sqlite_writers import (
     runtime_environment,
     stdout_stderr,
+    step_batch_size,
     step_memory,
     step_time,
 )
@@ -31,6 +32,7 @@ def _retention_connection() -> sqlite3.Connection:
         process_projection,
         step_time,
         step_memory,
+        step_batch_size,
         stdout_stderr,
     ):
         projection.init_schema(conn)
@@ -65,8 +67,8 @@ def _insert_aligned_step(
             )
         else:
             conn.execute(
-                """
-                INSERT INTO step_memory_samples(
+                f"""
+                INSERT INTO {table}(
                     observed_timestamp_unix_ns, rank, global_rank, world_size,
                     timestamp_unix_ns, step
                 ) VALUES (?, ?, ?, 2, ?, ?);
@@ -106,6 +108,12 @@ def test_retention_prunes_through_minimum_aligned_aged_step() -> None:
         _insert_aligned_step(
             conn,
             table="step_memory_samples",
+            step=step,
+            observed_timestamp_unix_ns=observed_timestamp_unix_ns,
+        )
+        _insert_aligned_step(
+            conn,
+            table="step_batch_size_samples",
             step=step,
             observed_timestamp_unix_ns=observed_timestamp_unix_ns,
         )
@@ -149,6 +157,9 @@ def test_retention_prunes_through_minimum_aligned_aged_step() -> None:
     ).fetchall() == [(3,), (4,)]
     assert conn.execute(
         "SELECT DISTINCT step FROM step_memory_samples ORDER BY step;"
+    ).fetchall() == [(3,)]
+    assert conn.execute(
+        "SELECT DISTINCT step FROM step_batch_size_samples ORDER BY step;"
     ).fetchall() == [(3,)]
     for table in (
         "system_samples",

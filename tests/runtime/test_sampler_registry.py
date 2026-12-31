@@ -117,6 +117,7 @@ def test_run_cli_selects_step_samplers() -> None:
         "process",
         "step_time",
         "step_memory",
+        "step_batch_size",
     )
 
 
@@ -143,6 +144,7 @@ def test_nonzero_local_rank_skips_system_only_when_distributed() -> None:
             "process",
             "step_time",
             "step_memory",
+            "step_batch_size",
         )
 
 
@@ -157,6 +159,7 @@ def test_local_rank_zero_keeps_node_leader_system_sampler() -> None:
         "process",
         "step_time",
         "step_memory",
+        "step_batch_size",
     )
 
 
@@ -258,6 +261,7 @@ def test_queue_backed_samplers_are_marked_for_final_recording_drain() -> None:
     assert specs["process"].drain_on_recording_stop is False
     assert specs["step_time"].drain_on_recording_stop is True
     assert specs["step_memory"].drain_on_recording_stop is True
+    assert specs["step_batch_size"].drain_on_recording_stop is True
 
 
 def test_runtime_final_recording_drain_skips_periodic_samplers() -> None:

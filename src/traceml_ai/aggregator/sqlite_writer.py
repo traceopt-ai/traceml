@@ -22,6 +22,9 @@ from traceml_ai.aggregator.sqlite_writers import (
     stdout_stderr as stdout_stderr_sql_writer,
 )
 from traceml_ai.aggregator.sqlite_writers import (
+    step_batch_size as step_batch_size_sql_writer,
+)
+from traceml_ai.aggregator.sqlite_writers import (
     step_memory as step_memory_sql_writer,
 )
 from traceml_ai.aggregator.sqlite_writers import (
@@ -44,6 +47,7 @@ _PROJECTION_WRITERS = [
     process_sql_writer,
     step_time_sql_writer,
     step_memory_sql_writer,
+    step_batch_size_sql_writer,
     stdout_stderr_sql_writer,
 ]
 
@@ -53,9 +57,14 @@ _HISTORY_TABLES = (
     "process_samples",
     "step_time_samples",
     "step_memory_samples",
+    "step_batch_size_samples",
     "stdout_stderr_samples",
 )
-_STEP_HISTORY_TABLES = ("step_time_samples", "step_memory_samples")
+_STEP_HISTORY_TABLES = (
+    "step_time_samples",
+    "step_memory_samples",
+    "step_batch_size_samples",
+)
 _TIME_HISTORY_TABLES = tuple(
     table for table in _HISTORY_TABLES if table not in _STEP_HISTORY_TABLES
 )
@@ -65,6 +74,7 @@ _HISTORY_ROW_POSITIONS = {
     "process_samples": (8, None),
     "step_time_samples": (8, 10),
     "step_memory_samples": (8, 11),
+    "step_batch_size_samples": (8, 10),
     "stdout_stderr_samples": (2, None),
 }
 _RETENTION_PRUNE_INTERVAL_S = 60.0

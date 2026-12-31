@@ -29,6 +29,7 @@ from traceml_ai.sdk.instrumentation_policy import (
     manual_wrapper_disabled,
     require_manual_wrapper_allowed,
 )
+from traceml_ai.utils.batch_size import record_step_batch_size
 from traceml_ai.utils.timing import in_active_step_region, timed_region
 
 
@@ -74,7 +75,9 @@ class _WrappedDataLoaderIterator:
             scope=TimeScope.STEP,
             record_gpu_events=True,
         ):
-            return next(self._iterator)
+            batch = next(self._iterator)
+        record_step_batch_size(batch)
+        return batch
 
 
 class _WrappedDataLoaderFetch:
