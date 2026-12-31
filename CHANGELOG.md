@@ -119,6 +119,10 @@ which carry the full historical notes for versions predating this file.
   `136 MiB`) instead of rounding both columns to `0.1 GiB`, while values of
   1 GiB and above stay in GiB.
 
+- `traceml compare` now prints each section diagnosis on its own line, such as
+  `System diagnosis: NORMAL -> MODERATE GPU UTIL (changed)`, so a long one
+  stays readable instead of running across the table columns.
+
 ## [0.5.2] - Unreleased
 
 - Fixed home-directory expansion in `logs_dir` values supplied through YAML,
