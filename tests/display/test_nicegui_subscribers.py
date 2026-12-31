@@ -90,3 +90,64 @@ def test_repeated_connect_disconnect_does_not_leak() -> None:
 
     assert driver._layout_subscribers == {}
     assert driver._timer_clients == set()
+
+
+def test_deleted_page_does_not_stop_updates_of_other_pages() -> None:
+    """A page whose client was deleted must not freeze the other pages."""
+    driver = _driver()
+    driver._ui_ready = True
+    seen = []
+
+    def gone_update(cards, data) -> None:  # noqa: ANN001 - test stub
+        raise RuntimeError(
+            "The client this element belongs to has been deleted."
+        )
+
+    def gone_on_error() -> None:
+        raise RuntimeError(
+            "The client this element belongs to has been deleted."
+        )
+
+    def live_update(cards, data) -> None:  # noqa: ANN001 - test stub
+        seen.append(data)
+
+    driver.latest_data = {"sys": "payload"}
+    driver._layout_subscribers = {
+        "sys": [
+            ("gone", {"on_error": gone_on_error}, gone_update),
+            ("live", {}, live_update),
+        ]
+    }
+    driver._timer_clients = {"gone", "live"}
+
+    driver._ui_update_loop()
+
+    assert seen == ["payload"]
+    assert [s[0] for s in driver._layout_subscribers["sys"]] == ["live"]
+    assert driver._timer_clients == {"live"}
+
+
+def test_page_deleted_without_a_disconnect_is_dropped(monkeypatch) -> None:
+    """NiceGUI deletes a page that never connected; no disconnect fires."""
+    from nicegui import app, ui
+    from nicegui.client import Client
+    from nicegui.page import page
+
+    if not hasattr(app, "on_delete"):
+        pytest.skip("app.on_delete needs NiceGUI 3.0")
+    monkeypatch.setattr(app, "_disconnect_handlers", [])
+    monkeypatch.setattr(app, "_delete_handlers", [])
+    monkeypatch.setattr(ui, "run", lambda **_kwargs: None)
+    driver = _driver()
+    driver._start_ui_server()
+    with Client(page("/")) as client:
+        driver.subscribe_layout("sys", {}, _fn)
+        driver.register_staleness_label(ui.label())
+    driver._timer_clients.add(client.id)
+    assert driver._layout_subscribers == {"sys": [(client.id, {}, _fn)]}
+
+    client.delete()
+
+    assert driver._layout_subscribers == {}
+    assert driver._timer_clients == set()
+    assert driver._staleness_labels == {}

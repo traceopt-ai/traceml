@@ -493,6 +493,10 @@ class NiceGUIDisplayDriver(BaseDisplayDriver):
             # Reclaim a client's subscribers + timer when its browser leaves,
             # so reconnects don't leak (TRA-68).
             app.on_disconnect(self._handle_disconnect)
+            # A page that never opens its socket is deleted without a
+            # disconnect. The hook needs NiceGUI 3.0.
+            if hasattr(app, "on_delete"):
+                app.on_delete(self._handle_disconnect)
             # Unset keeps NiceGUI's default bind. Containers set
             # TRACEML_DASHBOARD_HOST=0.0.0.0 so a published port reaches it.
             ui.run(
@@ -554,17 +558,25 @@ class NiceGUIDisplayDriver(BaseDisplayDriver):
 
             # Apply updates WITHOUT holding the lock
             for layout, data in data_snapshot.items():
-                for _client_id, cards, update_fn in subs_snapshot.get(
+                for client_id, cards, update_fn in subs_snapshot.get(
                     layout, []
                 ):
-                    if isinstance(data, LayoutError):
-                        render_error(cards, data.message)
-                        continue
                     try:
-                        update_fn(cards, data)
+                        if isinstance(data, LayoutError):
+                            render_error(cards, data.message)
+                            continue
+                        try:
+                            update_fn(cards, data)
+                        except Exception:
+                            # Best-effort: keep the UI alive if a section
+                            # fails.
+                            render_error(cards, "could not update")
                     except Exception:
-                        # Best-effort: keep the UI alive if a section fails.
-                        render_error(cards, "could not update")
+                        # The page is gone (e.g. NiceGUI deleted a client
+                        # that never opened its socket, so no disconnect
+                        # ever fired). Drop it; never stop the other pages.
+                        if client_id is not None:
+                            self._prune_client(client_id)
 
             # Refresh the staleness indicator(s) on every UI tick so a wedged
             # display loop stops looking fresh (computed UI-side, not at swap).
@@ -627,7 +639,7 @@ class NiceGUIDisplayDriver(BaseDisplayDriver):
         subs.append((client_id, cards, update_fn))
 
     def _handle_disconnect(self, client: Any) -> None:
-        """app.on_disconnect handler: prune the disconnected client's state."""
+        """Prune the state of a client that disconnected or was deleted."""
         client_id = getattr(client, "id", None)
         if client_id is not None:
             self._prune_client(client_id)
