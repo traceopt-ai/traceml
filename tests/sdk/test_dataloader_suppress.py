@@ -203,6 +203,54 @@ def test_suppression_is_a_no_op_when_disarmed():
     assert _fetch_events() == 0
 
 
+@pytest.mark.parametrize("no_autograd", [torch.inference_mode, torch.no_grad])
+def test_inference_loops_leave_no_pending_fetches(no_autograd):
+    with no_autograd():
+        for _ in range(50):
+            for _ in _loader(20):
+                pass
+
+    assert _fetch_events() == 0
+
+
+def test_an_inference_iterator_is_untimed_wherever_it_was_created():
+    # Accelerate and user code may create an iterator before the loop that
+    # consumes it, so grad mode is read on every fetch.
+    it = iter(_loader(4))
+    with torch.inference_mode():
+        next(it)
+    assert _fetch_events() == 0
+    next(it)
+    assert _fetch_events() == 1
+
+
+def test_an_explicit_scope_still_decides_with_grad_disabled():
+    it = iter(_loader(4))
+    with dataloader_timing_scope(lambda: True), torch.no_grad():
+        next(it)
+    assert _fetch_events() == 1
+
+
+def test_training_after_inference_measures_like_uninterrupted_training():
+    def train() -> list[int]:
+        fetches = []
+        # The fetch comes before the step opens, as in a plain PyTorch loop.
+        for _ in _loader(5):
+            capture = begin_step_capture()
+            fetches.append(_fetch_events())
+            abort_step_capture(capture)
+        return fetches
+
+    uninterrupted = train() + train()
+    abort_step_capture(begin_step_capture())
+
+    first = train()
+    with torch.inference_mode():
+        for _ in _loader(1000):
+            pass
+    assert first + train() == uninterrupted
+
+
 class _OneBadItem(Dataset):
     def __len__(self) -> int:
         return 4

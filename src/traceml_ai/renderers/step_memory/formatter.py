@@ -50,6 +50,7 @@ class StepMemoryRichFormatter(Formatter[StepMemoryCombinedResult, Panel]):
             metrics,
             gpu_total_bytes=payload.gpu_total_bytes,
             thresholds=LIVE_STEP_MEMORY_POLICY.thresholds,
+            stale=payload.stale,
         )
         diag_text = format_cli_diagnosis(diag)
 

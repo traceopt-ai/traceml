@@ -21,11 +21,6 @@ from tests.step_time.factories import (  # noqa: E402
     summary_step_events,
     window_from_events,
 )
-from traceml_ai.aggregator.display_drivers.nicegui import (  # noqa: E402
-    LayoutError,
-    NiceGUIDisplayDriver,
-    _latest_shared_step,
-)
 from traceml_ai.aggregator.display_drivers.layout import (  # noqa: E402
     CONTEXT_LAYOUT,
     MODEL_COMBINED_LAYOUT,
@@ -33,6 +28,11 @@ from traceml_ai.aggregator.display_drivers.layout import (  # noqa: E402
     MODEL_MEMORY_LAYOUT,
     PROCESS_LAYOUT,
     SYSTEM_LAYOUT,
+)
+from traceml_ai.aggregator.display_drivers.nicegui import (  # noqa: E402
+    LayoutError,
+    NiceGUIDisplayDriver,
+    _latest_shared_step,
 )
 from traceml_ai.runtime.settings import TraceMLSettings  # noqa: E402
 from traceml_ai.step_time.model import StepTimeWindow  # noqa: E402
@@ -112,7 +112,7 @@ def test_staleness_text_stale_after_gap() -> None:
 
 
 def test_update_display_records_timestamp_on_success() -> None:
-    driver = _driver()
+    driver = _driver(profile="watch")
     driver._ui_ready = True
     driver._layout_content_fns = {"sys": lambda: {"ok": 1}}
     assert driver._last_data_monotonic is None
@@ -121,9 +121,8 @@ def test_update_display_records_timestamp_on_success() -> None:
 
 
 def test_update_display_keeps_stale_when_all_payloads_error() -> None:
-    driver = _driver()
+    driver = _driver(profile="watch")
     driver._ui_ready = True
-    driver._compute_model_payloads = lambda: {}
 
     def boom() -> None:
         raise RuntimeError("x")

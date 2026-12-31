@@ -4,13 +4,7 @@
 # you may not use this file except in compliance with the License.
 # SPDX-License-Identifier: Apache-2.0
 
-"""What the Process read layer returns from `process_samples`.
-
-These are characterization tests: they were written against the behavior
-shipping on version_0.3.7 and must keep passing unchanged while the code
-underneath moves into its own repository module. A change here is a change
-in behavior, not a change in structure.
-"""
+"""Process telemetry reads for the terminal and dashboard."""
 
 from __future__ import annotations
 
@@ -27,21 +21,6 @@ def repo(process_db):
     return ProcessRepository(db_path=process_db.path), process_db
 
 
-def test_latest_seq_is_the_newest_row_carrying_one(repo):
-    repository, db = repo
-    db.sample(seq=1, rank=0)
-    db.sample(seq=4, rank=0)
-    db.insert(rank=0, seq=None, cpu_percent=99.0)
-    with repository.connect() as conn:
-        assert repository.fetch_latest_seq(conn) == 4
-
-
-def test_latest_seq_is_none_on_an_empty_table(repo):
-    repository, _db = repo
-    with repository.connect() as conn:
-        assert repository.fetch_latest_seq(conn) is None
-
-
 def test_latest_seq_per_rank_reports_each_rank_independently(repo):
     repository, db = repo
     db.sample(seq=1, rank=0)
@@ -52,11 +31,7 @@ def test_latest_seq_per_rank_reports_each_rank_independently(repo):
 
 
 def test_committed_seq_is_the_slowest_rank(repo):
-    """The whole block advances only as fast as its slowest rank.
-
-    This is the rule that makes a dashboard entry mean "every rank finished
-    this step", and it is why one lagging rank holds the history back.
-    """
+    """The terminal snapshot follows the slowest rank's sampler sequence."""
     repository, db = repo
     db.sample(seq=1, rank=0)
     db.sample(seq=5, rank=0)
@@ -71,131 +46,17 @@ def test_committed_seq_is_none_when_no_rank_has_reported(repo):
         assert repository.fetch_committed_seq(conn) is None
 
 
-def test_seq_range_takes_the_max_across_ranks_for_cpu_and_ram(repo):
-    repository, db = repo
-    db.sample(seq=1, rank=0, cpu=10.0, ram=1.0 * GB, ram_total=16.0 * GB)
-    db.sample(seq=1, rank=1, cpu=70.0, ram=3.0 * GB, ram_total=16.0 * GB)
-    with repository.connect() as conn:
-        rows = repository.fetch_seq_range_aggregates(
-            conn, start_seq=1, end_seq=1
-        )
-    assert len(rows) == 1
-    assert rows[0]["cpu_max"] == pytest.approx(70.0)
-    assert rows[0]["ram_used_max"] == pytest.approx(3.0 * GB)
-    assert rows[0]["ram_total"] == pytest.approx(16.0 * GB)
-
-
-def test_seq_range_picks_the_gpu_rank_with_the_least_headroom(repo):
-    """Not the largest user: the one closest to running out.
-
-    Rank 1 uses less memory but has reserved more of a smaller card, so it
-    is the rank at risk and the one the tile must describe.
-    """
-    repository, db = repo
-    db.sample(
-        seq=1,
-        rank=0,
-        gpu_used=8.0 * GB,
-        gpu_reserved=9.0 * GB,
-        gpu_total=40.0 * GB,
-    )
-    db.sample(
-        seq=1,
-        rank=1,
-        gpu_used=5.0 * GB,
-        gpu_reserved=15.0 * GB,
-        gpu_total=16.0 * GB,
-    )
-    with repository.connect() as conn:
-        rows = repository.fetch_seq_range_aggregates(
-            conn, start_seq=1, end_seq=1
-        )
-    assert rows[0]["gpu_rank"] == 1
-    assert rows[0]["gpu_used"] == pytest.approx(5.0 * GB)
-    assert rows[0]["gpu_headroom"] == pytest.approx(1.0 * GB)
-
-
-def test_seq_range_imbalance_is_the_used_spread_across_ranks(repo):
-    repository, db = repo
-    db.sample(
-        seq=1,
-        rank=0,
-        gpu_used=2.0 * GB,
-        gpu_reserved=3.0 * GB,
-        gpu_total=16.0 * GB,
-    )
-    db.sample(
-        seq=1,
-        rank=1,
-        gpu_used=9.0 * GB,
-        gpu_reserved=10.0 * GB,
-        gpu_total=16.0 * GB,
-    )
-    with repository.connect() as conn:
-        rows = repository.fetch_seq_range_aggregates(
-            conn, start_seq=1, end_seq=1
-        )
-    assert rows[0]["gpu_used_imbalance"] == pytest.approx(7.0 * GB)
-
-
-def test_seq_range_leaves_gpu_columns_null_on_a_cpu_only_run(repo):
+def test_gpu_presence_keeps_one_flag_per_recent_sequence(repo):
     repository, db = repo
     db.sample(seq=1, rank=0)
+    db.sample(seq=2, rank=0)
+    db.sample(seq=2, rank=1, gpu_used=0, gpu_reserved=0, gpu_total=16 * GB)
+    db.sample(seq=3, rank=0, gpu_used=GB, gpu_total=16 * GB)
     with repository.connect() as conn:
-        rows = repository.fetch_seq_range_aggregates(
-            conn, start_seq=1, end_seq=1
+        flags = repository.fetch_gpu_presence_by_seq(
+            conn, start_seq=1, end_seq=3, limit=2
         )
-    assert rows[0]["gpu_used"] is None
-    assert rows[0]["gpu_rank"] is None
-    assert rows[0]["gpu_used_imbalance"] is None
-
-
-def test_seq_range_skips_a_rank_missing_any_gpu_column(repo):
-    """A partial GPU row cannot be ranked by headroom, so it is not a
-    candidate. It still contributes to the imbalance spread, which only
-    needs the used bytes."""
-    repository, db = repo
-    db.sample(
-        seq=1,
-        rank=0,
-        gpu_used=2.0 * GB,
-        gpu_reserved=None,
-        gpu_total=16.0 * GB,
-    )
-    db.sample(
-        seq=1,
-        rank=1,
-        gpu_used=9.0 * GB,
-        gpu_reserved=10.0 * GB,
-        gpu_total=16.0 * GB,
-    )
-    with repository.connect() as conn:
-        rows = repository.fetch_seq_range_aggregates(
-            conn, start_seq=1, end_seq=1
-        )
-    assert rows[0]["gpu_rank"] == 1
-    assert rows[0]["gpu_used_imbalance"] == pytest.approx(7.0 * GB)
-
-
-def test_seq_range_returns_one_row_per_seq_in_order(repo):
-    repository, db = repo
-    for seq in (3, 1, 2):
-        db.sample(seq=seq, rank=0, cpu=float(seq))
-    with repository.connect() as conn:
-        rows = repository.fetch_seq_range_aggregates(
-            conn, start_seq=1, end_seq=3
-        )
-    assert [int(r["seq"]) for r in rows] == [1, 2, 3]
-
-
-def test_seq_range_is_empty_when_the_bounds_are_inverted(repo):
-    repository, db = repo
-    db.sample(seq=1, rank=0)
-    with repository.connect() as conn:
-        assert (
-            repository.fetch_seq_range_aggregates(conn, start_seq=5, end_seq=1)
-            == []
-        )
+    assert flags == [True, False]
 
 
 def test_rows_for_one_seq_come_back_ordered_by_rank(repo):

@@ -19,13 +19,19 @@ All functions never raise to callers.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Optional, Sequence
+from typing import TYPE_CHECKING, Optional, Sequence, Union
 
 import numpy as np
 
+from traceml_ai.diagnostics.common import label_stale_note
 from traceml_ai.diagnostics.trends import compute_trend_evidence
+from traceml_ai.utils.formatting import fmt_mem_new
 
 from .policy import StepMemoryDiagnosisThresholds
+
+if TYPE_CHECKING:
+    from .adapters import StepMemorySummaryTrendSignals
+    from .api import WindowCreepEvidence
 
 
 @dataclass(frozen=True)
@@ -86,6 +92,9 @@ class StepMemoryWindowCreepEvidence:
     The score is only a ranking signal between already-eligible metrics. The
     actual early/confirmed decisions come from the direction and absolute
     growth gates.
+
+    ``trend_window_steps`` counts the observed steps and ``missing_steps`` the
+    step IDs between them without an observation.
     """
 
     eligible: bool
@@ -96,6 +105,7 @@ class StepMemoryWindowCreepEvidence:
     overall_worst_growth_pct: Optional[float]
     overall_median_growth_pct: Optional[float]
     trend_window_steps: Optional[int]
+    missing_steps: Optional[int]
     avg_growth_bytes_per_step: Optional[float]
     early: bool
     confirmed: bool
@@ -202,6 +212,7 @@ def evaluate_step_memory_creep(
 
 def evaluate_step_memory_window_creep(
     *,
+    steps: Sequence[int],
     worst_series_bytes: Sequence[float],
     median_series_bytes: Sequence[float],
     steps_used: int,
@@ -254,12 +265,15 @@ def evaluate_step_memory_window_creep(
         + max(0.0, float(median_growth or 0.0)) * 6.0
     )
 
-    trend_window_steps = min(len(worst), 1000)
+    # The same bands over the step IDs give the distance between the band
+    # centers, so the rate belongs to the reported growth and skipped steps
+    # do not inflate it.
+    missing_steps = None
     avg_growth_bytes_per_step = None
-    if trend_window_steps >= 2:
-        tail = worst[-trend_window_steps:]
-        total_delta = float(tail[-1] - tail[0])
-        avg_growth_bytes_per_step = total_delta / float(trend_window_steps - 1)
+    step_ev = compute_trend_evidence(steps, config=thresholds.trend)
+    if step_ev is not None and step_ev.delta_vs_baseline > 0.0:
+        missing_steps = int(steps[-1]) - int(steps[0]) + 1 - len(steps)
+        avg_growth_bytes_per_step = abs_delta / step_ev.delta_vs_baseline
 
     return StepMemoryWindowCreepEvidence(
         eligible=True,
@@ -269,12 +283,54 @@ def evaluate_step_memory_window_creep(
         overall_abs_delta_bytes=abs_delta,
         overall_worst_growth_pct=worst_growth,
         overall_median_growth_pct=median_growth,
-        trend_window_steps=trend_window_steps,
+        trend_window_steps=len(worst),
+        missing_steps=missing_steps,
         avg_growth_bytes_per_step=avg_growth_bytes_per_step,
         early=early,
         confirmed=confirmed,
         score=score,
     )
+
+
+def format_step_memory_creep_note(
+    metric: str,
+    evidence: Union[
+        StepMemoryWindowCreepEvidence,
+        WindowCreepEvidence,
+        StepMemorySummaryTrendSignals,
+    ],
+    *,
+    stale: bool = False,
+) -> Optional[str]:
+    """
+    Describe the growth that triggered a creep diagnosis.
+
+    The terminal, the dashboard and the final summary share this text.
+
+    Example:
+    peak reserved: 4.01 GiB -> 4.18 GiB (+180 MiB, +4.4%, ~1.00 MiB/step)
+    over 100 steps, 99 missing
+    """
+    if not (evidence.early or evidence.confirmed):
+        return None
+
+    change = [f"+{fmt_mem_new(evidence.overall_abs_delta_bytes)}"]
+    if evidence.overall_worst_growth_pct is not None:
+        change.append(f"{evidence.overall_worst_growth_pct * 100.0:+.1f}%")
+    if evidence.avg_growth_bytes_per_step is not None:
+        change.append(
+            f"~{fmt_mem_new(evidence.avg_growth_bytes_per_step)}/step"
+        )
+    note = (
+        f"{metric.replace('_', ' ')}: "
+        f"{fmt_mem_new(evidence.baseline_avg_bytes)} -> "
+        f"{fmt_mem_new(evidence.recent_avg_bytes)} ({', '.join(change)})"
+    )
+    if evidence.trend_window_steps is not None:
+        note += f" over {evidence.trend_window_steps} steps"
+    if evidence.missing_steps is not None:
+        note += f", {evidence.missing_steps} missing"
+    return label_stale_note(note, stale=stale)
 
 
 def _empty_window_creep_evidence() -> StepMemoryWindowCreepEvidence:
@@ -287,6 +343,7 @@ def _empty_window_creep_evidence() -> StepMemoryWindowCreepEvidence:
         overall_worst_growth_pct=None,
         overall_median_growth_pct=None,
         trend_window_steps=None,
+        missing_steps=None,
         avg_growth_bytes_per_step=None,
         early=False,
         confirmed=False,
@@ -373,4 +430,5 @@ __all__ = [
     "StepMemoryWindowCreepEvidence",
     "evaluate_step_memory_creep",
     "evaluate_step_memory_window_creep",
+    "format_step_memory_creep_note",
 ]

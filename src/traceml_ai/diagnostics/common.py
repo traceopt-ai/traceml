@@ -120,6 +120,13 @@ def validate_confidence(confidence: Optional[float]) -> None:
         raise ValueError("confidence must be between 0.0 and 1.0")
 
 
+def label_stale_note(note: Optional[str], *, stale: bool) -> Optional[str]:
+    """Mark a diagnosis note whose metrics an earlier tick measured."""
+    if stale and note:
+        return f"Stale metrics: {note}"
+    return note
+
+
 def diagnosis_to_issue(diagnosis: Any) -> DiagnosticIssue:
     """
     Convert a primary diagnosis into the shared issue/finding shape.
@@ -205,6 +212,7 @@ __all__ = [
     "DiagnosticIssue",
     "DiagnosticResult",
     "DiagnosticRule",
+    "label_stale_note",
     "severity_rank",
     "validate_confidence",
     "diagnosis_to_issue",

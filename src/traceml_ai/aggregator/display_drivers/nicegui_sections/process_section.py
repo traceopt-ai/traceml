@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+from time import time
 from typing import Any, Dict
 
 from nicegui import ui
@@ -103,6 +104,9 @@ def header_context(payload: ProcessDashboardPayload) -> str:
     ranks = payload.ranks
     if not ranks:
         return WAITING
+    # A cached payload can age between database reads.
+    if payload.fresh_until_s is not None and time() > payload.fresh_until_s:
+        return "No recent samples · Showing last readings"
     if len(ranks) == 1:
         line = f"Rank {int(ranks[0].global_rank)} · Trainer process only"
         return line + (" · not reporting" if payload.coverage.stale else "")

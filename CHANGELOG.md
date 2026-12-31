@@ -7,6 +7,9 @@ which carry the full historical notes for versions predating this file.
 
 ## [Unreleased]
 
+- When all ranks stop reporting, the Trainer process dashboard now shows
+  “No recent samples” and keeps the last readings visible.
+
 - `traceml.final_summary(through_step=N)` reports on the steps up to N and adds
   `step_coverage`, which says whether every expected rank completed step N and
   lists the steps and ranks included. The printed report has a line that says
@@ -26,6 +29,14 @@ which carry the full historical notes for versions predating this file.
 - Host-to-device timing now records transfers that name the GPU by its
   ordinal, such as `batch.to(rank)` or `batch.to(device=0)`. These calls
   were not timed before, so `h2d_ms` can now be higher for such scripts.
+- With automatic DataLoader timing, fetches made under
+  `torch.inference_mode()` or `torch.no_grad()` are no longer timed. An
+  inference or validation loop between training steps used to pile up timing
+  events and add its whole pass to the next step's Input Wait. A loop with
+  `no_grad` only around the forward call still counts, because it fetches
+  with grad on. A script that fetches its training batch with grad off, before
+  or inside `trace_step`, no longer reports Input Wait for that fetch and can
+  lose its verdict.
 - A `LightningModule` deep-copied during `fit` now runs its own
   `training_step`. The forward observer keeps no reference to modules after
   their forward call. A copy that outlives the fit no longer keeps the
@@ -64,6 +75,15 @@ which carry the full historical notes for versions predating this file.
   consistent signed percentages with one decimal place. Unavailable trends
   display as `—` instead of a fabricated zero; valid zero changes remain
   `+0.0%`.
+
+- Memory growth notes now read the same in the terminal, the dashboard and the
+  final summary, for example `peak reserved: 4.01 GiB -> 4.18 GiB (+180 MiB,
+  +4.4%, ~1.00 MiB/step) over 100 steps, 99 missing`. The rate divides the
+  growth between the compared bands by their distance in step IDs. Before, it
+  was twice as high as the real growth when every second step was recorded, and
+  a peak in the first step could hide it. A note starts with `Stale metrics:`
+  while the terminal or the dashboard shows figures from an earlier read, and
+  the dashboard evidence belongs to the metric that the note names.
 
 - **Breaking (advanced Python trend helpers):** The exported types in
   `traceml_ai.analytics.trends` no longer accept or expose

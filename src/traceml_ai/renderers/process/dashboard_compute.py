@@ -10,19 +10,13 @@ from __future__ import annotations
 
 import time
 from collections import deque
-from dataclasses import replace
-from typing import Any, Deque, List, Optional, Sequence, Tuple
+from typing import Any, Deque, Optional, Sequence, Tuple
 
 from traceml_ai.renderers.shared.freshness import CachedPayloadTTL
 from traceml_ai.renderers.shared.run_series import maximum, mean
 
 from .dashboard_models import (
-    ChartSeries,
-    ChartTrace,
-    GpuSnapshot,
-    MetricRollup,
     ProcessDashboardPayload,
-    ProcessHistoryEntry,
     RankCoverage,
     RankSnapshot,
     TrainerMetrics,
@@ -33,25 +27,8 @@ from .reporting import opt_float as _opt_float
 from .reporting import read_rank_clock
 from .repository import ProcessRepository
 
-# Committed history only. Trainer cards use the recent time window.
+# Only GPU visibility uses committed sequences. Metrics use the recent time window.
 DASHBOARD_WINDOW = 100
-
-
-def percentile(values: Sequence[Optional[float]], p: float) -> float:
-    """Linear-interpolated percentile over the values that exist.
-
-    Missing samples are dropped rather than read as zero: a rank that did
-    not report is not a rank reporting nothing.
-    """
-    clean = sorted(v for v in values if v is not None)
-    if not clean:
-        return 0.0
-    k = (len(clean) - 1) * p / 100.0
-    low = int(k)
-    high = min(low + 1, len(clean) - 1)
-    if low == high:
-        return float(clean[low])
-    return float(clean[low] * (high - k) + clean[high] * (k - low))
 
 
 def _gpu_reported(row: Any) -> bool:
@@ -108,19 +85,7 @@ def _trainer_metrics(ranks: Sequence[TrainerMetrics]) -> TrainerMetrics:
 
 
 class ProcessDashboardComputer:
-    """Advance the Process history and describe it.
-
-    Parameters
-    ----------
-    db_path:
-        Path to the SQLite database.
-    dashboard_max_rows:
-        Maximum retained rolling rows for UI history.
-    stale_ttl_s:
-        How long a cached payload may stand in for a failed read. This is
-        a fallback for a broken READ, not a statement about whether the
-        telemetry itself is current.
-    """
+    """Build the Trainer view from recent samples on each rank's own clock."""
 
     def __init__(
         self,
@@ -134,27 +99,21 @@ class ProcessDashboardComputer:
         # real one. Freshness is then judged on what arrived.
         self._configured_interval_s = sampler_interval_s
         self._cache_ttl = CachedPayloadTTL(ttl_s=stale_ttl_s)
-        self._dashboard_rollup: Deque[ProcessHistoryEntry] = deque(
-            maxlen=max(1, int(dashboard_max_rows))
+        # A final sample can lose its CUDA fields during teardown.
+        self._gpu_history: Deque[bool] = deque(
+            maxlen=min(DASHBOARD_WINDOW, max(1, int(dashboard_max_rows)))
         )
         self._last_completed_seq: int = -1
 
         self._last_ok: Optional[ProcessDashboardPayload] = None
         self._last_ok_ts: float = 0.0
-        self._stale_ttl_s: Optional[float] = (
-            float(stale_ttl_s) if stale_ttl_s is not None else None
-        )
 
     def compute(self) -> ProcessDashboardPayload:
         """Advance the history and return one payload for the card."""
         try:
             with self._db.connect() as conn:
                 self._advance(conn)
-                newest_timestamp_unix_ns = self._db.newest_timestamp_unix_ns(
-                    conn
-                )
-                ranks = self._rank_snapshots(conn, newest_timestamp_unix_ns)
-                out = self._build_payload(ranks)
+                out = self._read_payload(conn)
         except Exception:
             return self._return_stale()
 
@@ -174,52 +133,44 @@ class ProcessDashboardComputer:
         start_seq = self._last_completed_seq + 1
         end_seq = int(committed_upto)
 
-        for row in self._db.fetch_seq_range_aggregates(
-            conn, start_seq=start_seq, end_seq=end_seq
-        ):
-            self._dashboard_rollup.append(_entry_from_row(row))
-
+        self._gpu_history.extend(
+            self._db.fetch_gpu_presence_by_seq(
+                conn,
+                start_seq=start_seq,
+                end_seq=end_seq,
+                limit=self._gpu_history.maxlen,
+            )
+        )
         self._last_completed_seq = end_seq
 
     # --- per-rank facts --------------------------------------------------
-    def _rank_snapshots(
-        self,
-        conn: Any,
-        newest_timestamp_unix_ns: Optional[int],
-    ) -> Tuple[RankSnapshot, ...]:
-        """Every rank's own state, read on its own clock.
-
-        The per-rank read and the freshness verdict live in
-        ``reporting.read_rank_clock``, shared with the terminal so both
-        surfaces judge a rank identically.
-        """
+    def _read_payload(self, conn: Any) -> ProcessDashboardPayload:
+        """Use the same rank observations for the cards and reporting status."""
         clock = read_rank_clock(
             self._db,
             conn,
-            newest_timestamp_unix_ns=newest_timestamp_unix_ns,
+            newest_timestamp_unix_ns=self._db.newest_timestamp_unix_ns(conn),
             configured_interval_s=self._configured_interval_s,
         )
-        return tuple(
-            self._snapshot_for(
-                rank_id,
-                clock.by_rank.get(rank_id, []),
-                clock.newest_by_rank[rank_id],
-                clock=clock,
-            )
+        ranks = tuple(
+            self._snapshot_for(rank_id, clock)
             for rank_id in sorted(clock.newest_by_rank)
         )
+        # Rank ages are relative to the newest arrival. If all ranks stop,
+        # only the wall clock can tell when that last arrival goes stale.
+        fresh_until_s = (
+            clock.now_s + clock.policy.stale_after_s
+            if clock.now_s > 0
+            else None
+        )
+        return self._build_payload(ranks, fresh_until_s=fresh_until_s)
 
-    def _snapshot_for(
-        self,
-        rank_id: int,
-        rows: List[Any],
-        newest_row: Any,
-        *,
-        clock: RankClock,
-    ) -> RankSnapshot:
+    def _snapshot_for(self, rank_id: int, clock: RankClock) -> RankSnapshot:
+        newest_row = clock.newest_by_rank[rank_id]
         # A worker can restart and reset its sequence counter within the window.
         rows = sorted(
-            rows, key=lambda r: _optional_int(r["timestamp_unix_ns"]) or 0
+            clock.by_rank.get(rank_id, []),
+            key=lambda r: _optional_int(r["timestamp_unix_ns"]) or 0,
         )
 
         # Teardown can clear CUDA fields. Keep the last known device, leaving
@@ -265,7 +216,10 @@ class ProcessDashboardComputer:
 
     # --- describing ------------------------------------------------------
     def _build_payload(
-        self, ranks: Tuple[RankSnapshot, ...] = ()
+        self,
+        ranks: Tuple[RankSnapshot, ...],
+        *,
+        fresh_until_s: Optional[float] = None,
     ) -> ProcessDashboardPayload:
         live = tuple(r for r in ranks if r.freshness == "fresh")
         stale = tuple(r for r in ranks if r.freshness == "stale")
@@ -284,54 +238,15 @@ class ProcessDashboardComputer:
             unknown=len(ranks) - len(live) - len(stale),
         )
 
-        payload = ProcessDashboardPayload(
+        return ProcessDashboardPayload(
             ranks=ranks,
             coverage=coverage,
             metrics=_trainer_metrics([r.metrics for r in aggregate_over]),
-        )
-
-        window = tuple(self._dashboard_rollup)[-DASHBOARD_WINDOW:]
-        if not window:
-            return payload
-        latest = window[-1]
-
-        cpu_values = [e.cpu_percent_max for e in window]
-        ram_values = [e.ram_used_bytes_max for e in window]
-        gpu_values = [e.gpu.used_bytes for e in window if e.gpu is not None]
-
-        return replace(
-            payload,
-            history=window,
-            window_len=len(window),
-            cpu=MetricRollup(
-                now=cpu_values[-1],
-                p50=percentile(cpu_values, 50),
-                p95=percentile(cpu_values, 95),
+            has_data=bool(ranks or self._gpu_history),
+            gpu_available=(
+                any(r.gpu_reported for r in ranks) or any(self._gpu_history)
             ),
-            ram=MetricRollup(
-                now=ram_values[-1],
-                p95=percentile(ram_values, 95),
-                total=latest.ram_total_bytes,
-            ),
-            gpu=(
-                MetricRollup(
-                    now=gpu_values[-1] if gpu_values else 0.0,
-                    p95=percentile(gpu_values, 95) if gpu_values else 0.0,
-                    total=(
-                        latest.gpu.total_bytes
-                        if latest.gpu is not None
-                        else None
-                    ),
-                )
-                if latest.gpu is not None
-                else None
-            ),
-            gpu_used_imbalance_bytes=(
-                latest.gpu.used_imbalance_bytes
-                if latest.gpu is not None
-                else None
-            ),
-            chart=_build_chart(window),
+            fresh_until_s=fresh_until_s,
         )
 
     def _return_stale(self) -> ProcessDashboardPayload:
@@ -355,82 +270,4 @@ def _optional_int(value: Any) -> Optional[int]:
         return None
 
 
-def _entry_from_row(row: Any) -> ProcessHistoryEntry:
-    """One aggregated row, typed.
-
-    The GPU block is built only when the query found a candidate rank, so
-    a CPU-only step carries ``None`` rather than a set of absent keys.
-    """
-    gpu: Optional[GpuSnapshot] = None
-    if row["gpu_used"] is not None:
-        gpu = GpuSnapshot(
-            used_bytes=float(row["gpu_used"] or 0.0),
-            total_bytes=float(row["gpu_total"] or 0.0),
-            headroom_bytes=float(row["gpu_headroom"] or 0.0),
-            rank=(
-                int(row["gpu_rank"]) if row["gpu_rank"] is not None else None
-            ),
-            used_imbalance_bytes=(
-                float(row["gpu_used_imbalance"])
-                if row["gpu_used_imbalance"] is not None
-                else 0.0
-            ),
-        )
-
-    timestamp_unix_ns = _optional_int(row["timestamp_unix_ns"])
-    return ProcessHistoryEntry(
-        seq=int(row["seq"]),
-        ts=(
-            timestamp_unix_ns / 1_000_000_000
-            if timestamp_unix_ns is not None
-            else None
-        ),
-        cpu_percent_max=float(row["cpu_max"] or 0.0),
-        ram_used_bytes_max=float(row["ram_used_max"] or 0.0),
-        ram_total_bytes=float(row["ram_total"] or 0.0),
-        gpu=gpu,
-    )
-
-
-def _build_chart(window: Sequence[ProcessHistoryEntry]) -> ChartSeries:
-    """Both traces as a share of their own denominator.
-
-    A share of capacity is what the metric means, so it is computed here.
-    The axis, the colours and the tick labels are the card's business.
-    """
-    timestamps: Tuple[Optional[float], ...] = tuple(e.ts for e in window)
-
-    ram_total = max(float(window[-1].ram_total_bytes or 0.0), 1.0)
-    ram = ChartTrace(
-        label="RAM",
-        timestamps=timestamps,
-        values=tuple(
-            (e.ram_used_bytes_max / ram_total) * 100.0 for e in window
-        ),
-    )
-
-    gpu_trace: Optional[ChartTrace] = None
-    latest_gpu = window[-1].gpu
-    if latest_gpu is not None and latest_gpu.total_bytes:
-        gpu_total = max(float(latest_gpu.total_bytes), 1.0)
-        stamps: List[Optional[float]] = []
-        values: List[float] = []
-        for entry in window:
-            if entry.gpu is None:
-                continue
-            stamps.append(entry.ts)
-            values.append((entry.gpu.used_bytes / gpu_total) * 100.0)
-        gpu_trace = ChartTrace(
-            label="GPU mem",
-            timestamps=tuple(stamps),
-            values=tuple(values),
-        )
-
-    return ChartSeries(ram_percent=ram, gpu_percent=gpu_trace)
-
-
-__all__ = [
-    "DASHBOARD_WINDOW",
-    "ProcessDashboardComputer",
-    "percentile",
-]
+__all__ = ["DASHBOARD_WINDOW", "ProcessDashboardComputer"]
