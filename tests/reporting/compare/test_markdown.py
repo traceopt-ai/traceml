@@ -12,6 +12,7 @@ from typing import Any
 
 import pytest
 
+from tests.reporting.compare.test_compare import _build_compare, _ci_payload
 from traceml_ai.reporting.compare import command as compare_command
 from traceml_ai.reporting.compare import markdown as compare_markdown
 from traceml_ai.reporting.compare.command import compare_summaries
@@ -19,7 +20,6 @@ from traceml_ai.reporting.compare.markdown import build_compare_markdown
 from traceml_ai.reporting.compare.policy import build_step_time_ci_policy
 from traceml_ai.reporting.compare.render import build_compare_text
 from traceml_ai.reporting.compare.sections.base import numeric_metric
-from tests.reporting.compare.test_compare import _build_compare, _ci_payload
 
 
 def _numeric_metric(
