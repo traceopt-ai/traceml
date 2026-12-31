@@ -2237,8 +2237,98 @@ def test_disabled_launch_runs_script_directly_and_skips_traceml_setup(
     assert observed["capture_output"] is False
     assert observed["manifest_path"] is None
     assert not (tmp_path / "logs").exists()
-    assert capsys.readouterr().err.splitlines()[-1] == (
+    captured = capsys.readouterr()
+    assert captured.out.splitlines() == [
+        "[TraceML] TraceML is disabled via --disable-traceml. Running natively."
+    ]
+    assert captured.err.splitlines()[-1] == (
         "[TraceML] Training failed — torchrun exited with code 17."
+    )
+
+
+def test_disabled_launch_via_env_runs_script_directly_and_names_env_var(
+    monkeypatch, tmp_path, capsys
+) -> None:
+    script = tmp_path / "train.py"
+    script.write_text("print('native')\n", encoding="utf-8")
+    (tmp_path / "traceml.yaml").write_text("mode: [\n", encoding="utf-8")
+    parser = build_parser()
+    args = parser.parse_args(
+        [
+            "run",
+            str(script),
+            "--mode",
+            "summary",
+            "--no-history",
+            "--logs-dir",
+            str(tmp_path / "logs"),
+            "--args",
+            "--epochs",
+            "1",
+        ]
+    )
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("TRACEML_DISABLED", "1")
+    monkeypatch.setenv("TRACEML_AGGREGATOR_PORT", "9999")
+    observed = {}
+
+    class _Proc:
+        pid = 12345
+        returncode = 0
+
+        def wait(self):
+            return self.returncode
+
+    def _start_training_process(train_cmd, env, cwd, *, capture_output=False):
+        observed["train_cmd"] = train_cmd
+        observed["env"] = env
+        observed["cwd"] = cwd
+        observed["capture_output"] = capture_output
+        return _Proc()
+
+    def _record_shutdown_handler(get_procs, manifest_path=None):
+        observed["manifest_path"] = manifest_path
+
+    def _forbidden(*args, **kwargs):
+        raise AssertionError("TraceML setup must not run when disabled")
+
+    monkeypatch.setattr(
+        launcher_commands,
+        "start_training_process",
+        _start_training_process,
+    )
+    monkeypatch.setattr(
+        launcher_commands,
+        "install_shutdown_handlers",
+        _record_shutdown_handler,
+    )
+    monkeypatch.setattr(
+        launcher_commands, "start_aggregator_process", _forbidden
+    )
+    monkeypatch.setattr(launcher_commands, "write_code_manifest", _forbidden)
+    monkeypatch.setattr(launcher_commands, "write_run_manifest", _forbidden)
+    monkeypatch.setattr(launcher_commands, "update_run_manifest", _forbidden)
+
+    with pytest.raises(SystemExit) as exc:
+        launcher_commands.launch_process(str(script), args)
+
+    assert exc.value.code == 0
+    assert observed["train_cmd"][0] == sys.executable
+    assert observed["train_cmd"][-3:] == [str(script), "--epochs", "1"]
+    assert observed["env"]["TRACEML_DISABLED"] == "1"
+    assert [key for key in observed["env"] if key.startswith("TRACEML_")] == [
+        "TRACEML_DISABLED"
+    ]
+    assert observed["cwd"] == str(tmp_path.resolve())
+    assert observed["capture_output"] is False
+    assert observed["manifest_path"] is None
+    assert not (tmp_path / "logs").exists()
+    captured = capsys.readouterr()
+    assert captured.out.splitlines() == [
+        "[TraceML] TraceML is disabled via TRACEML_DISABLED=1. Running natively."
+    ]
+    assert captured.err.splitlines()[-1] == (
+        "[TraceML] Training completed successfully (exit code 0)."
     )
 
 
