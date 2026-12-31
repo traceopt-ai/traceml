@@ -493,6 +493,10 @@ class NiceGUIDisplayDriver(BaseDisplayDriver):
             # Reclaim a client's subscribers + timer when its browser leaves,
             # so reconnects don't leak (TRA-68).
             app.on_disconnect(self._handle_disconnect)
+            # A page that never opens its socket is deleted without a
+            # disconnect. The hook needs NiceGUI 3.0.
+            if hasattr(app, "on_delete"):
+                app.on_delete(self._handle_disconnect)
             # Unset keeps NiceGUI's default bind. Containers set
             # TRACEML_DASHBOARD_HOST=0.0.0.0 so a published port reaches it.
             ui.run(
@@ -635,7 +639,7 @@ class NiceGUIDisplayDriver(BaseDisplayDriver):
         subs.append((client_id, cards, update_fn))
 
     def _handle_disconnect(self, client: Any) -> None:
-        """app.on_disconnect handler: prune the disconnected client's state."""
+        """Prune the state of a client that disconnected or was deleted."""
         client_id = getattr(client, "id", None)
         if client_id is not None:
             self._prune_client(client_id)
