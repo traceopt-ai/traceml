@@ -230,6 +230,8 @@ def test_loop_can_go_on_after_a_batch_that_raised(num_workers, armed):
             break
 
     assert seen == [0, "bad", 2, 3]
+    # The four items, the bad one included, and the next() that ends the loop.
+    assert _fetch_events() == (5 if armed else 0)
 
 
 def test_iterator_keeps_its_length():
