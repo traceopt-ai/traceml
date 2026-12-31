@@ -59,3 +59,8 @@ def __getattr__(name: str) -> Any:
 
         return getattr(_api, name)
     raise AttributeError(f"module 'traceml_ai' has no attribute {name!r}")
+
+
+def __dir__() -> list[str]:
+    """Include lazy public exports without importing `traceml_ai.api`."""
+    return sorted(set(globals()) | set(__all__))
