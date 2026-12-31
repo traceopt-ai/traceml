@@ -1349,10 +1349,12 @@ def test_largest_compute_phase_uses_one_eligible_rank_cohort() -> None:
     assert context.largest_compute == "Backward"
 
 
-def _rising_input_wait_events(steps: int) -> dict[int, dict]:
+def _rising_input_wait_events(
+    steps: int, rise: float = 80.0
+) -> dict[int, dict]:
     per_step: dict[int, dict] = {}
     for step in range(steps):
-        input_wait = 10.0 + step * (80.0 / float(max(1, steps - 1)))
+        input_wait = 10.0 + step * (rise / float(max(1, steps - 1)))
         per_step[step] = {
             "_traceml_internal:dataloader_next": _event_stats(
                 gpu_ms=input_wait
@@ -1391,12 +1393,37 @@ def test_analyzer_calculates_trend_once_per_metric(
 
 def test_multi_rank_trend_follows_the_median_series() -> None:
     steps = 240
-    rising = _rising_input_wait_events(steps)
-    flat = {step: rising[0] for step in rising}
-    window = window_from_events({0: flat, 1: flat, 2: rising}, max_rows=steps)
+    # Flat, moderate and steep ranks, so each statistic has its own trend.
+    window = window_from_events(
+        {
+            0: _rising_input_wait_events(steps, rise=0.0),
+            1: _rising_input_wait_events(steps, rise=20.0),
+            2: _rising_input_wait_events(steps, rise=80.0),
+        },
+        max_rows=steps,
+    )
     input_wait = next(m for m in window.metrics if m.metric == "input_wait")
-    assert input_wait.series.worst[-1] > input_wait.series.worst[0]
-    assert input_wait.trend_pct == 0.0
+    median = compute_trend_evidence(input_wait.series.median)
+    worst = compute_trend_evidence(input_wait.series.worst)
+    assert input_wait.trend_pct == median.delta_pct_vs_baseline
+    assert input_wait.trend_pct != 0.0
+    assert input_wait.trend_pct != worst.delta_pct_vs_baseline
+    # Forward is flat on every rank: a measured 0% is a value, not missing.
+    forward = next(m for m in window.metrics if m.metric == "forward")
+    assert forward.trend_pct is not None
+    assert forward.trend_pct == 0.0
+
+
+def test_single_rank_trend_matches_median_and_worst_series() -> None:
+    steps = 240
+    window = window_from_events(
+        {0: _rising_input_wait_events(steps)}, max_rows=steps
+    )
+    input_wait = next(m for m in window.metrics if m.metric == "input_wait")
+    assert input_wait.series.median == input_wait.series.worst
+    for series in (input_wait.series.median, input_wait.series.worst):
+        evidence = compute_trend_evidence(series)
+        assert input_wait.trend_pct == evidence.delta_pct_vs_baseline
 
 
 @pytest.mark.parametrize(("steps", "available"), [(99, False), (100, True)])
