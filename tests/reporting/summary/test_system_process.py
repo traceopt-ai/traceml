@@ -456,18 +456,23 @@ def test_any_positive_gpu_reading_is_retained(tmp_path, column, field, value):
     assert gpu_reported(row)
 
 
-@pytest.mark.parametrize(
-    ("row", "expected"),
-    [
-        ({"util": 80.0}, True),
-        ({}, False),
-        ({"util": 0.0, "temperature_c": None}, False),
-    ],
-)
-def test_gpu_reported_treats_missing_mapping_fields_as_unavailable(
-    row, expected
-):
-    assert gpu_reported(row) is expected
+def test_gpu_reported_rejects_a_row_without_the_gpu_columns():
+    with pytest.raises(KeyError):
+        gpu_reported({"gpu_idx": 0})
+
+
+def test_gpu_reported_rejects_a_lone_zero_reading():
+    row = dict.fromkeys(
+        (
+            "mem_total_bytes",
+            "power_limit_w",
+            "mem_used_bytes",
+            "temperature_c",
+            "power_usage_w",
+        )
+    )
+    row["util"] = 0.0
+    assert not gpu_reported(row)
 
 
 def test_system_measurements_use_selected_time_window(tmp_path):

@@ -49,8 +49,7 @@ def gpu_reported(row: Any) -> bool:
     if isinstance(row, _GpuRow):
         values = (getattr(row, column) for column in columns)
     else:
-        available = row.keys()
-        values = (row[column] for column in columns if column in available)
+        values = (row[column] for column in columns)
     return any(positive(value) is not None for value in values)
 
 
