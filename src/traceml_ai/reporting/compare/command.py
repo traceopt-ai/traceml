@@ -16,7 +16,6 @@ from traceml_ai.reporting.compare.io import (
 )
 from traceml_ai.reporting.compare.markdown import (
     build_compare_markdown,
-    clear_compare_markdown_artifact,
     write_compare_markdown_artifact,
 )
 from traceml_ai.reporting.compare.policy import build_step_time_ci_policy
@@ -81,26 +80,18 @@ def compare_summaries(
     compare_markdown = build_compare_markdown(compare_payload)
 
     output_base = default_output_base(lhs_path, rhs_path, output=output)
-    markdown_path = None
-    markdown_error = None
-    try:
-        clear_compare_markdown_artifact(Path(f"{output_base}.md"))
-    except OSError as exc:
-        markdown_error = exc
     json_path, txt_path = write_compare_artifacts(
         output_base=output_base,
         payload=compare_payload,
     )
-    if markdown_error is None:
-        try:
-            markdown_path = write_compare_markdown_artifact(
-                output_base=output_base, markdown=compare_markdown
-            )
-        except OSError as exc:
-            markdown_error = exc
-    if markdown_error is not None:
+    markdown_path = None
+    try:
+        markdown_path = write_compare_markdown_artifact(
+            output_base=output_base, markdown=compare_markdown
+        )
+    except OSError as exc:
         print(
-            f"[TraceML] Compare Markdown unavailable: {markdown_error}",
+            f"[TraceML] Compare Markdown unavailable: {exc}",
             file=sys.stderr,
         )
 

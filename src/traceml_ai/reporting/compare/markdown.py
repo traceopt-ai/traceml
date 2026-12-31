@@ -185,8 +185,8 @@ def build_compare_markdown(payload: dict[str, Any]) -> str:
     return "\n".join(lines).rstrip() + "\n"
 
 
-def clear_compare_markdown_artifact(path: Path) -> None:
-    """Clear a previous TraceML report and preserve unrelated Markdown."""
+def _check_markdown_destination(path: Path) -> None:
+    """Accept only a free path or an earlier TraceML report."""
     if path.is_symlink():
         raise FileExistsError(f"Markdown destination is a symlink: {path}")
     try:
@@ -201,7 +201,6 @@ def clear_compare_markdown_artifact(path: Path) -> None:
         return
     if not owned:
         raise FileExistsError(f"Markdown destination already exists: {path}")
-    path.unlink()
 
 
 def write_compare_markdown_artifact(
@@ -211,6 +210,6 @@ def write_compare_markdown_artifact(
 ) -> Path:
     """Write the Markdown compare artifact next to the JSON/TXT artifacts."""
     path = Path(f"{output_base}.md")
-    clear_compare_markdown_artifact(path)
+    _check_markdown_destination(path)
     write_text_atomic(path, markdown)
     return path

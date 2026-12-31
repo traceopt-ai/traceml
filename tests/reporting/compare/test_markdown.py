@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 import copy
+import json
 import re
 from pathlib import Path
 from typing import Any
 
+import pytest
+
+from traceml_ai.reporting.compare import markdown as compare_markdown
 from traceml_ai.reporting.compare.command import compare_summaries
 from traceml_ai.reporting.compare.markdown import build_compare_markdown
 from traceml_ai.reporting.compare.policy import build_step_time_ci_policy
@@ -334,3 +338,66 @@ def test_compare_preserves_unrelated_markdown(tmp_path, monkeypatch, capsys):
     assert result["verdict"]["status"] == "no regression"
     assert other.read_text(encoding="utf8") == "A different document"
     assert "Compare Markdown unavailable" in capsys.readouterr().err
+
+
+def _write_summaries(tmp_path: Path) -> tuple[Path, Path]:
+    paths = (tmp_path / "reference.json", tmp_path / "candidate.json")
+    for path in paths:
+        path.write_text(json.dumps(_ci_payload()), encoding="utf-8")
+    return paths
+
+
+def _earlier_report(output: Path) -> Path:
+    path = output.with_suffix(".md")
+    path.write_text(
+        build_compare_markdown(_payload()) + "earlier\n", encoding="utf-8"
+    )
+    return path
+
+
+def test_rerun_replaces_the_earlier_report(tmp_path) -> None:
+    output = tmp_path / "result"
+    report = _earlier_report(output)
+
+    result = compare_summaries(*_write_summaries(tmp_path), output=output)
+
+    assert result["artifacts"]["markdown"] == str(report)
+    markdown = report.read_text(encoding="utf-8")
+    assert "earlier" not in markdown
+    assert "- **Run A**: reference" in markdown
+
+
+def test_failed_text_write_keeps_the_earlier_report(tmp_path) -> None:
+    output = tmp_path / "result"
+    before = _earlier_report(output).read_text(encoding="utf-8")
+    output.with_suffix(".txt").mkdir()
+
+    with pytest.raises(OSError):
+        compare_summaries(*_write_summaries(tmp_path), output=output)
+
+    after = output.with_suffix(".md").read_text(encoding="utf-8")
+    assert after == before
+
+
+def test_failed_markdown_write_keeps_the_earlier_report(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    output = tmp_path / "result"
+    before = _earlier_report(output).read_text(encoding="utf-8")
+
+    def fail(path, text):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(compare_markdown, "write_text_atomic", fail)
+
+    result = compare_summaries(*_write_summaries(tmp_path), output=output)
+
+    after = output.with_suffix(".md").read_text(encoding="utf-8")
+    assert after == before
+    assert "markdown" not in result["artifacts"]
+    assert output.with_suffix(".json").is_file()
+    assert output.with_suffix(".txt").is_file()
+    assert (
+        "[TraceML] Compare Markdown unavailable: disk full"
+        in capsys.readouterr().err
+    )
