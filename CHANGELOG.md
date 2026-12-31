@@ -38,7 +38,9 @@ which carry the full historical notes for versions predating this file.
 
 - A training loop that catches an error from the `DataLoader` and asks for the
   next batch now gets it, as in plain PyTorch. TraceML used to end the epoch
-  there without an error.
+  there without an error. PyTorch's iterator is now created by `iter(loader)`,
+  not by the first `next()`. If a script does other work in between, the
+  workers start earlier and Input Wait for the first batch can be lower.
 
 - Live Step Time now shares the final report's one-step startup policy.
   Startup step IDs are excluded after rank alignment, before calculating
