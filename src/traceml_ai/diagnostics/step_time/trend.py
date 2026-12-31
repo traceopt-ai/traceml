@@ -2,16 +2,12 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Optional
 
 from traceml_ai.step_time.model import StepTimeMetric
 
-from ..trends import (
-    DEFAULT_TREND_CONFIG,
-    TrendConfig,
-    format_trend_pct,
-)
+from ..trends import format_trend_pct
 
 
 @dataclass(frozen=True)
@@ -24,7 +20,6 @@ class StepTrendHeuristicConfig:
     worsening_threshold_pct: float = 0.08
     improving_threshold_pct: float = 0.08
     near_warn_fraction: float = 0.90
-    trend: TrendConfig = field(default_factory=lambda: DEFAULT_TREND_CONFIG)
 
 
 DEFAULT_STEP_TREND_HEURISTICS = StepTrendHeuristicConfig()
@@ -32,8 +27,6 @@ DEFAULT_STEP_TREND_HEURISTICS = StepTrendHeuristicConfig()
 
 def _safe_metric_trend_pct(
     metric: Optional[StepTimeMetric],
-    *,
-    cfg: StepTrendHeuristicConfig,
 ) -> Optional[float]:
     """Safely read the cached trend percentage for one metric."""
     try:
@@ -79,9 +72,9 @@ def build_step_trend_note(
         if not cfg.enabled or steps_used < cfg.min_steps:
             return None
 
-        step_tr = _safe_metric_trend_pct(step_metric, cfg=cfg)
-        residual_tr = _safe_metric_trend_pct(residual_metric, cfg=cfg)
-        input_wait_tr = _safe_metric_trend_pct(input_wait_metric, cfg=cfg)
+        step_tr = _safe_metric_trend_pct(step_metric)
+        residual_tr = _safe_metric_trend_pct(residual_metric)
+        input_wait_tr = _safe_metric_trend_pct(input_wait_metric)
 
         step_state = _trend_state(step_tr, cfg=cfg)
         residual_state = _trend_state(residual_tr, cfg=cfg)

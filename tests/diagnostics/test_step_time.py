@@ -28,7 +28,6 @@ from traceml_ai.diagnostics.step_time.rules import (
     ResidualHeavyRule,
 )
 from traceml_ai.diagnostics.step_time.trend import (
-    DEFAULT_STEP_TREND_HEURISTICS,
     build_step_trend_note,
     _safe_metric_trend_pct,
 )
@@ -1430,9 +1429,8 @@ def test_diagnosis_and_terminal_reuse_cached_trend_evidence() -> None:
         trend_pct=0.10,
     )
 
-    cfg = DEFAULT_STEP_TREND_HEURISTICS
     # Diagnosis reads the cached 10%, not a recomputed 0.0 from the series.
-    assert _safe_metric_trend_pct(metric, cfg=cfg) == 0.10
+    assert _safe_metric_trend_pct(metric) == 0.10
     note = build_step_trend_note(
         diagnosis_kind="COMPUTE_BOUND",
         steps_used=240,
