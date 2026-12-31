@@ -1011,3 +1011,43 @@ def test_a_clock_that_moved_backwards_says_it_does_not_know(
     assert stepped.rollups.node_liveness.age_s is None
     # A hair of jitter is not a step, and still reads normally.
     assert _payload_at(db, newest - 0.2).rollups.node_liveness.state == "fresh"
+
+
+def test_a_gpu_without_memory_size_or_power_limit_stays_on_the_charts(
+    tmp_path: Path,
+) -> None:
+    """A DGX Spark reads utilization, temperature and power, and neither its
+    memory size nor a power limit. The readings it did make reach the charts,
+    and the two missing values stay unavailable rather than 0."""
+    db = tmp_path / "partial-gpu.db"
+
+    def rows(seq: int):
+        return [
+            _gpu(
+                0,
+                80.0,
+                50.0,
+                temp=60.0,
+                mem_used=5.0 * GB,
+                mem_total=0.0,
+                limit=0.0,
+            )
+        ]
+
+    _write(db, rows)
+    out = _payload(db)
+
+    assert out.rollups.gpus[0].reported is True
+    device = out.gpu_devices[0]
+    assert device.utilization.value == 80.0
+    assert device.temperature.value == 60.0
+    assert device.power.value == 50.0
+    assert out.overview.gpu_util.value == 80.0
+    assert out.overview.gpu_temperature.value == 60.0
+    assert out.overview.gpu_power.value == 50.0
+    # The used memory was measured and stays; the size the device cannot read
+    # is unavailable, never 0, so there is no ratio to show.
+    assert device.memory.values[0] == 5.0 * GB
+    assert device.memory.total is None
+    assert out.overview.gpu_memory.value == 5.0 * GB
+    assert out.overview.gpu_memory.total is None

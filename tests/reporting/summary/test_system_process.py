@@ -595,3 +595,43 @@ def test_summary_wrappers_delegate_to_section_paths(tmp_path):
     assert process["metadata"]["samples"] == 2
     assert (tmp_path / "combined.db_summary_card.json").exists()
     assert (tmp_path / "combined.db_summary_card.txt").exists()
+
+
+def test_a_gpu_without_memory_size_or_power_limit_keeps_its_readings(
+    tmp_path,
+):
+    # An NVIDIA DGX Spark reports neither its memory size nor a power limit.
+    # Utilization, temperature and power draw were measured, so the row is a
+    # reported GPU and those readings stay; the two values the device cannot
+    # read stay unavailable instead of showing 0.
+    db_path = tmp_path / "system_partial_gpu.db"
+    with summary_database(db_path) as conn:
+        insert_system_sample(
+            conn,
+            row_id=1,
+            rank=0,
+            ts=10.0,
+            gpu_available=True,
+            gpu_count=1,
+            gpu_samples=(
+                {
+                    "gpu_idx": 0,
+                    "util": 80.0,
+                    "mem_used_bytes": 5.0,
+                    "mem_total_bytes": 0.0,
+                    "temperature_c": 60.0,
+                    "power_usage_w": 50.0,
+                    "power_limit_w": 0.0,
+                },
+            ),
+        )
+
+    with closing(sqlite3.connect(db_path)) as connection:
+        data = read_system_measurements(connection)
+
+    gpu = data.cluster.nodes["0"].per_gpu[0]
+    assert gpu.util_avg_percent == 80.0
+    assert gpu.temp_avg_c == 60.0
+    assert gpu.power_avg_w == 50.0
+    assert gpu.mem_total_bytes is None
+    assert gpu.power_limit_w is None

@@ -25,23 +25,45 @@ def positive(value: Any) -> Optional[float]:
     return out if out > 0.0 else None
 
 
+GPU_READINGS = (
+    "util",
+    "mem_used_bytes",
+    "mem_total_bytes",
+    "temperature_c",
+    "power_usage_w",
+    "power_limit_w",
+)
+
+
+def _gpu_reading(row: Any, name: str) -> Any:
+    """One reading of a GPU row, or None when the row has no such column."""
+    if isinstance(row, _GpuRow):
+        return getattr(row, name)
+    try:
+        return row[name]
+    except (KeyError, IndexError):
+        return None
+
+
 def gpu_reported(row: Any) -> bool:
-    """Whether a GPU row contains a positive hardware-capacity signal.
+    """Whether a GPU row contains any positive reading.
 
     The current sampler writes ``None`` when NVML cannot read a device.
     Older traces may contain an all-zero placeholder for the same state;
-    neither form is a measurement of 0 W, 0 C, or 0 GiB.
+    neither form is a measurement of 0 W, 0 C, or 0 GiB. A device that can
+    read only some of its values still reported the rest, so one positive
+    reading is enough: an NVIDIA DGX Spark reports neither its memory size
+    nor a power limit, but it does report utilization, temperature and
+    power draw.
 
     ``row`` is either a mapping-style row (``dict``, ``sqlite3.Row``) or a
     ``_GpuRow``. Every System surface that aggregates GPU rows uses this
     one predicate: the final summary here, and the dashboard and terminal
     renderers, which re-export it from ``renderers.system.common``.
     """
-    if isinstance(row, _GpuRow):
-        mem_total, power_limit = row.mem_total_bytes, row.power_limit_w
-    else:
-        mem_total, power_limit = row["mem_total_bytes"], row["power_limit_w"]
-    return positive(mem_total) is not None or positive(power_limit) is not None
+    return any(
+        positive(_gpu_reading(row, name)) is not None for name in GPU_READINGS
+    )
 
 
 @dataclass
@@ -547,17 +569,29 @@ def _without_unreported_readings(row: _GpuRow) -> _GpuRow:
     sampler's NULL row: the GPU stays listed, its readings are absent,
     and the optional averages skip it instead of counting 0% and 0 C.
     """
-    if gpu_reported(row):
-        return row
-    return replace(
-        row,
-        util=None,
-        mem_used_bytes=None,
-        mem_total_bytes=None,
-        temperature_c=None,
-        power_usage_w=None,
-        power_limit_w=None,
-    )
+    if not gpu_reported(row):
+        return replace(
+            row,
+            util=None,
+            mem_used_bytes=None,
+            mem_total_bytes=None,
+            temperature_c=None,
+            power_usage_w=None,
+            power_limit_w=None,
+        )
+    # A device keeps the readings it did report, but a capacity of zero is not
+    # a reading of its own: nothing has 0 GiB of memory or a 0 W power limit,
+    # so those two stay unavailable instead of showing 0.
+    if (
+        positive(row.mem_total_bytes) is None
+        or positive(row.power_limit_w) is None
+    ):
+        return replace(
+            row,
+            mem_total_bytes=positive(row.mem_total_bytes),
+            power_limit_w=positive(row.power_limit_w),
+        )
+    return row
 
 
 def _load_cluster_summary(
