@@ -566,6 +566,8 @@ def test_serve_does_not_watch_for_a_launcher(monkeypatch, tmp_path) -> None:
 
 
 def test_dashboard_dep_check_passes_without_plotly(monkeypatch) -> None:
+    pytest.importorskip("nicegui")
+
     # Acceptance for the plotly removal: plotly is not imported anywhere,
     # so its absence must not block dashboard mode (previously the guard
     # tuples refused to start the dashboard over a package nothing used).
