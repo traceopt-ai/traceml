@@ -121,38 +121,43 @@ class dataloader_timing_scope:
         return False
 
 
+class _TimedDataLoaderIterator:
+    """Time each fetch of the iterator PyTorch built for a DataLoader.
+
+    A class rather than a generator: a generator is finished once an error
+    passes through it, so a loop that skips a bad batch and calls ``next()``
+    again would see the end of the epoch instead of the next batch.
+    """
+
+    def __init__(self, iterator):
+        self._iterator = iterator
+        self._armed = is_tracing_armed()
+
+    def __iter__(self):
+        return self
+
+    def __len__(self):
+        return len(self._iterator)
+
+    def __next__(self):
+        if not self._armed or not _timing_allowed():
+            return next(self._iterator)
+
+        with timed_region(
+            name="_traceml_internal:dataloader_next",
+            scope="step",
+            record_gpu_events=True,
+        ):
+            return next(self._iterator)
+
+
 def _traceml_dataloader_iter(self):
-    it = _ORIG_DATALOADER_ITER(self)
-
-    if not is_tracing_armed():
-        yield from it
-        return
-
-    while True:
-        try:
-            if not _timing_allowed():
-                batch = next(it)
-            else:
-                with timed_region(
-                    name="_traceml_internal:dataloader_next",
-                    scope="step",
-                    record_gpu_events=True,
-                ):
-                    batch = next(it)
-        except StopIteration:
-            break
-
-        yield batch
+    return _TimedDataLoaderIterator(_ORIG_DATALOADER_ITER(self))
 
 
 def is_traceml_dataloader_iterator(obj) -> bool:
-    """Return whether ``obj`` was created by TraceML's DataLoader patch.
-
-    The patched ``DataLoader.__iter__`` is a generator function, so its return
-    value does not retain PyTorch's native DataLoader iterator type. Keep the
-    generator-specific identification beside the function that creates it.
-    """
-    return getattr(obj, "gi_code", None) is _traceml_dataloader_iter.__code__
+    """Return whether ``obj`` was created by TraceML's DataLoader patch."""
+    return isinstance(obj, _TimedDataLoaderIterator)
 
 
 def patch_dataloader():
