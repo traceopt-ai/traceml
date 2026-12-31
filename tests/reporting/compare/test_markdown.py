@@ -8,6 +8,7 @@ from typing import Any
 
 from traceml_ai.reporting.compare.command import compare_summaries
 from traceml_ai.reporting.compare.markdown import build_compare_markdown
+from tests.reporting.compare.test_compare import _build_compare, _ci_payload
 
 
 def _numeric_metric(
@@ -94,56 +95,25 @@ def test_renders_one_table_per_available_section() -> None:
     assert "## Step Time" in markdown
     assert "## Step Memory" in markdown
     assert markdown.count("| Metric | Run A | Run B | Delta (A → B) |") == 2
-    assert (
-        "| GPU Step Time | 100.0 ms | 120.0 ms | +20.0 ms ⚠ regression |"
-        in markdown
-    )
+    assert "| GPU Step Time | 100.0 ms | 120.0 ms | +20.0 ms |" in markdown
     assert "| Forward | 50.0 ms | 40.0 ms | -10.0 ms |" in markdown
-    assert (
-        "| Peak reserved | 10.00 GiB | 12.00 GiB | +2.00 GiB ⚠ regression |"
-        in markdown
-    )
-    assert "| Memory skew | 10.0% | 11.2% | +1.2 pp ⚠ regression |" in markdown
+    assert "| Peak reserved | 10.00 GiB | 12.00 GiB | +2.00 GiB |" in markdown
+    assert "| Memory skew | 10.0% | 11.2% | +1.2 pp |" in markdown
     assert "_Compared on the GPU clock._" in markdown
 
 
-def test_marks_regressions_only_for_higher_is_worse_and_worse_run_b() -> None:
-    improving = _payload()
-    improving["sections"] = {
-        "step_time": {
-            "available": True,
-            "metrics": {
-                "step_time_ms": _numeric_metric(
-                    "step_time_ms", "GPU Step Time", "ms", 100.0, 90.0
-                ),
-            },
-        }
-    }
-    markdown = build_compare_markdown(improving)
-    assert "⚠ regression" not in markdown
-    assert "| GPU Step Time | 100.0 ms | 90.0 ms | -10.0 ms |" in markdown
+def test_rows_do_not_call_an_equivalent_pair_a_regression() -> None:
+    lhs = _ci_payload()
+    rhs = _ci_payload()
+    lhs["step_time"]["global"]["average"]["total_step_ms"] = 100.0
+    rhs["step_time"]["global"]["average"]["total_step_ms"] = 101.0
+    payload = _build_compare(lhs, rhs)
 
-    context_only = _payload()
-    context_only["sections"] = {
-        "step_time": {
-            "available": True,
-            "metrics": {
-                "dataloader_fetch_cpu_ms": _numeric_metric(
-                    "dataloader_fetch_cpu_ms",
-                    "DataLoader Fetch (CPU)",
-                    "ms",
-                    10.0,
-                    20.0,
-                    direction="context",
-                ),
-            },
-        }
-    }
-    markdown = build_compare_markdown(context_only)
-    assert "⚠ regression" not in markdown
-    assert (
-        "| DataLoader Fetch (CPU) | 10.0 ms | 20.0 ms | +10.0 ms |" in markdown
-    )
+    markdown = build_compare_markdown(payload)
+
+    assert payload["verdict"]["status"] == "EQUIVALENT"
+    assert "| CPU Step Time | 100.0 ms | 101.0 ms | +1.0 ms" in markdown
+    assert "regression" not in markdown.lower()
 
 
 def test_text_metrics_render_values_without_numeric_delta() -> None:

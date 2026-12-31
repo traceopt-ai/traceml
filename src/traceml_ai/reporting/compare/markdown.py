@@ -112,14 +112,11 @@ def _metric_row(metric: dict[str, Any]) -> str:
             f"| — |"
         )
     delta = rhs - lhs
-    delta_cell = _format_delta(delta, unit, delta_unit)
-    if metric.get("direction") == "higher_is_worse" and delta > 0.0:
-        delta_cell = f"{delta_cell} ⚠ regression"
     return (
         f"| {_escape(label)} "
         f"| {_format_value(lhs, unit)} "
         f"| {_format_value(rhs, unit)} "
-        f"| {delta_cell} |"
+        f"| {_format_delta(delta, unit, delta_unit)} |"
     )
 
 
