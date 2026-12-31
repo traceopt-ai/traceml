@@ -436,7 +436,7 @@ def test_telemetry_mode_prints_one_line_and_does_not_fetch(
     monkeypatch.setattr(
         helper,
         "resolve_session_context_from_env",
-        lambda: types.SimpleNamespace(history_enabled=False),
+        lambda: types.SimpleNamespace(history_enabled=False, mode="telemetry"),
     )
     client = _FakeClient()
 
@@ -446,6 +446,29 @@ def test_telemetry_mode_prints_one_line_and_does_not_fetch(
         "[TraceML] MLflow: the diagnosis report needs local history; "
         "telemetry mode keeps none.\n"
     )
+    assert session.calls == []
+    assert client.got == []
+
+
+def test_history_turned_off_names_no_history(
+    session, mlflow, monkeypatch, capsys
+):
+    monkeypatch.setattr(
+        helper,
+        "resolve_session_context_from_env",
+        lambda: types.SimpleNamespace(history_enabled=False, mode="dashboard"),
+    )
+    client = _FakeClient()
+
+    assert helper.log_training_report("run-1", client=client) is False
+
+    line = capsys.readouterr().err
+    assert line == (
+        "[TraceML] MLflow: the diagnosis report needs local history, and "
+        "this run keeps none: drop --no-history (or set history_enabled: "
+        "false in traceml.yaml) to keep it.\n"
+    )
+    assert "telemetry mode" not in line
     assert session.calls == []
     assert client.got == []
 

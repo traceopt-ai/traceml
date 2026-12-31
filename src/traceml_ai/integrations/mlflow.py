@@ -86,20 +86,33 @@ def _skip_failed_summary(exc: Exception) -> None:
     _warn(f"{text} Skipping the diagnosis report.")
 
 
-def _history_disabled() -> bool:
-    """Return whether this session keeps no local history.
+def _history_off_message() -> Optional[str]:
+    """The line to print when this session keeps no local history, else None.
 
     Uses the same session context ``final_summary()`` checks, so the helper
-    can skip before requesting a summary that would only fail. A missing
-    session context is not decided here: it falls through to run
-    resolution, and the failed summary request reports it when a run
-    exists.
+    can skip before requesting a summary that would only fail. The context's
+    ``mode`` says what turned history off: telemetry mode keeps none by
+    design, while any other mode means the user turned it off for this run
+    with ``--no-history`` or ``history_enabled: false``. A missing session
+    context is not decided here: it falls through to run resolution, and the
+    failed summary request reports it when a run exists.
     """
     try:
         context = resolve_session_context_from_env()
     except RuntimeError:
-        return False
-    return not context.history_enabled
+        return None
+    if context.history_enabled:
+        return None
+    if str(getattr(context, "mode", "")).strip().lower() == "telemetry":
+        return (
+            "the diagnosis report needs local history; telemetry mode "
+            "keeps none."
+        )
+    return (
+        "the diagnosis report needs local history, and this run keeps none: "
+        "drop --no-history (or set history_enabled: false in traceml.yaml) "
+        "to keep it."
+    )
 
 
 def _resolve_client(
@@ -260,11 +273,9 @@ def log_training_report(
     if not is_primary_rank():
         return False
     if final_summary is None:
-        if _history_disabled():
-            _warn(
-                "the diagnosis report needs local history; telemetry mode "
-                "keeps none."
-            )
+        message = _history_off_message()
+        if message is not None:
+            _warn(message)
             return False
 
     try:

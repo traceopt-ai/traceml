@@ -162,9 +162,11 @@ runs table can filter and sort runs by them.
 - It writes from global rank 0 only, also for a payload passed with
   `final_summary=`. On other ranks it returns `False` without requesting a
   summary, so you can call it on every rank.
-- When it requests the summary itself, it needs a mode that keeps local
-  history. In `telemetry` mode TraceML keeps no history and generates no
-  summary, so the helper prints one line and returns `False`.
+- When it requests the summary itself, it needs local history. In `telemetry`
+  mode TraceML keeps no history and generates no summary, so the helper
+  prints one line and returns `False`. A run that turned history off with
+  `--no-history` (or `history_enabled: false` in `traceml.yaml`) also keeps
+  none; there the line names `--no-history` instead of telemetry mode.
 - Once it has read the run, it requests the summary. When no TraceML
   session is available, the aggregator reports an error, or the request
   times out after 30 seconds, it prints one line and returns `False`. Pass
