@@ -1247,7 +1247,7 @@ def test_compare_shows_system_gpu_utilization_diagnosis_change() -> None:
     assert (
         round(system["metrics"]["gpu_util_avg_percent"]["delta"], 1) == -49.1
     )
-    assert "System diagnosis" in text
+    assert "System diagnosis: NORMAL -> MODERATE GPU UTIL (changed)" in text
     assert "MODERATE GPU UTIL" in text
     assert "GPU util avg" in text
     assert "-49.1 pp" in text
