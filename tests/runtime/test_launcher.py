@@ -3878,6 +3878,88 @@ def test_single_node_launch_config_keeps_local_defaults() -> None:
     assert cfg.aggregator.is_owner(node_rank=0)
 
 
+def _port_is_free(port: int) -> bool:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        try:
+            sock.bind(("127.0.0.1", port))
+        except OSError:
+            return False
+    return True
+
+
+def test_single_node_launch_without_master_port_picks_a_free_port() -> None:
+    args = argparse.Namespace(
+        nnodes=1,
+        nproc_per_node=1,
+        node_rank=0,
+        master_addr="127.0.0.1",
+        master_port=None,
+        aggregator_host=None,
+        aggregator_bind_host=None,
+        aggregator_port=29765,
+    )
+
+    cfg = DistributedLaunchConfig.from_args(args)
+    port = cfg.torchrun.master_port
+
+    assert port != 29500
+    assert _port_is_free(port)
+
+
+def test_single_node_launch_uses_explicit_master_port(monkeypatch) -> None:
+    monkeypatch.setattr(
+        "traceml_ai.launcher.launch_config.torch_available", lambda: True
+    )
+    args = argparse.Namespace(
+        nnodes=1,
+        nproc_per_node=1,
+        node_rank=0,
+        master_addr="127.0.0.1",
+        master_port=29511,
+        aggregator_host=None,
+        aggregator_bind_host=None,
+        aggregator_port=29765,
+    )
+
+    cfg = DistributedLaunchConfig.from_args(args)
+    cmd = cfg.torchrun.to_command()
+
+    assert cfg.torchrun.master_port == 29511
+    assert "--master_port=29511" in cmd
+
+
+def test_multi_node_launch_without_master_port_keeps_29500(
+    monkeypatch,
+) -> None:
+    monkeypatch.setattr(
+        "traceml_ai.launcher.launch_config.torch_available", lambda: True
+    )
+    args = argparse.Namespace(
+        nnodes=2,
+        nproc_per_node=1,
+        node_rank=0,
+        master_addr="10.0.0.10",
+        master_port=None,
+        aggregator_host=None,
+        aggregator_bind_host=None,
+        aggregator_port=29765,
+        run_name="multi_node_run",
+        session_id="multi_node_run",
+    )
+
+    cfg = DistributedLaunchConfig.from_args(args)
+    cmd = cfg.torchrun.to_command()
+
+    assert cfg.torchrun.master_port == 29500
+    assert "--master_port=29500" in cmd
+
+
+def test_build_parser_leaves_master_port_unset_by_default() -> None:
+    args = build_parser().parse_args(["run", "train.py"])
+
+    assert args.master_port is None
+
+
 def test_run_identity_prefers_run_name() -> None:
     args = argparse.Namespace(run_name="trial_017", session_id="")
 
