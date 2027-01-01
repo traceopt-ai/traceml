@@ -13,7 +13,7 @@ from traceml_ai.samplers.base_sampler import BaseSampler
 
 
 class RuntimeEnvironmentSampler(BaseSampler):
-    """Emit rank-scoped body rows queued by trace_step(), not TCP metadata."""
+    """Emit the body row each rank queues once, not TCP metadata."""
 
     def __init__(self) -> None:
         super().__init__(
