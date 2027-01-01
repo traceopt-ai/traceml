@@ -13,6 +13,9 @@ which carry the full historical notes for versions predating this file.
   (#822).
 
 - `traceml --version` prints the installed version and exits 0, without importing PyTorch.
+- Dashboard: a page that reconnects after a short connection drop now keeps
+  updating. It used to stay frozen until a reload, with “Live” still in the
+  header (#830).
 
 - When all ranks stop reporting, the Trainer process dashboard now shows
   “No recent samples” and keeps the last readings visible.

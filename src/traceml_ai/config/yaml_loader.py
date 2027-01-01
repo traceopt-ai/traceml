@@ -48,6 +48,7 @@ YAML_KEY_SCHEMA: dict[str, tuple[str, type]] = {
     # UI refresh frequency on the aggregator. TCP ingestion remains event-driven.
     "interval": ("TRACEML_INTERVAL", float),
     "enable_logging": ("TRACEML_ENABLE_LOGGING", bool),
+    "collective_timing": ("TRACEML_COLLECTIVE_TIMING", bool),
     "logs_dir": ("TRACEML_LOGS_DIR", str),
     "history_enabled": ("TRACEML_HISTORY_ENABLED", bool),
     "history_retention": ("TRACEML_HISTORY_RETENTION", float),
@@ -64,6 +65,7 @@ BUILT_IN_DEFAULTS: dict[str, Any] = {
     "mode": DEFAULT_UI_MODE,
     "interval": DEFAULT_INTERVAL_SEC,
     "enable_logging": False,
+    "collective_timing": False,
     "logs_dir": "./logs",
     "history_enabled": True,
     "history_retention": DEFAULT_HISTORY_RETENTION_S,

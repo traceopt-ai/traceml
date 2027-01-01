@@ -14,6 +14,7 @@ from queue import Full, Queue
 
 import torch
 
+from traceml_ai.instrumentation import collectives
 from traceml_ai.instrumentation.step_events import (
     TimeEvent,
     TimeScope,
@@ -125,6 +126,7 @@ def timed_region(
     if is_step_region:
         _ACTIVE_STEP_TLS._traceml_active_step_depth = _active_step_depth() + 1
 
+    previous = collectives.enter_region(name)
     try:
         # User code ALWAYS runs
         yield
@@ -133,6 +135,7 @@ def timed_region(
             _ACTIVE_STEP_TLS._traceml_active_step_depth = max(
                 0, _active_step_depth() - 1
             )
+        collectives.restore_region(previous)
         try:
             cpu_end = time.time()
 

@@ -151,3 +151,36 @@ def test_page_deleted_without_a_disconnect_is_dropped(monkeypatch) -> None:
     assert driver._layout_subscribers == {}
     assert driver._timer_clients == set()
     assert driver._staleness_labels == {}
+
+
+def test_page_that_reconnects_keeps_its_updates(monkeypatch) -> None:
+    """A short disconnect must not prune a page that can reconnect."""
+    from nicegui import app, ui
+    from nicegui.client import Client
+    from nicegui.page import page
+
+    if not hasattr(app, "on_delete"):
+        pytest.skip("app.on_delete needs NiceGUI 3.0")
+    monkeypatch.setattr(app, "_disconnect_handlers", [])
+    monkeypatch.setattr(app, "_delete_handlers", [])
+    monkeypatch.setattr(ui, "run", lambda **_kwargs: None)
+    driver = _driver()
+    driver._start_ui_server()
+    with Client(page("/")) as client:
+        driver.subscribe_layout("sys", {}, _fn)
+        label = ui.label()
+        driver.register_staleness_label(label)
+        driver._timer_clients.add(client.id)
+
+        for handler in list(app._disconnect_handlers):
+            handler(client)
+
+        assert driver._layout_subscribers == {"sys": [(client.id, {}, _fn)]}
+        assert driver._timer_clients == {client.id}
+        assert driver._staleness_labels == {client.id: label}
+
+        client.delete()
+
+        assert driver._layout_subscribers == {}
+        assert driver._timer_clients == set()
+        assert driver._staleness_labels == {}
