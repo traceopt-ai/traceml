@@ -109,7 +109,8 @@ environment. See [Running on Slurm](slurm.md) for the existing job template.
 
 On a single node, a run started without `--master-port` picks a free port for
 the torchrun rendezvous, so a second run on the same machine only needs its
-own `--aggregator-port`. Multi-node runs keep `29500` as the default because
+own `--aggregator-port`. In dashboard mode, also give it its own
+`--dashboard-port`. Multi-node runs keep `29500` as the default because
 every node has to use the same port. A `--master-port` you pass is always
 used exactly as given.
 
