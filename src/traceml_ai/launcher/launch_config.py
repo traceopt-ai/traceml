@@ -17,6 +17,7 @@ focused on orchestration and makes multi-node behavior easier to test.
 from __future__ import annotations
 
 import re
+import socket
 import sys
 from dataclasses import dataclass
 from typing import Any, Optional
@@ -24,6 +25,7 @@ from typing import Any, Optional
 from traceml_ai.utils.torch_support import torch_available
 
 _RUN_NAME_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
+DEFAULT_MASTER_PORT = 29500
 
 TORCH_LAUNCHER_REQUIRED = (
     "Multi-process launches require torch (torch.distributed.run). "
@@ -61,6 +63,13 @@ def _port(value: Any, name: str) -> int:
     return parsed
 
 
+def _pick_free_port() -> int:
+    """Return an unused local TCP port for single-node torchrun rendezvous."""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("", 0))
+        return int(sock.getsockname()[1])
+
+
 @dataclass(frozen=True)
 class TorchrunLaunchConfig:
     """Distributed launch arguments passed to ``torchrun``."""
@@ -69,7 +78,7 @@ class TorchrunLaunchConfig:
     nproc_per_node: int = 1
     node_rank: int = 0
     master_addr: str = "127.0.0.1"
-    master_port: int = 29500
+    master_port: int = DEFAULT_MASTER_PORT
 
     @classmethod
     def from_args(cls, args: Any) -> "TorchrunLaunchConfig":
@@ -90,10 +99,14 @@ class TorchrunLaunchConfig:
         if not master_addr:
             raise ValueError("--master-addr cannot be empty")
 
-        master_port = _port(
-            getattr(args, "master_port", 29500),
-            "--master-port",
-        )
+        raw_master_port = getattr(args, "master_port", None)
+        if raw_master_port is None:
+            # Multi-node runs must share the same rendezvous port across nodes.
+            master_port = (
+                DEFAULT_MASTER_PORT if nnodes > 1 else _pick_free_port()
+            )
+        else:
+            master_port = _port(raw_master_port, "--master-port")
 
         return cls(
             nnodes=nnodes,
