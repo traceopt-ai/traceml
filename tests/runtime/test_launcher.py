@@ -2333,7 +2333,7 @@ def test_disabled_launch_via_env_runs_script_directly_and_names_env_var(
 
 
 def test_disabled_launch_via_env_true_runs_script_directly(
-    monkeypatch, tmp_path
+    monkeypatch, tmp_path, capsys
 ) -> None:
     script = tmp_path / "train.py"
     script.write_text("print('native')\n", encoding="utf-8")
@@ -2398,6 +2398,10 @@ def test_disabled_launch_via_env_true_runs_script_directly(
     assert observed["train_cmd"][0] == sys.executable
     assert observed["train_cmd"][-3:] == [str(script), "--epochs", "1"]
     assert observed["env"]["TRACEML_DISABLED"] == "1"
+    assert capsys.readouterr().out.splitlines() == [
+        "[TraceML] TraceML is disabled via TRACEML_DISABLED=true. "
+        "Running natively."
+    ]
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX signal semantics")

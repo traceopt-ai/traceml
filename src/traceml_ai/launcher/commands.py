@@ -518,7 +518,7 @@ def _launch_disabled_process(
     disabled_via = (
         "--disable-traceml"
         if bool(getattr(args, "disable_traceml", False))
-        else "TRACEML_DISABLED=1"
+        else f"TRACEML_DISABLED={os.environ['TRACEML_DISABLED'].strip()}"
     )
     print(
         f"[TraceML] TraceML is disabled via {disabled_via}. "
