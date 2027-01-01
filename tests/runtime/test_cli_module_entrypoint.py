@@ -118,3 +118,47 @@ def test_closed_stdout_pipe_stops_quietly(command, tmp_path):
     assert "Traceback" not in stderr
     assert "Broken pipe" not in stderr
     assert returncode == -signal.SIGPIPE
+
+
+def test_version_prints_the_installed_version():
+    result = _run_module("--version")
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == f"traceml {traceml_ai.__version__}"
+
+
+def test_version_needs_no_pytorch(tmp_path: Path):
+    # Every other command needs PyTorch, but asking which version is installed must not.
+    (tmp_path / "sitecustomize.py").write_text(
+        "import sys\n"
+        "\n"
+        "class BlockTorch:\n"
+        "    def find_spec(self, name, path=None, target=None):\n"
+        "        if name == 'torch' or name.startswith('torch.'):\n"
+        "            raise ImportError('torch is blocked for this test')\n"
+        "        return None\n"
+        "\n"
+        "sys.meta_path.insert(0, BlockTorch())\n",
+        encoding="utf-8",
+    )
+    env = dict(os.environ)
+    env["PYTHONPATH"] = os.pathsep.join([str(tmp_path), _SRC_ROOT])
+    result = subprocess.run(
+        [sys.executable, "-m", "traceml_ai.launcher.cli", "--version"],
+        capture_output=True,
+        text=True,
+        timeout=120,
+        env=env,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == f"traceml {traceml_ai.__version__}"
+    # The blocker is in place: PyTorch really is unavailable to that process.
+    blocked = subprocess.run(
+        [sys.executable, "-c", "import torch"],
+        capture_output=True,
+        text=True,
+        timeout=120,
+        env=env,
+    )
+    assert blocked.returncode != 0

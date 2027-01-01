@@ -18,6 +18,7 @@ from unittest.mock import Mock
 
 import pytest
 
+import traceml_ai
 import traceml_ai.launcher.commands as launcher_commands
 from traceml_ai.launcher.cli import build_parser
 from traceml_ai.launcher.commands import (
@@ -716,6 +717,27 @@ def test_build_parser_preserves_launch_commands() -> None:
     # effective mode default is selected from the launch topology.
     default_args = parser.parse_args(["watch", "train.py"])
     assert default_args.mode is None
+
+
+def test_build_parser_prints_the_version(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    with pytest.raises(SystemExit) as exit_info:
+        build_parser().parse_args(["--version"])
+
+    assert exit_info.value.code == 0
+    assert (
+        capsys.readouterr().out.strip() == f"traceml {traceml_ai.__version__}"
+    )
+
+
+def test_build_parser_help_lists_the_version_option(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    with pytest.raises(SystemExit):
+        build_parser().parse_args(["--help"])
+
+    assert "--version" in capsys.readouterr().out
 
 
 def test_build_parser_accepts_disable_traceml_aliases() -> None:
