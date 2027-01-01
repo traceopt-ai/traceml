@@ -37,6 +37,7 @@ from traceml_ai.telemetry.retention import (
     DurationValue,
     parse_history_retention,
 )
+from traceml_ai.utils.env import traceml_disabled
 
 TrainLoop = Callable[[Dict[str, Any]], Any]
 
@@ -358,7 +359,7 @@ class TraceMLTorchTrainer:
         """Run Ray Train with TraceML telemetry enabled."""
         ray, TorchTrainer = _require_ray()
 
-        if os.environ.get("TRACEML_DISABLED") == "1":
+        if traceml_disabled():
             trainer = TorchTrainer(
                 self._train_loop_per_worker,
                 train_loop_config=dict(self._train_loop_config),

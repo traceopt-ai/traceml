@@ -90,6 +90,22 @@ def test_init_disabled_via_env(initialization, monkeypatch):
     assert started == []
 
 
+def test_init_disabled_via_env_true(initialization, monkeypatch):
+    import traceml_ai.runtime.lifecycle as lifecycle
+
+    monkeypatch.setenv("TRACEML_DISABLED", "true")
+    started = []
+    monkeypatch.setattr(lifecycle, "get_active_runtime_handle", lambda: None)
+    monkeypatch.setattr(
+        lifecycle, "start_runtime", lambda *a, **k: started.append(1)
+    )
+
+    cfg = initialization.init()
+
+    assert cfg.disabled is True
+    assert started == []
+
+
 def test_direct_runtime_settings_default_to_summary(
     initialization, monkeypatch, tmp_path
 ):

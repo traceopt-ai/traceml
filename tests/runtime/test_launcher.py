@@ -2332,6 +2332,74 @@ def test_disabled_launch_via_env_runs_script_directly_and_names_env_var(
     )
 
 
+def test_disabled_launch_via_env_true_runs_script_directly(
+    monkeypatch, tmp_path
+) -> None:
+    script = tmp_path / "train.py"
+    script.write_text("print('native')\n", encoding="utf-8")
+    (tmp_path / "traceml.yaml").write_text("mode: [\n", encoding="utf-8")
+    args = build_parser().parse_args(
+        [
+            "run",
+            str(script),
+            "--mode",
+            "summary",
+            "--no-history",
+            "--logs-dir",
+            str(tmp_path / "logs"),
+            "--args",
+            "--epochs",
+            "1",
+        ]
+    )
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("TRACEML_DISABLED", "true")
+    observed = {}
+
+    class _Proc:
+        pid = 12345
+        returncode = 0
+
+        def wait(self):
+            return self.returncode
+
+    def _start_training_process(train_cmd, env, cwd, *, capture_output=False):
+        observed["train_cmd"] = train_cmd
+        observed["env"] = env
+        return _Proc()
+
+    def _record_shutdown_handler(get_procs, manifest_path=None):
+        pass
+
+    def _forbidden(*args, **kwargs):
+        raise AssertionError("TraceML setup must not run when disabled")
+
+    monkeypatch.setattr(
+        launcher_commands,
+        "start_training_process",
+        _start_training_process,
+    )
+    monkeypatch.setattr(
+        launcher_commands,
+        "install_shutdown_handlers",
+        _record_shutdown_handler,
+    )
+    monkeypatch.setattr(
+        launcher_commands, "start_aggregator_process", _forbidden
+    )
+    monkeypatch.setattr(launcher_commands, "write_code_manifest", _forbidden)
+    monkeypatch.setattr(launcher_commands, "write_run_manifest", _forbidden)
+    monkeypatch.setattr(launcher_commands, "update_run_manifest", _forbidden)
+
+    with pytest.raises(SystemExit) as exc:
+        launcher_commands.launch_process(str(script), args)
+
+    assert exc.value.code == 0
+    assert observed["train_cmd"][0] == sys.executable
+    assert observed["train_cmd"][-3:] == [str(script), "--epochs", "1"]
+    assert observed["env"]["TRACEML_DISABLED"] == "1"
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX signal semantics")
 def test_training_outcome_only_classifies_direct_negative_signals() -> None:
     signaled = TrainingOutcome(-signal.SIGSEGV)

@@ -1,4 +1,3 @@
-import os
 import sys
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
@@ -21,6 +20,7 @@ from traceml_ai.runtime.state import (
     get_trace_session_state,
     mark_trace_step_flushed,
 )
+from traceml_ai.utils.env import traceml_disabled
 from traceml_ai.utils.step_memory import StepMemoryTracker
 from traceml_ai.utils.timing import timed_region
 
@@ -108,7 +108,7 @@ _AUTO_MESSAGE_PRINTED = False
 
 def _traceml_disabled() -> bool:
     """Read the TraceML kill switch dynamically."""
-    return os.environ.get("TRACEML_DISABLED") == "1"
+    return traceml_disabled()
 
 
 def init():
