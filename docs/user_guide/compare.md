@@ -57,6 +57,10 @@ Start with **Verdict** and **Why**, then inspect the measurements behind them.
 The report shows A, B, and **Delta = B − A**. For Step Time, a positive delta
 means the candidate is slower; a negative delta means it is faster.
 
+When both runs report `NO GPU` for Step Memory, TraceML uses Step Time alone
+for the verdict. If only one run has GPU memory measurements or either run
+lacks Step Time, the verdict stays `INCONCLUSIVE`.
+
 | Evidence | What it helps you understand |
 | --- | --- |
 | Step Time | Whether the average measured step became slower or faster. |
