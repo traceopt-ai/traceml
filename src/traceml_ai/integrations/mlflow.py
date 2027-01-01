@@ -86,20 +86,33 @@ def _skip_failed_summary(exc: Exception) -> None:
     _warn(f"{text} Skipping the diagnosis report.")
 
 
-def _history_disabled() -> bool:
-    """Return whether this session keeps no local history.
+def _history_off_message() -> Optional[str]:
+    """The line to print when this session keeps no local history, else None.
 
     Uses the same session context ``final_summary()`` checks, so the helper
-    can skip before requesting a summary that would only fail. A missing
-    session context is not decided here: it falls through to run
-    resolution, and the failed summary request reports it when a run
-    exists.
+    can skip before requesting a summary that would only fail. The context's
+    ``mode`` says what turned history off: telemetry mode keeps none by
+    design, while any other mode means the user turned it off for this run
+    with ``--no-history`` or ``history_enabled: false``. A missing session
+    context is not decided here: it falls through to run resolution, and the
+    failed summary request reports it when a run exists.
     """
     try:
         context = resolve_session_context_from_env()
     except RuntimeError:
-        return False
-    return not context.history_enabled
+        return None
+    if context.history_enabled:
+        return None
+    if str(getattr(context, "mode", "")).strip().lower() == "telemetry":
+        return (
+            "the diagnosis report needs local history; telemetry mode "
+            "keeps none."
+        )
+    return (
+        "the diagnosis report needs local history, and this run keeps none: "
+        "drop --no-history (or set history_enabled: true in traceml.yaml) "
+        "to keep it."
+    )
 
 
 def _resolve_client(
@@ -245,13 +258,14 @@ def log_training_report(
         ``True`` when every write that had something to write succeeded.
         A summary with no comparison values (no diagnosis and no Step Time
         averages) gets the card only, and the result is still ``True``.
-        ``False`` on non-primary ranks, in telemetry mode, without
+        ``False`` on non-primary ranks, in telemetry mode, with
+        ``--no-history`` or ``history_enabled: false``, without
         ``mlflow``, without a reachable store, without a writable run, when
         the summary request fails, when the card cannot be rendered, or
         when either write failed.
 
         The helper publishes on global rank 0 only, also for a payload
-        passed with ``final_summary=``. The telemetry-mode check runs only
+        passed with ``final_summary=``. The local-history check runs only
         when the helper fetches the summary itself. That request is made
         once the run has been read; it fails when no TraceML session
         context is available, the aggregator reports an error, or the
@@ -260,11 +274,9 @@ def log_training_report(
     if not is_primary_rank():
         return False
     if final_summary is None:
-        if _history_disabled():
-            _warn(
-                "the diagnosis report needs local history; telemetry mode "
-                "keeps none."
-            )
+        message = _history_off_message()
+        if message is not None:
+            _warn(message)
             return False
 
     try:
