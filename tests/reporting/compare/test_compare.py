@@ -761,6 +761,70 @@ def test_compare_partial_step_time_stays_unclear() -> None:
     assert any("partial" in item["summary"].lower() for item in top_changes)
 
 
+def _step_memory_section_without_a_gpu() -> dict:
+    """What a run on a machine without a GPU writes: a diagnosis and no peak to compare."""
+    return {
+        "diagnosis": {
+            "status": "NO GPU",
+            "reason": "No CUDA device was found.",
+            "action": "Compare step time only.",
+        },
+        "global": {"median": {}, "worst": {}},
+    }
+
+
+def test_compare_two_runs_without_a_gpu_judge_step_time_alone() -> None:
+    lhs = _payload_with_sections(
+        step_time=_step_time_section(status="BALANCED", total_step_ms=300.0),
+        step_memory=_step_memory_section_without_a_gpu(),
+    )
+    rhs = _payload_with_sections(
+        step_time=_step_time_section(status="BALANCED", total_step_ms=950.0),
+        step_memory=_step_memory_section_without_a_gpu(),
+    )
+
+    verdict = _build_compare(lhs, rhs)["verdict"]
+
+    assert verdict["comparability"]["overall"]["state"] == "comparable"
+    assert verdict["comparability"]["step_memory"]["state"] == "missing_both"
+    assert verdict["outcome"] == "regression"
+    assert verdict["severity"] == "warning"
+    assert verdict["why"] == "CPU Step Time increased by 216.7%."
+
+
+def test_compare_one_run_with_a_gpu_keeps_the_verdict_unclear() -> None:
+    lhs = _payload_with_sections(
+        step_time=_step_time_section(status="BALANCED", total_step_ms=300.0),
+        step_memory=_step_memory_section_without_a_gpu(),
+    )
+    rhs = _payload_with_sections(
+        step_time=_step_time_section(status="BALANCED", total_step_ms=950.0),
+        step_memory=_step_memory_section(),
+    )
+
+    verdict = _build_compare(lhs, rhs)["verdict"]
+
+    assert verdict["comparability"]["step_time"]["state"] == "comparable"
+    assert verdict["comparability"]["overall"]["state"] == "partial"
+    assert verdict["outcome"] == "unclear"
+
+
+def test_compare_without_a_gpu_and_without_step_time_stays_unclear() -> None:
+    lhs = _payload_with_sections(
+        include_step_time=False,
+        step_memory=_step_memory_section_without_a_gpu(),
+    )
+    rhs = _payload_with_sections(
+        step_time=_step_time_section(status="BALANCED", total_step_ms=950.0),
+        step_memory=_step_memory_section_without_a_gpu(),
+    )
+
+    verdict = _build_compare(lhs, rhs)["verdict"]
+
+    assert verdict["comparability"]["overall"]["state"] == "insufficient"
+    assert verdict["outcome"] == "unclear"
+
+
 def test_compare_fully_comparable_stable_runs_can_still_be_equivalent() -> (
     None
 ):
