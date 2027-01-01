@@ -86,6 +86,7 @@ class TraceMLRuntime:
         # queue past its high-water mark needs only the queue samplers.
         self._full_tick_requested = threading.Event()
         self._step_drain_requested = threading.Event()
+        self._pending_poll: Optional[Callable[[], None]] = None
         # Numbers loop ticks and records the last one that published and the
         # last one that raised, so a flush can wait for a tick that began
         # after its request and learn how it ended.
@@ -256,8 +257,15 @@ class TraceMLRuntime:
                     self._last_failed_tick = tick_id
                 self._tick_cond.notify_all()
 
-    def _request_step_drain(self) -> None:
+    def _request_step_drain(
+        self, poll: Optional[Callable[[], None]] = None
+    ) -> None:
         """Wake the loop to drain the step queues; called by training."""
+        if poll is not None:
+            if self._pending_poll is None:
+                self._pending_poll = poll
+                self._wake_event.set()
+            return
         if not self._step_drain_requested.is_set():
             self._step_drain_requested.set()
             self._wake_event.set()
@@ -281,6 +289,11 @@ class TraceMLRuntime:
             self._wake_event.clear()
             if self._stop_event.is_set() or self._full_tick_requested.is_set():
                 break
+            # Reclaim completed NCCL outputs without forcing full step
+            # aggregation and publication on the sampler thread.
+            if self._pending_poll is not None:
+                poll, self._pending_poll = self._pending_poll, None
+                _safe(self._logger, "collective poll failed", poll)
             if not self._step_drain_requested.is_set():
                 # Every wake carries a reason. None is left when the last
                 # full tick already served it, so keep the interval.
@@ -297,6 +310,7 @@ class TraceMLRuntime:
         self._wake_event.clear()
         self._full_tick_requested.clear()
         self._step_drain_requested.clear()
+        self._pending_poll = None
 
     def _sampler_loop(self) -> None:
         """Sampler loop (all ranks)."""

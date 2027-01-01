@@ -3,21 +3,19 @@
 
 """Step capture, event contracts, and the training-to-sampler handoff.
 
-Measurement utilities submit timing events and the final memory snapshot to one
-active capture. A successful step publishes that capture through the existing
-timing and memory queues; an aborted step publishes nothing. Samplers continue
-to drain the queues independently, and only the timing sampler resolves CUDA
-events.
+Step Time, Step Memory and Step Communication share one capture. A completed
+step publishes to independent queues. An aborted step publishes nothing.
 """
 
 from __future__ import annotations
 
 import os
 import sys
+import time
 from dataclasses import dataclass, field
 from enum import Enum
 from queue import Empty, Full, Queue
-from typing import Optional, TypeVar
+from typing import TYPE_CHECKING, Optional, TypeVar
 
 import torch
 
@@ -26,6 +24,9 @@ from traceml_ai.runtime.state import (
     should_record_trace_events,
 )
 from traceml_ai.utils.cuda_event_pool import return_cuda_event
+
+if TYPE_CHECKING:
+    from traceml_ai.instrumentation.collectives import StepCommunicationBatch
 
 
 class TimeScope(str, Enum):
@@ -116,6 +117,7 @@ class StepCapture:
 
     timing_events: list[TimeEvent] = field(default_factory=list)
     memory_event: Optional[StepMemoryEvent] = None
+    communication: StepCommunicationBatch | None = None
     _closed: bool = field(default=False, init=False, repr=False)
 
     def record_timing(self, event: TimeEvent) -> None:
@@ -134,6 +136,7 @@ class StepCapture:
             return False
         self._closed = True
 
+        communication, self.communication = self.communication, None
         memory_event = self.memory_event
         timing_events = self.timing_events
         self.memory_event = None
@@ -149,6 +152,14 @@ class StepCapture:
             publish_step_time_batch(
                 StepTimeBatch(step=step, events=timing_events)
             )
+
+        if communication is not None and communication.step == step:
+            communication.timestamp_unix_ns = (
+                round(max(event.cpu_end for event in timing_events) * 1e9)
+                if timing_events
+                else time.time_ns()
+            )
+            publish_step_communication_batch(communication)
         return True
 
     def _abort(self) -> bool:
@@ -161,8 +172,21 @@ class StepCapture:
         # these references lets PyTorch retire them safely after an uncommon
         # failed step without synchronizing training.
         self.timing_events = []
+        self.communication = None
         self.memory_event = None
         return True
+
+
+_launches_since_poll = 0
+
+
+def _request_collective_poll(batch: StepCommunicationBatch) -> None:
+    """Amortize wakeups by counting new launches, never old unfinished work."""
+    global _launches_since_poll
+    _launches_since_poll += len(batch.launches)
+    if _launches_since_poll >= 16 or batch.dropped:
+        _launches_since_poll = 0
+        request_step_queue_drain(batch.poll_pending)
 
 
 _STEP_QUEUE_MAXSIZE = 2048
@@ -172,6 +196,9 @@ _STEP_QUEUE_MAXSIZE = 2048
 _STEP_QUEUE_HIGH_WATER = _STEP_QUEUE_MAXSIZE // 2
 _STEP_TIME_QUEUE: Queue[StepTimeBatch] = Queue(maxsize=_STEP_QUEUE_MAXSIZE)
 _STEP_MEMORY_QUEUE: Queue[StepMemoryEvent] = Queue(maxsize=_STEP_QUEUE_MAXSIZE)
+_STEP_COMMUNICATION_QUEUE: Queue[StepCommunicationBatch] = Queue(
+    maxsize=_STEP_QUEUE_MAXSIZE
+)
 _ACTIVE_STEP_CAPTURE = StepCapture()
 _T = TypeVar("_T")
 
@@ -284,3 +311,20 @@ def publish_step_memory_event(event: StepMemoryEvent) -> None:
 def drain_step_memory_events() -> list[StepMemoryEvent]:
     """Take available memory snapshots, including after recording stops."""
     return _drain_queue(_STEP_MEMORY_QUEUE)
+
+
+def publish_step_communication_batch(batch: StepCommunicationBatch) -> None:
+    """Publish without waiting for NCCL or space in the queue."""
+    try:
+        _STEP_COMMUNICATION_QUEUE.put_nowait(batch)
+    except Full:
+        print(
+            f"[TraceML:StepCommunication] Queue full, dropping step {batch.step}",
+            file=sys.stderr,
+        )
+    _request_drain_past_high_water(_STEP_COMMUNICATION_QUEUE)
+    _request_collective_poll(batch)
+
+
+def drain_step_communication_batches() -> list[StepCommunicationBatch]:
+    return _drain_queue(_STEP_COMMUNICATION_QUEUE)

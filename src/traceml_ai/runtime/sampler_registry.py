@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
 from typing import Callable, Iterable, Optional
 
@@ -32,6 +33,14 @@ def _step_memory_sampler() -> BaseSampler:
     from traceml_ai.samplers.step_memory_sampler import StepMemorySampler
 
     return StepMemorySampler()
+
+
+def _step_communication_sampler() -> BaseSampler:
+    from traceml_ai.samplers.step_communication_sampler import (
+        StepCommunicationSampler,
+    )
+
+    return StepCommunicationSampler()
 
 
 @dataclass(frozen=True)
@@ -109,6 +118,12 @@ DEFAULT_SAMPLER_REGISTRY: Registry[SamplerSpec] = Registry(
             profiles=("run",),
             drain_on_recording_stop=True,
         ),
+        _spec(
+            "step_communication",
+            _step_communication_sampler,
+            profiles=("run",),
+            drain_on_recording_stop=True,
+        ),
     ]
 )
 
@@ -127,7 +142,11 @@ def select_sampler_specs(
     return tuple(
         spec
         for spec in registry.all()
-        if spec.enabled_for(
+        if (
+            spec.key != "step_communication"
+            or os.environ.get("TRACEML_COLLECTIVE_TIMING") == "1"
+        )
+        and spec.enabled_for(
             profile=normalized_profile,
             mode=normalized_mode,
             local_rank=int(local_rank),

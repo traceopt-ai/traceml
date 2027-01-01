@@ -105,6 +105,13 @@ def _add_launch_args(
         ),
     )
     parser.add_argument(
+        "--collective-timing",
+        action="store_const",
+        const=True,
+        default=None,
+        help="Sample NCCL collective work for each traced step. Default: off.",
+    )
+    parser.add_argument(
         "--enable-logging",
         action="store_const",
         const=True,

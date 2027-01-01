@@ -226,6 +226,33 @@ streams are pipes, so `isatty()` is false. TraceML does not replace Python's
 See [Training Crashes](training-crashes.md) for artifact paths and failure
 behavior.
 
+### NCCL collective timing
+
+Collection is off by default. Use `traceml run --collective-timing train.py`,
+set `TRACEML_COLLECTIVE_TIMING=1` in the training environment, or set
+`collective_timing: true` in the launcher's `traceml.yaml`. Training code
+and the trace step API stay unchanged.
+
+For each traced step the Step Communication sampler emits a
+`StepCommunicationTable` row per rank. With [raw logging](#raw-sampler-logs)
+enabled, look under `data/StepCommunicationSampler/StepCommunicationTable.msgpack`.
+The row may arrive after Step Time. Match by rank and step.
+
+- `collective_count` counts observed collective calls.
+- `untimed_count` counts calls without a usable duration.
+- `communication_work_ms` sums the durations or is null if any are missing.
+  Calls may overlap compute or each other, so this sum can exceed step time.
+
+The collector observes supported eager c10d operations. It enables NCCL
+timing for the process group's lifetime. The sampler polls completed Work
+without waiting on the training thread. For synchronous calls returning no
+Work, CUDA events on the caller stream can include launch gaps and waits.
+Up to 256 outstanding timings per process can retain output tensors.
+Large workloads, especially FSDP with gradient accumulation, can exceed
+this limit within a single step. Further calls count as untimed until
+capacity becomes available. Missing hooks can leave a rank without samples.
+CUDA graph replay and direct NCCL calls are outside this scope.
+
 ### Raw sampler logs
 
 `--enable-logging` enables best-effort raw logs from the sampler writers in

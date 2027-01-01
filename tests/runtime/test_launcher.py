@@ -964,6 +964,21 @@ def _aggregator_env(
     return observed
 
 
+@pytest.mark.parametrize(
+    "flags, parent, expected",
+    [([], None, "0"), ([], "1", "1"), (["--collective-timing"], "0", "1")],
+)
+def test_collective_timing_launch_env(
+    monkeypatch, tmp_path, flags, parent, expected
+):
+    key = "TRACEML_COLLECTIVE_TIMING"
+    if parent is None:
+        monkeypatch.delenv(key, raising=False)
+    else:
+        monkeypatch.setenv(key, parent)
+    assert _aggregator_env(monkeypatch, tmp_path, *flags)[key] == expected
+
+
 def test_run_passes_exporter_flags_to_the_aggregator_env(
     monkeypatch, tmp_path
 ) -> None:

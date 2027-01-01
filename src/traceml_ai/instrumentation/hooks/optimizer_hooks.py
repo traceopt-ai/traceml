@@ -7,6 +7,7 @@ from torch.optim.optimizer import (
     register_optimizer_step_pre_hook,
 )
 
+from traceml_ai.instrumentation import collectives
 from traceml_ai.instrumentation.step_events import TimeEvent, TimeScope
 from traceml_ai.runtime.arming import is_tracing_armed
 from traceml_ai.runtime.state import should_record_trace_events
@@ -111,6 +112,7 @@ def install_optimizer_time_hooks() -> None:
             gpu_start,
             gpu_end,
             device,
+            collectives.enter_region("_traceml_internal:optimizer_step"),
         )
 
     def post_hook(optimizer, args, kwargs):
@@ -118,7 +120,8 @@ def install_optimizer_time_hooks() -> None:
         if rec is None or not _should_time_optimizer_step():
             return
 
-        cpu_start, gpu_start, gpu_end, device = rec
+        cpu_start, gpu_start, gpu_end, device, previous = rec
+        collectives.restore_region(previous)
         cpu_end = time.time()
 
         try:
