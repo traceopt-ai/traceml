@@ -133,8 +133,6 @@ def test_page_deleted_without_a_disconnect_is_dropped(monkeypatch) -> None:
     from nicegui.client import Client
     from nicegui.page import page
 
-    if not hasattr(app, "on_delete"):
-        pytest.skip("app.on_delete needs NiceGUI 3.0")
     monkeypatch.setattr(app, "_disconnect_handlers", [])
     monkeypatch.setattr(app, "_delete_handlers", [])
     monkeypatch.setattr(ui, "run", lambda **_kwargs: None)
@@ -159,8 +157,6 @@ def test_page_that_reconnects_keeps_its_updates(monkeypatch) -> None:
     from nicegui.client import Client
     from nicegui.page import page
 
-    if not hasattr(app, "on_delete"):
-        pytest.skip("app.on_delete needs NiceGUI 3.0")
     monkeypatch.setattr(app, "_disconnect_handlers", [])
     monkeypatch.setattr(app, "_delete_handlers", [])
     monkeypatch.setattr(ui, "run", lambda **_kwargs: None)

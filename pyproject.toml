@@ -63,9 +63,9 @@ Issues = "https://github.com/traceopt-ai/traceml/issues"
 [project.optional-dependencies]
 
 dashboard = [
-    # The dashboard calls ui.context, added in NiceGUI 1.4.23. Older
-    # releases import successfully but fail when the dashboard starts.
-    "nicegui>=1.4.23",
+    # The dashboard uses ui.html(sanitize=...) and app.on_delete,
+    # both available starting with NiceGUI 3.0.0.
+    "nicegui>=3.0.0",
 ]
 
 torch = [

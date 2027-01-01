@@ -494,17 +494,10 @@ class NiceGUIDisplayDriver(BaseDisplayDriver):
             # Fires when our ASGI lifespan starts (just before the socket is
             # bound); gates the readiness probe in start().
             app.on_startup(self._lifespan_started.set)
-            # A page that never opens its socket is deleted without a
-            # disconnect. The hook needs NiceGUI 3.0.
-            # Since NiceGUI 3.0, on_disconnect also runs when a live
-            # connection drops briefly, while the page is kept for a
-            # reconnect. Prune on delete so a page that reconnects keeps
-            # its subscribers and timer; keep on_disconnect only as the
-            # fallback for older NiceGUI.
-            if hasattr(app, "on_delete"):
-                app.on_delete(self._handle_disconnect)
-            else:
-                app.on_disconnect(self._handle_disconnect)
+            # Prune subscribers and timers only on page deletion. A page may
+            # reconnect after a short disconnect or be deleted without ever
+            # opening its socket.
+            app.on_delete(self._handle_disconnect)
             # Unset keeps NiceGUI's default bind. Containers set
             # TRACEML_DASHBOARD_HOST=0.0.0.0 so a published port reaches it.
             ui.run(
