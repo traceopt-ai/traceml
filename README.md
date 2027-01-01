@@ -7,7 +7,8 @@
 **Works automatically with:**
 [Hugging Face Trainer](https://traceopt-ai.github.io/traceml/user_guide/integrations/huggingface/) ·
 [PyTorch Lightning](https://traceopt-ai.github.io/traceml/user_guide/integrations/lightning/) ·
-[RF-DETR](https://traceopt-ai.github.io/traceml/user_guide/integrations/rfdetr/)
+[RF-DETR](https://traceopt-ai.github.io/traceml/user_guide/integrations/rfdetr/) ·
+[MONAI SupervisedTrainer](https://traceopt-ai.github.io/traceml/user_guide/integrations/monai/)
 
 **Reports into:**
 [Weights & Biases](https://traceopt-ai.github.io/traceml/user_guide/integrations/wandb/) ·
@@ -135,6 +136,7 @@ For these standard trainer APIs, `traceml run` needs no changes to your script:
 | [Hugging Face Trainer](https://traceopt-ai.github.io/traceml/user_guide/integrations/huggingface/) | `trainer.train()` |
 | [PyTorch Lightning](https://traceopt-ai.github.io/traceml/user_guide/integrations/lightning/) | `trainer.fit(...)` |
 | [RF-DETR](https://traceopt-ai.github.io/traceml/user_guide/integrations/rfdetr/) | `model.train(...)` |
+| [MONAI SupervisedTrainer](https://traceopt-ai.github.io/traceml/user_guide/integrations/monai/) | `trainer.run()` |
 
 ### Custom loops and other frameworks
 
@@ -146,7 +148,6 @@ Use the following setup for custom loops and other frameworks:
 | Hugging Face Accelerate | [Explicit step instrumentation](https://traceopt-ai.github.io/traceml/user_guide/integrations/accelerate/) |
 | Ray Train and Ray Data | [TraceML Trainer/config wrappers](https://traceopt-ai.github.io/traceml/user_guide/integrations/ray/) |
 | DeepSpeed | [Explicit step instrumentation](https://traceopt-ai.github.io/traceml/user_guide/integrations/deepspeed/) |
-| MONAI | [TraceML handler setup](https://traceopt-ai.github.io/traceml/user_guide/integrations/monai/) |
 
 <details>
 <summary><strong>Plain PyTorch example</strong></summary>

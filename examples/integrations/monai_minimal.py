@@ -1,4 +1,4 @@
-"""Train a small UNet on synthetic volumes with MONAI and TraceML."""
+"""Run with ``traceml run examples/integrations/monai_minimal.py``."""
 
 from __future__ import annotations
 
@@ -50,13 +50,6 @@ def main() -> None:
     from monai.engines import SupervisedTrainer
     from monai.networks.nets import UNet
 
-    from traceml_ai.integrations import monai as traceml_monai
-
-    # The only TraceML init in the process. It arms H2D timing and leaves
-    # the torch DataLoader patch off, because the engine's own fetch events
-    # are what Input Wait is measured from here.
-    traceml_monai.init()
-
     torch.manual_seed(SEED)
     device = torch.device(args.device)
 
@@ -93,7 +86,6 @@ def main() -> None:
         optimizer=optimizer,
         loss_function=torch.nn.BCEWithLogitsLoss(),
         accumulation_steps=args.accumulation_steps,
-        train_handlers=[traceml_monai.TraceMLHandler()],
     )
 
     # Count the real updates, so the line below can be compared with the step

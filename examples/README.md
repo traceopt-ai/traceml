@@ -54,7 +54,7 @@ instrumentation.
 | [Accelerate](integrations/accelerate_minimal.py) | Accelerator loop with `trace_step` | CPU / CUDA; no model download |
 | [Lightning](integrations/lightning_minimal.py) | Standard Trainer script with no TraceML code | CPU / CUDA; no dataset download |
 | [Lightning loader comparison](integrations/lightning_dataloading_bottleneck.py) | Compare DataLoader profiles on ResNet-18 and 320px Imagenette | CUDA; 326 MB download; CPU `--smoke`; companion Colab notebook |
-| [MONAI](integrations/monai_minimal.py) | `SupervisedTrainer` with `TraceMLHandler` | CPU / CUDA; synthetic volumes, no download; [guide](../docs/user_guide/integrations/monai.md) |
+| [MONAI](integrations/monai_minimal.py) | Standard `SupervisedTrainer` script with no TraceML imports | CPU / CUDA; synthetic volumes, no download; [guide](../docs/user_guide/integrations/monai.md) |
 | [MONAI pipeline comparison](integrations/monai_dataloading_bottleneck.py) | Compare loading, caching and compute settings on a 3D UNet | CUDA; 1.6 GB spleen dataset (CC BY-SA 4.0), `nibabel`; CPU `--smoke`; companion Colab notebook |
 | [RF-DETR](integrations/rfdetr_minimal.py) | Try Nano training with generated sample data or your own COCO export | CPU / CUDA; `rfdetr[train]==1.10.1`, `--demo` needs no dataset download; pretrained weights download; [guide](../docs/user_guide/integrations/rfdetr.md) |
 | [DeepSpeed](integrations/deepspeed_minimal.py) | Engine loop with `trace_step` | CUDA; requires `deepspeed`, exits cleanly without it |
