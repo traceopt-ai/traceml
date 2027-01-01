@@ -41,6 +41,11 @@ which carry the full historical notes for versions predating this file.
 - Host-to-device timing now records transfers that name the GPU by its
   ordinal, such as `batch.to(rank)` or `batch.to(device=0)`. These calls
   were not timed before, so `h2d_ms` can now be higher for such scripts.
+
+- Dashboard: the Diagnostics card no longer names a worst rank or a rank gap
+  in the Step Time details of a single-process run. Both entries appear only
+  when more than one rank is reporting (#839).
+
 - With automatic DataLoader timing, fetches made under
   `torch.inference_mode()` or `torch.no_grad()` are no longer timed. An
   inference or validation loop between training steps used to pile up timing
