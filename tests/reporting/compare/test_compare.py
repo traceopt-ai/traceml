@@ -836,7 +836,10 @@ def test_compare_cpu_only_requires_step_time_on_both_sides() -> None:
         include_step_time=False, step_memory=_no_gpu_section()
     )
 
-    assert _build_compare(lhs, rhs)["verdict"]["status"] == "INCONCLUSIVE"
+    verdict = _build_compare(lhs, rhs)["verdict"]
+
+    assert verdict["status"] == "INCONCLUSIVE"
+    assert verdict["comparability"]["overall"]["state"] == "insufficient"
 
 
 @pytest.mark.parametrize(
