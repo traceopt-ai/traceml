@@ -3960,6 +3960,63 @@ def test_build_parser_leaves_master_port_unset_by_default() -> None:
     assert args.master_port is None
 
 
+def test_picked_master_port_is_the_same_in_command_env_and_manifest(
+    monkeypatch, tmp_path
+) -> None:
+    """Every config build picks a new port, so one build must feed all."""
+    script = tmp_path / "train.py"
+    script.write_text("print('train')\n", encoding="utf-8")
+    args = build_parser().parse_args(
+        [
+            "run",
+            str(script),
+            "--logs-dir",
+            str(tmp_path / "logs"),
+            "--on-missing-aggregator",
+            "warn",
+        ]
+    )
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(
+        "traceml_ai.launcher.launch_config.torch_available", lambda: True
+    )
+    monkeypatch.setattr(
+        "traceml_ai.launcher.launch_config._free_tcp_port",
+        Mock(side_effect=range(40001, 40100)),
+    )
+    launched = {}
+
+    def _start_training(*, train_cmd, env, cwd, capture_output):
+        launched.update(cmd=train_cmd, env=dict(env))
+        return Mock(**{"poll.return_value": 0})
+
+    output = ProcessOutputResult(
+        stdout_path=None, stderr_path=None, stderr_tail=b"", warning=None
+    )
+    write_manifest = Mock(return_value=tmp_path / "manifest.json")
+    for name, value in {
+        "setup_error_logger": Mock(),
+        "install_shutdown_handlers": Mock(),
+        "ensure_aggregator_port_free": Mock(side_effect=OSError("no spawn")),
+        "start_training_process": _start_training,
+        "_start_training_output": Mock(
+            return_value=Mock(**{"finish.return_value": output})
+        ),
+        "write_code_manifest": Mock(return_value=None),
+        "write_run_manifest": write_manifest,
+        "update_run_manifest": Mock(),
+    }.items():
+        monkeypatch.setattr(launcher_commands, name, value)
+
+    with pytest.raises(SystemExit):
+        launch_process(str(script), args)
+
+    port = write_manifest.call_args.kwargs["master_port"]
+    assert port > 40000
+    assert launched["env"]["TRACEML_MASTER_PORT"] == str(port)
+    assert f"--master_port={port}" in launched["cmd"]
+
+
 def test_run_identity_prefers_run_name() -> None:
     args = argparse.Namespace(run_name="trial_017", session_id="")
 
