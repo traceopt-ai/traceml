@@ -216,7 +216,9 @@ The dashboard opens on **Overview** with diagnostics, step timing, system
 cards and step memory for GPU runs. Switch to **Resources** for GPU, host
 and process details. The run header stays visible on both tabs.
 
-If the dashboard disconnects, keep the page open. You can still switch
+If the dashboard disconnects, keep the page open. **Run details** still
+opens and closes, so you can read the script name and summary path.
+The copy button needs a connection. You can still switch
 between Overview, Resources and each resource tab to see the last readings
 the browser received. You can also switch Trainer process charts and read the
 rank summary. Reloading the page, changing the GPU chart or selecting a

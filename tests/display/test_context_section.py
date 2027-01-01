@@ -20,6 +20,7 @@ from traceml_ai.aggregator.display_drivers.nicegui_sections.context_section impo
     RUN_SECTIONS,
     STEP_SECTIONS,
     abbreviate_path,
+    build_context_section,
     format_coverage,
     format_liveness,
     live_threshold_s,
@@ -27,11 +28,48 @@ from traceml_ai.aggregator.display_drivers.nicegui_sections.context_section impo
     run_name_label,
     sections_for_profile,
     strategy_token,
+    update_context_section,
 )
 from traceml_ai.aggregator.display_drivers.nicegui_sections.formatting import (  # noqa: E402,E501
     format_elapsed,
 )
 from traceml_ai.renderers.shared.freshness import FreshnessPolicy  # noqa: E402
+
+
+def test_run_details_toggle_in_browser_until_details_disappear(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from nicegui import ui
+
+    with ui.column() as page:
+        cards = build_context_section({}, lambda _: None)
+    button = cards["button"]
+    scripts = []
+    monkeypatch.setattr(button.client, "run_javascript", scripts.append)
+    assert not button.visible
+
+    update_context_section(cards, {"ranks_reporting": 1})
+    assert button.visible
+    expanded = "window.traceMLNavigation.runDetails"
+    assert any(
+        event.type == "click"
+        and event.handler is None
+        and f"{expanded} = !{expanded}" in (event.js_handler or "")
+        for event in button._event_listeners.values()
+    )
+    assert button.props[":aria-expanded"] == expanded
+    panel = next(e for e in page.descendants() if "tml-details" in e.classes)
+    assert button.props["aria-controls"] == getattr(
+        panel, "html_id", f"c{panel.id}"
+    )
+    assert expanded in panel.props[":style"]
+
+    update_context_section(cards, {"ranks_reporting": 2})
+    assert not scripts
+    update_context_section(cards, {"ranks_reporting": None})
+    assert not button.visible
+    assert scripts == [f"{expanded} = false"]
+    page.delete()
 
 
 def test_elapsed_formats() -> None:
