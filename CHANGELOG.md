@@ -53,6 +53,11 @@ which carry the full historical notes for versions predating this file.
   `training_step`. The forward observer keeps no reference to modules after
   their forward call. A copy that outlives the fit no longer keeps the
   original module and its trainer in memory.
+
+- Lightning: `TraceMLCallback` now records the runtime environment when
+  training starts, as `trace_step` already does. A Lightning run stored no
+  row before, so the dashboard header could not show DDP (#838).
+
 - DataLoader loops that run after a Lightning `fit`, `validate`, `test` or
   `predict` (for example plain inference) no longer pile up timing events that
   are never published. Once `TraceMLCallback` has run, fetches on that thread
