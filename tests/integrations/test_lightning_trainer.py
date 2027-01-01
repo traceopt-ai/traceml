@@ -36,6 +36,10 @@ from traceml_ai.instrumentation.step_events import (  # noqa: E402
 from traceml_ai.integrations import (  # noqa: E402
     lightning as traceml_lightning,
 )
+from traceml_ai.runtime.environment_state import (  # noqa: E402
+    pop_runtime_environment_record,
+    reset_runtime_environment_state,
+)
 from traceml_ai.runtime.state import (  # noqa: E402
     configure_trace_recording,
     get_trace_session_state,
@@ -64,6 +68,7 @@ def _reset_traceml():
     # installed by an earlier mode="auto" test would double-count it.
     reset_optimizer_timing()
     reset_trace_session_state()
+    reset_runtime_environment_state()
     configure_trace_recording(max_steps=None)
     drain_step_time_batches()
     drain_step_memory_events()
@@ -72,6 +77,7 @@ def _reset_traceml():
     drain_step_time_batches()
     drain_step_memory_events()
     abort_step_capture(begin_step_capture())
+    reset_runtime_environment_state()
     reset_optimizer_timing()
 
 
@@ -778,6 +784,48 @@ def test_lightning_trainer_warns_when_owed_streams_would_be_dark(L, capsys):
         "dataloader_fetch" in m and "h2d" in m for m in messages
     ), messages
     drain_step_time_batches()
+
+
+def test_lightning_trainer_publishes_runtime_environment(L):
+    traceml_lightning.init()
+    train, _ = _loaders()
+    _trainer(L, [traceml_lightning.TraceMLCallback()], max_steps=2).fit(
+        _module_class(L)(), train_dataloaders=train
+    )
+
+    record = pop_runtime_environment_record()
+    assert record is not None
+    assert record["topology"] == "single_process"
+    assert record["distributed_initialized"] is False
+    assert record["distributed_backend"] is None
+    assert record["training_strategy"] == "single_process"
+    assert record["strategy_source"] == "topology"
+    assert record["strategy_confidence"] == "high"
+    assert pop_runtime_environment_record() is None
+
+
+def test_lightning_runtime_environment_failure_preserves_training(
+    L, monkeypatch, capsys
+):
+    traceml_lightning.init()
+
+    def fail(model):
+        raise RuntimeError("injected runtime environment failure")
+
+    monkeypatch.setattr(
+        traceml_lightning, "_publish_runtime_environment", fail
+    )
+    train, _ = _loaders()
+    model = _module_class(L)()
+    trainer = _trainer(L, [traceml_lightning.TraceMLCallback()], max_steps=2)
+    trainer.fit(model, train_dataloaders=train)
+
+    assert trainer.global_step == 2
+    assert len(model.losses) == 2
+    assert pop_runtime_environment_record() is None
+    err = capsys.readouterr().err
+    assert "runtime environment detection failed" in err
+    assert "injected runtime environment failure" in err
 
 
 def test_lightning_namespace_under_test_is_the_requested_one(L):

@@ -21,6 +21,7 @@ from traceml_ai.runtime.state import (
     get_trace_session_state,
     mark_trace_step_flushed,
 )
+from traceml_ai.sdk.instrumentation import _publish_runtime_environment
 from traceml_ai.utils.step_memory import StepMemoryTracker
 from traceml_ai.utils.timing import timed_region
 
@@ -361,6 +362,11 @@ class TraceMLCallback(_CallbackBase):
         if _traceml_disabled():
             return
         _announce_auto(trainer)
+        try:
+            # trainer.model is the DDP/FSDP wrapper, unlike pl_module.
+            _publish_runtime_environment(trainer.model)
+        except Exception as e:
+            _log_lightning_error("runtime environment detection failed", e)
         # Attach after EMA copies and checkpoint restoration are complete.
         try:
             self._forward.install(
