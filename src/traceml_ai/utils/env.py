@@ -14,6 +14,14 @@ from typing import Mapping, Optional
 _BOOL_ENV_TRUE = frozenset({"1", "true", "yes"})
 
 
+def env_is_true(value: str) -> bool:
+    """Return whether an environment value turns a boolean setting on.
+
+    Letter case and surrounding whitespace do not matter.
+    """
+    return value.strip().lower() in _BOOL_ENV_TRUE
+
+
 def traceml_disabled(environ: Optional[Mapping[str, str]] = None) -> bool:
     """Return whether ``TRACEML_DISABLED`` requests disabling TraceML.
 
@@ -21,4 +29,4 @@ def traceml_disabled(environ: Optional[Mapping[str, str]] = None) -> bool:
     unset, or other value leaves TraceML enabled.
     """
     env = os.environ if environ is None else environ
-    return env.get("TRACEML_DISABLED", "").strip().lower() in _BOOL_ENV_TRUE
+    return env_is_true(env.get("TRACEML_DISABLED", ""))
