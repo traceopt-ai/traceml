@@ -40,6 +40,7 @@ from traceml_ai.telemetry.retention import (
     DEFAULT_HISTORY_RETENTION_S,
     parse_history_retention,
 )
+from traceml_ai.utils.env_flags import traceml_disabled
 
 DEFAULT_LOGS_DIR = "./logs"
 DEFAULT_AGGREGATOR_HOST = "127.0.0.1"
@@ -143,7 +144,7 @@ def read_traceml_env() -> Dict[str, Any]:
         "trace_max_steps": _parse_optional_positive_int(
             os.environ.get("TRACEML_TRACE_MAX_STEPS")
         ),
-        "disable_traceml": os.environ.get("TRACEML_DISABLED", "0") == "1",
+        "disable_traceml": traceml_disabled(),
     }
 
 
@@ -285,7 +286,7 @@ def _execute_with_runtime() -> None:
         isinstance(runtime, TraceMLRuntime)
         and str(cfg.get("profile", DEFAULT_PROFILE)) == "run"
         and not bool(cfg.get("disable_traceml"))
-        and os.environ.get("TRACEML_DISABLED") != "1"
+        and not traceml_disabled()
     ):
         for name in ("hf_auto", "lightning_auto", "rfdetr_auto"):
             try:

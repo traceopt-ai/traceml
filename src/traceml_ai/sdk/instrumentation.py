@@ -15,7 +15,6 @@ Public path
 from __future__ import annotations
 
 import functools
-import os
 import sys
 from contextlib import contextmanager
 from typing import Callable
@@ -50,6 +49,7 @@ from traceml_ai.runtime.state import (
     get_trace_session_state,
     mark_trace_step_flushed,
 )
+from traceml_ai.utils.env_flags import traceml_disabled as _traceml_disabled
 from traceml_ai.utils.step_memory import StepMemoryTracker
 from traceml_ai.utils.timing import timed_region
 
@@ -73,10 +73,6 @@ def _log_instrumentation_error(message: str, exc: Exception) -> None:
         pass
 
     print(f"[TraceML] {message}: {exc}", file=sys.stderr)
-
-
-def _traceml_disabled() -> bool:
-    return os.environ.get("TRACEML_DISABLED", "0") == "1"
 
 
 def _should_auto_install_optimizer_timing() -> bool:

@@ -10,8 +10,9 @@ class). Warn, never raise (fail-open: instrumentation must never break training)
 yet installs no patches, so we inspect the config *flags*, not init-ness.
 """
 
-import os
 import sys
+
+from traceml_ai.utils.env_flags import traceml_disabled
 
 # Logical stream -> the init-config flag that must be True to capture it.
 # (step_time is emitted directly by trace_step. optimizer is mode-gated:
@@ -36,7 +37,7 @@ def warn_if_missing_streams(
     Warn (never raise) if patch-gated streams the integration owes won't be
     captured under the current TraceML init config.
     """
-    if os.environ.get("TRACEML_DISABLED") == "1":
+    if traceml_disabled():
         return
     try:
         from traceml_ai.sdk.initial import get_init_config

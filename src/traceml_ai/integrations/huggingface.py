@@ -14,6 +14,7 @@ from traceml_ai.instrumentation.patches.h2d_auto_timer_patch import (
     h2d_auto_timer,
 )
 from traceml_ai.sdk.instrumentation import trace_step
+from traceml_ai.utils.env_flags import traceml_disabled as _traceml_disabled
 
 logger = logging.getLogger(__name__)
 _WARNED_CAPABILITIES: set[str] = set()
@@ -31,16 +32,6 @@ class _TrainingAttemptState(threading.local):
 
 
 _TRAINING_ATTEMPT_STATE = _TrainingAttemptState()
-
-
-def _traceml_disabled() -> bool:
-    """
-    Read the TRACEML_DISABLED kill switch dynamically.
-
-    Read per-call rather than captured at import so toggling the env var
-    after import (notebooks, tests) is honored, matching ``trace_step``.
-    """
-    return os.environ.get("TRACEML_DISABLED") == "1"
 
 
 try:

@@ -74,10 +74,11 @@ def test_init_disabled_is_noop(initialization, monkeypatch):
     assert os.environ["TRACEML_DISABLED"] == "1"
 
 
-def test_init_disabled_via_env(initialization, monkeypatch):
+@pytest.mark.parametrize("disabled_value", ["1", "true", "TRUE", "yes"])
+def test_init_disabled_via_env(initialization, monkeypatch, disabled_value):
     import traceml_ai.runtime.lifecycle as lifecycle
 
-    monkeypatch.setenv("TRACEML_DISABLED", "1")
+    monkeypatch.setenv("TRACEML_DISABLED", disabled_value)
     started = []
     monkeypatch.setattr(lifecycle, "get_active_runtime_handle", lambda: None)
     monkeypatch.setattr(

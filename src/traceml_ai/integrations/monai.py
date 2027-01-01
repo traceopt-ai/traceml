@@ -9,7 +9,6 @@ iterations.
 
 from __future__ import annotations
 
-import os
 import sys
 import time
 from typing import Optional
@@ -32,6 +31,7 @@ from traceml_ai.runtime.state import (
 from traceml_ai.sdk.initial import get_init_config
 from traceml_ai.step_time.model import STEP_TIME_EVENT_NAMES
 from traceml_ai.utils.cuda_event_pool import get_cuda_event
+from traceml_ai.utils.env_flags import traceml_disabled as _traceml_disabled
 from traceml_ai.utils.step_memory import StepMemoryTracker
 from traceml_ai.utils.timing import record_event, timed_region
 
@@ -75,11 +75,6 @@ _RUN_SCOPED_REPORTS = frozenset(
         "optimizer hooks",
     }
 )
-
-
-def _traceml_disabled() -> bool:
-    """Read the TraceML kill switch dynamically."""
-    return os.environ.get("TRACEML_DISABLED") == "1"
 
 
 def _warn(message: str) -> None:
