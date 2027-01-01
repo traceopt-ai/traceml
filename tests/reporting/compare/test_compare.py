@@ -853,7 +853,8 @@ def test_cpu_only_verdict_requires_no_gpu_on_both_sides(rhs_memory) -> None:
         step_memory=rhs_memory,
     )
 
-    assert _build_compare(lhs, rhs)["verdict"]["status"] == "INCONCLUSIVE"
+    for a, b in ((lhs, rhs), (rhs, lhs)):
+        assert _build_compare(a, b)["verdict"]["status"] == "INCONCLUSIVE"
 
 
 def test_compare_one_comparable_domain_and_one_missing_domain_is_not_equivalent() -> (
