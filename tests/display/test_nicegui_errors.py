@@ -148,6 +148,36 @@ def test_ui_update_loop_logs_distinct_entry_for_second_card_error(
     assert "ValueError" in caplog.records[1].getMessage()
 
 
+def test_ui_update_loop_logs_distinct_errors_on_same_card(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    driver = _driver()
+    driver._ui_ready = True
+    sys_cards = {"a": _FakeWidget()}
+    errors: list[Exception] = [
+        KeyError("first_error"),
+        ValueError("second_error"),
+    ]
+
+    def fail_sys(_cards: dict, _data: object) -> None:
+        raise errors.pop(0)
+
+    driver._layout_subscribers = {"sys": [(None, sys_cards, fail_sys)]}
+    driver.latest_data = {"sys": {}}
+
+    with caplog.at_level(logging.ERROR, logger="test_nicegui_errors"):
+        driver._ui_update_loop()
+        driver._ui_update_loop()
+
+    assert len(caplog.records) == 2
+    assert "sys" in caplog.records[0].getMessage()
+    assert "KeyError" in caplog.records[0].getMessage()
+    assert "first_error" in caplog.records[0].getMessage()
+    assert "sys" in caplog.records[1].getMessage()
+    assert "ValueError" in caplog.records[1].getMessage()
+    assert "second_error" in caplog.records[1].getMessage()
+
+
 def test_update_display_logs_content_fn_error_once(
     caplog: pytest.LogCaptureFixture,
 ) -> None:

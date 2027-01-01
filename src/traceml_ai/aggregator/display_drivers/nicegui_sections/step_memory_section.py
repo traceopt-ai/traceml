@@ -252,9 +252,9 @@ def update_step_memory_section(
             msg = payload.get("status_message")
         if isinstance(msg, str) and "No GPU detected" in msg:
             panel["win"].text = "no GPU"
-            panel[
-                "hint"
-            ].text = "No GPU present, so step memory is unavailable."
+            panel["hint"].text = (
+                "No GPU present, so step memory is unavailable."
+            )
             # Nothing drawn yet: the card has nothing to show on this
             # run, so its cell leaves the row.
             if panel.get("_last") is None:
