@@ -12,6 +12,10 @@ which carry the full historical notes for versions predating this file.
   deleted before its websocket connects is now dropped from the update loop
   (#822).
 
+- Dashboard: a page that reconnects after a short connection drop now keeps
+  updating. It used to stay frozen until a reload, with “Live” still in the
+  header (#830).
+
 - When all ranks stop reporting, the Trainer process dashboard now shows
   “No recent samples” and keeps the last readings visible.
 
