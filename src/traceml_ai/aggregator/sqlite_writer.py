@@ -22,6 +22,9 @@ from traceml_ai.aggregator.sqlite_writers import (
     stdout_stderr as stdout_stderr_sql_writer,
 )
 from traceml_ai.aggregator.sqlite_writers import (
+    step_communication as communication_writer,
+)
+from traceml_ai.aggregator.sqlite_writers import (
     step_memory as step_memory_sql_writer,
 )
 from traceml_ai.aggregator.sqlite_writers import (
@@ -29,6 +32,7 @@ from traceml_ai.aggregator.sqlite_writers import (
 )
 from traceml_ai.aggregator.sqlite_writers import system as system_sql_writer
 from traceml_ai.loggers.error_log import get_error_logger
+from traceml_ai.runtime.state import _COLLECTIVE_TIMING_ENABLED
 from traceml_ai.telemetry.envelope import (
     TelemetryEnvelope,
     normalize_telemetry_envelope,
@@ -56,6 +60,11 @@ _HISTORY_TABLES = (
     "stdout_stderr_samples",
 )
 _STEP_HISTORY_TABLES = ("step_time_samples", "step_memory_samples")
+# Late communication follows the existing step frontier without holding it back.
+if _COLLECTIVE_TIMING_ENABLED:
+    _PROJECTION_WRITERS.append(communication_writer)
+    _HISTORY_TABLES += (communication_writer.TABLE,)
+    _STEP_HISTORY_TABLES += (communication_writer.TABLE,)
 _TIME_HISTORY_TABLES = tuple(
     table for table in _HISTORY_TABLES if table not in _STEP_HISTORY_TABLES
 )
@@ -64,6 +73,7 @@ _HISTORY_ROW_POSITIONS = {
     "system_gpu_samples": (7, None),
     "process_samples": (8, None),
     "step_time_samples": (8, 10),
+    communication_writer.TABLE: (8, 10),
     "step_memory_samples": (8, 11),
     "stdout_stderr_samples": (2, None),
 }

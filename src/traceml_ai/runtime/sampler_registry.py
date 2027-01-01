@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-import os
 from dataclasses import dataclass
 from typing import Callable, Iterable, Optional
 
 from traceml_ai.core import Registry
 from traceml_ai.loggers.error_log import get_error_logger
+from traceml_ai.runtime import state
 from traceml_ai.samplers.base_sampler import BaseSampler
 from traceml_ai.samplers.process_sampler import ProcessSampler
 from traceml_ai.samplers.runtime_environment_sampler import (
@@ -144,7 +144,7 @@ def select_sampler_specs(
         for spec in registry.all()
         if (
             spec.key != "step_communication"
-            or os.environ.get("TRACEML_COLLECTIVE_TIMING") == "1"
+            or state._COLLECTIVE_TIMING_ENABLED
         )
         and spec.enabled_for(
             profile=normalized_profile,

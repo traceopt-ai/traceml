@@ -23,7 +23,7 @@ from traceml_ai.utils.timing import timed_region
 @pytest.fixture
 def isolated_capture(monkeypatch):
     monkeypatch.delenv("TRACEML_DISABLED", raising=False)
-    monkeypatch.setenv("TRACEML_COLLECTIVE_TIMING", "1")
+    monkeypatch.setattr(state, "_COLLECTIVE_TIMING_ENABLED", True)
     monkeypatch.setattr(step_events, "_launches_since_poll", 0)
     monkeypatch.setattr(
         state, "_DEFAULT_TRACE_SESSION_STATE", state.TraceSessionState()
@@ -254,7 +254,8 @@ def test_synchronous_null_work_uses_current_stream_events(launch, monkeypatch):
 
 
 def test_disabled_does_not_register_kernels(isolated_capture, monkeypatch):
-    monkeypatch.delenv("TRACEML_COLLECTIVE_TIMING")
+    monkeypatch.setenv("TRACEML_COLLECTIVE_TIMING", "1")
+    monkeypatch.setattr(state, "_COLLECTIVE_TIMING_ENABLED", False)
     install = Mock()
     monkeypatch.setattr(collectives, "_install", install)
     with _region():
@@ -398,7 +399,11 @@ def test_pending_limit_counts_overflow_and_recovers(launch):
     assert recovered["untimed_count"] == 0
 
 
-def test_communication_sampler_is_opt_in_for_run(monkeypatch):
+def test_default_collective_timing_state_is_disabled():
+    assert state._COLLECTIVE_TIMING_ENABLED is False
+
+
+def test_communication_sampler_requires_internal_enable(monkeypatch):
     from traceml_ai.runtime.sampler_registry import select_sampler_specs
 
     def selected(profile):
@@ -410,9 +415,10 @@ def test_communication_sampler_is_opt_in_for_run(monkeypatch):
             if s.key == "step_communication"
         ]
 
-    monkeypatch.delenv("TRACEML_COLLECTIVE_TIMING", raising=False)
-    assert not selected("run")
     monkeypatch.setenv("TRACEML_COLLECTIVE_TIMING", "1")
+    monkeypatch.setattr(state, "_COLLECTIVE_TIMING_ENABLED", False)
+    assert not selected("run")
+    monkeypatch.setattr(state, "_COLLECTIVE_TIMING_ENABLED", True)
     assert not selected("watch")
     (spec,) = selected("run")
     assert spec.drain_on_recording_stop

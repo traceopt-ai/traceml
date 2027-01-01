@@ -5,7 +5,6 @@
 
 from __future__ import annotations
 
-import os
 from dataclasses import dataclass, field
 from functools import lru_cache
 from weakref import WeakSet
@@ -14,7 +13,7 @@ import torch
 import torch.distributed as dist
 
 from traceml_ai.instrumentation.step_events import begin_step_capture
-from traceml_ai.runtime.state import get_trace_session_state
+from traceml_ai.runtime import state
 from traceml_ai.utils.cuda_event_pool import get_cuda_event, return_cuda_event
 
 
@@ -111,12 +110,10 @@ def enter_region(name: str) -> str | None:
     batch = capture.communication
     if name == "_traceml_internal:step_time":
         if batch is None:
-            if os.environ.get("TRACEML_COLLECTIVE_TIMING") != "1":
-                return None
-            if _install() is None:
+            if not state._COLLECTIVE_TIMING_ENABLED or _install() is None:
                 return None
             batch = capture.communication = StepCommunicationBatch(
-                get_trace_session_state().step + 1
+                state.get_trace_session_state().step + 1
             )
         previous, batch.phase = batch.phase, "unknown"
         return previous
