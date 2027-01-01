@@ -343,13 +343,23 @@ def _build_run_details(
 
                 copy.on("click", _copy_path)
 
-    def set_expanded(expanded: bool) -> None:
-        panel.visible = expanded
-        button.props(f"aria-expanded={str(expanded).lower()}")
-
-    set_expanded(False)
+    # Keep open/closed state in the browser so the disclosure still opens
+    # and closes after the run ends and the server disconnects.
+    details_open = "window.traceMLNavigation.detailsOpen"
+    panel.props[":class"] = f"{{hidden: !{details_open}}}"
+    button.props[":aria-expanded"] = f"String(Boolean({details_open}))"
     button.props(f"aria-controls=c{panel.id}")
-    button.on("click", lambda: set_expanded(not panel.visible))
+    button.on(
+        "click",
+        js_handler=f"() => {{ {details_open} = !{details_open} }}",
+    )
+
+    def set_expanded(expanded: bool) -> None:
+        panel.client.run_javascript(
+            f"if (window.traceMLNavigation) "
+            f"{details_open} = {str(bool(expanded)).lower()}"
+        )
+
     cards["set_expanded"] = set_expanded
     cards["has_details"] = bool(script or artifact or long_name)
     button.visible = cards["has_details"]

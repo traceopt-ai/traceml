@@ -319,3 +319,48 @@ def test_coverage_prefers_gpus_observed_across_nodes() -> None:
         "node_count": 2,
     }
     assert format_coverage(ctx)["gpus"] == "2"
+
+
+def test_run_details_toggle_runs_in_browser(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from traceml_ai.aggregator.display_drivers.nicegui_sections.context_section import (  # noqa: E501
+        _render_header,
+        build_context_section,
+    )
+
+    cards = build_context_section(
+        {"run_name": "demo", "script_name": "train.py"}, lambda _: None
+    )
+    button = cards["button"]
+    details_open = "window.traceMLNavigation.detailsOpen"
+    assert button.visible is True
+    assert any(
+        event.type == "click"
+        and event.handler is None
+        and f"{details_open} = !{details_open}" in (event.js_handler or "")
+        for event in button._event_listeners.values()
+    )
+    assert details_open in button.props.get(":aria-expanded", "")
+
+    panel_id = int(button.props["aria-controls"].removeprefix("c"))
+    panel = button.client.elements[panel_id]
+    assert "tml-details" in panel.classes
+    assert f"!{details_open}" in panel.props.get(":class", "")
+
+    # Clearing details via _render_header hides the button and closes via JS.
+    calls: list[str] = []
+    monkeypatch.setattr(panel.client, "run_javascript", calls.append)
+    cards["has_details"] = False
+    _render_header(cards, "no data", {})
+    assert button.visible is False
+    assert calls and f"{details_open} = false" in calls[-1]
+
+
+def test_run_details_button_hidden_without_details() -> None:
+    from traceml_ai.aggregator.display_drivers.nicegui_sections.context_section import (  # noqa: E501
+        build_context_section,
+    )
+
+    cards = build_context_section({"run_name": "demo"}, lambda _: None)
+    assert cards["button"].visible is False
