@@ -22,6 +22,11 @@ which carry the full historical notes for versions predating this file.
   on stderr and never affects the other two files or the exit code.
   `--output report.md` now names `report.json`, `report.txt` and `report.md`.
 
+- `traceml compare` now gives a verdict for two CPU-only runs. When both report
+  `NO GPU` for Step Memory, the verdict uses Step Time alone. It used to be
+  `INCONCLUSIVE` even when one run was much slower. The CI result and its exit
+  code are unchanged (#835).
+
 - `traceml.final_summary(through_step=N)` reports on the steps up to N and adds
   `step_coverage`, which says whether every expected rank completed step N and
   lists the steps and ranks included. The printed report has a line that says
