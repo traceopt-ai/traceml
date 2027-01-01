@@ -12,6 +12,8 @@ which carry the full historical notes for versions predating this file.
   deleted before its websocket connects is now dropped from the update loop
   (#822).
 
+- `traceml --version` prints the installed version and exits 0, without importing PyTorch.
+
 - When all ranks stop reporting, the Trainer process dashboard now shows
   “No recent samples” and keeps the last readings visible.
 

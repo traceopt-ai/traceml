@@ -11,14 +11,7 @@ from __future__ import annotations
 import argparse
 import signal
 
-from traceml_ai.launcher.commands import (
-    run_compare,
-    run_inspect,
-    run_serve,
-    run_view,
-    run_with_tracing,
-    validate_launch_args,
-)
+from traceml_ai import __version__
 from traceml_ai.runtime.modes import DISPLAY_MODES, SUPPORTED_MODES
 from traceml_ai.runtime.settings import (
     DEFAULT_FINALIZE_TIMEOUT_SEC,
@@ -306,6 +299,12 @@ def build_parser() -> argparse.ArgumentParser:
         ),
         formatter_class=argparse.RawTextHelpFormatter,
     )
+    parser.add_argument(
+        "--version",
+        action="version",
+        version=f"traceml {__version__}",
+        help="Print the installed TraceML version and exit.",
+    )
     sub = parser.add_subparsers(dest="command", required=True)
 
     watch_parser = sub.add_parser(
@@ -511,6 +510,17 @@ def main() -> None:
     """CLI entrypoint for the TraceML launcher."""
     parser = build_parser()
     args = parser.parse_args()
+
+    # Imported here, after `--version` has printed and exited, so that reading the
+    # version works on an install without PyTorch: the command modules import it.
+    from traceml_ai.launcher.commands import (
+        run_compare,
+        run_inspect,
+        run_serve,
+        run_view,
+        run_with_tracing,
+        validate_launch_args,
+    )
 
     if args.command in _STDOUT_COMMANDS:
         _stop_quietly_on_closed_stdout()
