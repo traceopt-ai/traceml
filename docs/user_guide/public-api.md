@@ -334,7 +334,7 @@ wrapping training. Settings that belong to the aggregator still work through
 | `--finalize-timeout-sec` | `finalize_timeout_sec` or `TRACEML_FINALIZE_TIMEOUT_SEC` |
 | `--no-history` | `history_enabled: false` or `TRACEML_HISTORY_ENABLED=0` |
 | `--html-report` | Not available; run `traceml view <summary.json> --html` afterwards. |
-| `--disable-traceml`, `--trace-max-steps` | Set `TRACEML_DISABLED=1` or `TRACEML_TRACE_MAX_STEPS` in the training process. |
+| `--disable-traceml`, `--trace-max-steps` | Set `TRACEML_DISABLED=1` (or `true`/`yes`, case-insensitive) or `TRACEML_TRACE_MAX_STEPS` in the training process. |
 | `--args`, `--master-addr`, `--master-port`, `--node-rank` | Not applicable; pass them to your own `torchrun`. |
 | `--save-training-output`, `--no-save-training-output`, `--on-missing-aggregator` | Not applicable; training output stays with your terminal, and `traceml.init()` handles a missing aggregator as described below. |
 

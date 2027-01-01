@@ -17,7 +17,7 @@ This module defines the shared configuration dataclasses used by:
 
 import os
 from dataclasses import dataclass
-from typing import Optional
+from typing import Mapping, Optional
 
 from traceml_ai.runtime.modes import resolve_history_enabled
 from traceml_ai.telemetry.retention import DEFAULT_HISTORY_RETENTION_S
@@ -33,6 +33,14 @@ MISSING_AGGREGATOR_POLICIES = ("raise", "warn")
 # Set by the `traceml run` launcher on the aggregator it spawns, so that
 # aggregator treats EOF on stdin as "launcher gone" and shuts down.
 LAUNCHER_STDIN_WATCH_ENV = "TRACEML_LAUNCHER_STDIN_WATCH"
+# Env var strings treated as True for boolean TraceML env flags.
+BOOL_ENV_TRUE = frozenset({"1", "true", "yes"})
+
+
+def is_traceml_disabled(environ: Optional[Mapping[str, str]] = None) -> bool:
+    """Return True when TRACEML_DISABLED is set to 1, true, or yes."""
+    raw = (os.environ if environ is None else environ).get("TRACEML_DISABLED")
+    return raw is not None and raw.strip().lower() in BOOL_ENV_TRUE
 
 
 def resolve_on_missing_aggregator(

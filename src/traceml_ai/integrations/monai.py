@@ -9,7 +9,6 @@ iterations.
 
 from __future__ import annotations
 
-import os
 import sys
 import time
 from typing import Optional
@@ -24,6 +23,7 @@ from traceml_ai.instrumentation.step_events import (
     begin_step_capture,
     complete_step_capture,
 )
+from traceml_ai.runtime.settings import is_traceml_disabled
 from traceml_ai.runtime.state import (
     get_trace_session_state,
     mark_trace_step_flushed,
@@ -79,7 +79,7 @@ _RUN_SCOPED_REPORTS = frozenset(
 
 def _traceml_disabled() -> bool:
     """Read the TraceML kill switch dynamically."""
-    return os.environ.get("TRACEML_DISABLED") == "1"
+    return is_traceml_disabled()
 
 
 def _warn(message: str) -> None:

@@ -15,7 +15,6 @@ Public path
 from __future__ import annotations
 
 import functools
-import os
 import sys
 from contextlib import contextmanager
 from typing import Callable
@@ -76,7 +75,9 @@ def _log_instrumentation_error(message: str, exc: Exception) -> None:
 
 
 def _traceml_disabled() -> bool:
-    return os.environ.get("TRACEML_DISABLED", "0") == "1"
+    from traceml_ai.runtime.settings import is_traceml_disabled
+
+    return is_traceml_disabled()
 
 
 def _should_auto_install_optimizer_timing() -> bool:

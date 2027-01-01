@@ -13,6 +13,7 @@ from traceml_ai.instrumentation.patches.dataloader_patch import (
 from traceml_ai.instrumentation.patches.h2d_auto_timer_patch import (
     h2d_auto_timer,
 )
+from traceml_ai.runtime.settings import is_traceml_disabled
 from traceml_ai.sdk.instrumentation import trace_step
 
 logger = logging.getLogger(__name__)
@@ -40,7 +41,7 @@ def _traceml_disabled() -> bool:
     Read per-call rather than captured at import so toggling the env var
     after import (notebooks, tests) is honored, matching ``trace_step``.
     """
-    return os.environ.get("TRACEML_DISABLED") == "1"
+    return is_traceml_disabled()
 
 
 try:

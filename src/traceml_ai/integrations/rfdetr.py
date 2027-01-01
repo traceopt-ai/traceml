@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import importlib
 import inspect
-import os
 import sys
 from functools import wraps
 from importlib.metadata import PackageNotFoundError, version
+
+from traceml_ai.runtime.settings import is_traceml_disabled
 
 __all__ = ["init"]
 
@@ -273,7 +274,7 @@ def _enable_factory(training, *, automatic):
 
 def _enable_auto_attach(training):
     """Observe RF-DETR without initializing timing until Trainer creation."""
-    if os.environ.get("TRACEML_DISABLED") != "1":
+    if not is_traceml_disabled():
         _enable_factory(training, automatic=True)
 
 
@@ -289,7 +290,7 @@ def init():
     execution. The native ``rfdetr fit`` CLI does not use this factory hook.
     Returns the effective TraceML initialization configuration.
     """
-    if os.environ.get("TRACEML_DISABLED") == "1":
+    if is_traceml_disabled():
         from traceml_ai.integrations import lightning
 
         return lightning.init()

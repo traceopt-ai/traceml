@@ -587,14 +587,12 @@ def init(
       This keeps instrumentation behavior deterministic and easy to reason
       about in production environments.
     """
-    import os
+    from traceml_ai.runtime.settings import is_traceml_disabled
 
     global _INIT_CONFIG
 
     is_disabled = (
-        bool(disabled)
-        if disabled is not None
-        else os.environ.get("TRACEML_DISABLED", "0") == "1"
+        bool(disabled) if disabled is not None else is_traceml_disabled()
     )
 
     if is_disabled:

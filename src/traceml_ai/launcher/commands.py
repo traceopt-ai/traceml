@@ -80,6 +80,7 @@ from traceml_ai.runtime.session import get_session_id
 from traceml_ai.runtime.settings import (
     DEFAULT_FINALIZE_TIMEOUT_SEC,
     DEFAULT_UI_MODE,
+    is_traceml_disabled,
     resolve_on_missing_aggregator,
 )
 from traceml_ai.sdk.protocol import load_json_or_none
@@ -491,7 +492,7 @@ def _disable_traceml_requested(
 ) -> bool:
     """Return True when the CLI or parent environment requests native launch."""
     return bool(getattr(args, "disable_traceml", False)) or (
-        environ.get("TRACEML_DISABLED") == "1"
+        is_traceml_disabled(environ)
     )
 
 
@@ -514,10 +515,11 @@ def _launch_disabled_process(
     launch_context: LaunchContext,
 ) -> None:
     """Launch the target script natively with TraceML disabled."""
+    raw_disabled = os.environ.get("TRACEML_DISABLED", "").strip()
     disabled_via = (
         "--disable-traceml"
         if bool(getattr(args, "disable_traceml", False))
-        else "TRACEML_DISABLED=1"
+        else f"TRACEML_DISABLED={raw_disabled or '1'}"
     )
     print(
         f"[TraceML] TraceML is disabled via {disabled_via}. "

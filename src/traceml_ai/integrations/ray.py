@@ -32,6 +32,7 @@ from traceml_ai.runtime.settings import (
     AggregatorEndpoint,
     AggregatorTransportSettings,
     TraceMLSettings,
+    is_traceml_disabled,
 )
 from traceml_ai.telemetry.retention import (
     DurationValue,
@@ -358,7 +359,7 @@ class TraceMLTorchTrainer:
         """Run Ray Train with TraceML telemetry enabled."""
         ray, TorchTrainer = _require_ray()
 
-        if os.environ.get("TRACEML_DISABLED") == "1":
+        if is_traceml_disabled():
             trainer = TorchTrainer(
                 self._train_loop_per_worker,
                 train_loop_config=dict(self._train_loop_config),

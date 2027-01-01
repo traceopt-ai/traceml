@@ -5,7 +5,6 @@ owns finalization and queue publication; the timing sampler owns CUDA
 resolution and aggregation. Global timing is currently not persisted.
 """
 
-import os
 import sys
 import threading
 import time
@@ -19,12 +18,13 @@ from traceml_ai.instrumentation.step_events import (
     TimeScope,
     record_step_time_event,
 )
+from traceml_ai.runtime.settings import is_traceml_disabled
 from traceml_ai.runtime.state import should_record_trace_events
 from traceml_ai.utils.cuda_event_pool import get_cuda_event
 
 
 def _traceml_disabled() -> bool:
-    return os.environ.get("TRACEML_DISABLED") == "1"
+    return is_traceml_disabled()
 
 
 _GLOBAL_TIME_QUEUE: Queue = Queue(maxsize=2048)

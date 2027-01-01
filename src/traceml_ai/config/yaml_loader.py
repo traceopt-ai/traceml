@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from traceml_ai.runtime.settings import (
+    BOOL_ENV_TRUE,
     DEFAULT_FINALIZE_TIMEOUT_SEC,
     DEFAULT_INTERVAL_SEC,
     DEFAULT_UI_MODE,
@@ -78,7 +79,7 @@ BUILT_IN_DEFAULTS: dict[str, Any] = {
 }
 
 # Env var strings treated as True for bool fields.
-_BOOL_ENV_TRUE = frozenset({"1", "true", "yes"})
+_BOOL_ENV_TRUE = BOOL_ENV_TRUE
 
 _POSITIVE_FLOAT_KEYS = frozenset({"interval", "finalize_timeout_sec"})
 
