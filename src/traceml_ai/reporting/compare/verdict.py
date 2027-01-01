@@ -86,6 +86,14 @@ def _primary_availability(context: CompareVerdictContext) -> str:
     )
     if step and memory:
         return "comparable"
+    # CPU-only runs never record peak GPU memory; compare them on Step Time.
+    step_memory = context.section("step_memory")
+    both_no_gpu = (
+        _status(step_memory, "lhs") == "NO GPU"
+        and _status(step_memory, "rhs") == "NO GPU"
+    )
+    if step and both_no_gpu:
+        return "comparable"
     if step or memory:
         return "partial"
     return "insufficient"
