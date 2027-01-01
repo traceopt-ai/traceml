@@ -62,7 +62,7 @@ def test_run_details_toggle_in_browser_until_details_disappear(
     assert button.props["aria-controls"] == getattr(
         panel, "html_id", f"c{panel.id}"
     )
-    assert expanded in panel.props[":style"]
+    assert panel.props[":style"] == f"{expanded} ? null : {{display: 'none'}}"
 
     update_context_section(cards, {"ranks_reporting": 2})
     assert not scripts

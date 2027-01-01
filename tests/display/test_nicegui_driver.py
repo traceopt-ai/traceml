@@ -174,7 +174,11 @@ def test_define_pages_registers_without_error() -> None:
     define_pages(_driver())
 
 
-def _render_main_page(monkeypatch: pytest.MonkeyPatch, profile: str):
+def _render_main_page(
+    monkeypatch: pytest.MonkeyPatch,
+    profile: str,
+    add_body_html=lambda _html: None,
+):
     """Render the client once and capture its actual layout subscriptions."""
     from nicegui import ui
 
@@ -185,7 +189,7 @@ def _render_main_page(monkeypatch: pytest.MonkeyPatch, profile: str):
         pages.ui, "page", lambda _path: lambda f: page_funcs.append(f) or f
     )
     monkeypatch.setattr(pages.ui, "add_head_html", lambda _html: None)
-    monkeypatch.setattr(pages.ui, "add_body_html", lambda _html: None)
+    monkeypatch.setattr(pages.ui, "add_body_html", add_body_html)
 
     subscribed = {}
 
@@ -260,6 +264,15 @@ def test_shared_header_and_resource_tabs(
         assert _tab_name(diagnostics["disclosure"]) == "Overview"
         assert _tab_name(timing["chart"]) == "Overview"
         assert _tab_name(memory["container"]) == "Overview"
+
+
+def test_run_details_start_closed_in_the_browser(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Without a start value, aria-expanded is missing until the first click.
+    body = []
+    _render_main_page(monkeypatch, "run", body.append)
+    assert "runDetails: false" in "".join(body)
 
 
 def test_cpu_only_hides_gpu_tab_when_host_data_arrives(
