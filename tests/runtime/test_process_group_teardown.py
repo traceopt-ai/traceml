@@ -412,6 +412,14 @@ def test_windows_stop_aggregator_closes_stdin_before_teardown(
     class FakeStdin:
         closed = False
 
+        def write(self, data: bytes) -> int:
+            assert data == b"shutdown\n"
+            events.append("stdin_written")
+            return len(data)
+
+        def flush(self) -> None:
+            events.append("stdin_flushed")
+
         def close(self) -> None:
             self.closed = True
             events.append("stdin_closed")
@@ -431,14 +439,117 @@ def test_windows_stop_aggregator_closes_stdin_before_teardown(
 
     proc = FakeAgg()
     launcher_commands._stop_aggregator(proc, timeout_sec=305.0)
-    assert events == ["stdin_closed", "wait:305.0"]
+    assert events == [
+        "stdin_written",
+        "stdin_flushed",
+        "stdin_closed",
+        "wait:305.0",
+    ]
     assert proc.returncode == 0
 
 
-def test_windows_stop_aggregator_force_kills_after_timeout(
-    monkeypatch,
+def test_windows_stop_aggregator_reports_stdin_close_failure(
+    monkeypatch, capsys
 ) -> None:
-    """If stdin EOF times out, force-stop without a second long wait."""
+    """stdin.close() errors must be logged, not silently discarded."""
+    from traceml_ai.launcher import commands as launcher_commands
+
+    monkeypatch.setattr(launcher_commands.sys, "platform", "win32")
+    logged: list[tuple[str, BaseException]] = []
+    monkeypatch.setattr(
+        launcher_commands,
+        "_log_launcher_exception",
+        lambda desc, exc: logged.append((desc, exc)),
+    )
+    fallback_calls: list[tuple[object, float]] = []
+    monkeypatch.setattr(
+        launcher_commands,
+        "terminate_process_group",
+        lambda target, timeout_sec: fallback_calls.append(
+            (target, timeout_sec)
+        ),
+    )
+
+    class BrokenStdin:
+        closed = False
+
+        def close(self) -> None:
+            raise OSError("pipe broken on close")
+
+    class FakeAgg:
+        stdin = BrokenStdin()
+
+        def poll(self):
+            return None
+
+        def wait(self, timeout=None):
+            raise AssertionError("must not wait when signaling failed")
+
+    proc = FakeAgg()
+    launcher_commands._stop_aggregator(proc, timeout_sec=3.0)
+    stderr = capsys.readouterr().err
+    assert "[TraceML]" in stderr and "pipe broken on close" in stderr
+    assert len(logged) == 1
+    assert isinstance(logged[0][1], OSError)
+    assert fallback_calls == [(proc, 3.0)]
+
+
+def test_windows_stop_aggregator_reports_wait_failure(
+    monkeypatch, capsys
+) -> None:
+    """Unexpected wait() errors must be logged and fall back to teardown."""
+    from traceml_ai.launcher import commands as launcher_commands
+
+    monkeypatch.setattr(launcher_commands.sys, "platform", "win32")
+    logged: list[tuple[str, BaseException]] = []
+    monkeypatch.setattr(
+        launcher_commands,
+        "_log_launcher_exception",
+        lambda desc, exc: logged.append((desc, exc)),
+    )
+    fallback_calls: list[tuple[object, float]] = []
+    monkeypatch.setattr(
+        launcher_commands,
+        "terminate_process_group",
+        lambda target, timeout_sec: fallback_calls.append(
+            (target, timeout_sec)
+        ),
+    )
+
+    class FakeStdin:
+        closed = False
+
+        def write(self, data: bytes) -> int:
+            return len(data)
+
+        def flush(self) -> None:
+            pass
+
+        def close(self) -> None:
+            self.closed = True
+
+    class WaitErrorAgg:
+        stdin = FakeStdin()
+
+        def poll(self):
+            return None
+
+        def wait(self, timeout=None):
+            raise RuntimeError("wait exploded")
+
+    proc = WaitErrorAgg()
+    launcher_commands._stop_aggregator(proc, timeout_sec=5.0)
+    stderr = capsys.readouterr().err
+    assert "[TraceML]" in stderr and "wait exploded" in stderr
+    assert len(logged) == 1
+    assert isinstance(logged[0][1], RuntimeError)
+    assert fallback_calls == [(proc, 5.0)]
+
+
+def test_windows_stop_aggregator_force_kills_after_timeout(
+    monkeypatch, capsys
+) -> None:
+    """If stdin EOF times out, log it and force-stop without a 2nd wait."""
     from traceml_ai.launcher import commands as launcher_commands
 
     monkeypatch.setattr(launcher_commands.sys, "platform", "win32")
@@ -449,6 +560,12 @@ def test_windows_stop_aggregator_force_kills_after_timeout(
             AssertionError("must not retry graceful terminate after timeout")
         ),
     )
+    logged: list[tuple[str, BaseException]] = []
+    monkeypatch.setattr(
+        launcher_commands,
+        "_log_launcher_exception",
+        lambda desc, exc: logged.append((desc, exc)),
+    )
     forced: list[tuple[object, float]] = []
     monkeypatch.setattr(
         launcher_commands,
@@ -458,6 +575,12 @@ def test_windows_stop_aggregator_force_kills_after_timeout(
 
     class FakeStdin:
         closed = False
+
+        def write(self, data: bytes) -> int:
+            return len(data)
+
+        def flush(self) -> None:
+            pass
 
         def close(self) -> None:
             self.closed = True
@@ -473,6 +596,10 @@ def test_windows_stop_aggregator_force_kills_after_timeout(
 
     proc = HungAgg()
     launcher_commands._stop_aggregator(proc, timeout_sec=305.0)
+    stderr = capsys.readouterr().err
+    assert "[TraceML]" in stderr and "305.0s" in stderr
+    assert len(logged) == 1
+    assert isinstance(logged[0][1], subprocess.TimeoutExpired)
     assert forced == [(proc, launcher_commands.DEFAULT_SHUTDOWN_TIMEOUT_SEC)]
 
 
@@ -489,12 +616,17 @@ def test_posix_stop_aggregator_delegates_to_terminate_process_group(
         "terminate_process_group",
         lambda target, timeout_sec: calls.append((target, timeout_sec)),
     )
+    stdin_calls: list[str] = []
 
     class FakeStdin:
         closed = False
 
+        def write(self, _data: bytes) -> int:
+            stdin_calls.append("write")
+            return 0
+
         def close(self) -> None:
-            raise AssertionError("must not close stdin on POSIX")
+            stdin_calls.append("close")
 
     class FakeAgg:
         stdin = FakeStdin()
@@ -504,6 +636,7 @@ def test_posix_stop_aggregator_delegates_to_terminate_process_group(
 
     proc = FakeAgg()
     launcher_commands._stop_aggregator(proc, timeout_sec=305.0)
+    assert stdin_calls == []
     assert calls == [(proc, 305.0)]
 
 
@@ -530,9 +663,52 @@ def test_windows_stop_aggregator_handles_missing_stdin(monkeypatch) -> None:
     assert calls == [(proc, 3.0)]
 
 
+def test_cleanup_failure_does_not_mask_training_exception(
+    monkeypatch, capsys
+) -> None:
+    """Shutdown warnings stay non-fatal so training exceptions propagate."""
+    from traceml_ai.launcher import commands as launcher_commands
+
+    monkeypatch.setattr(launcher_commands.sys, "platform", "win32")
+    monkeypatch.setattr(
+        launcher_commands, "_log_launcher_exception", lambda *_a, **_k: None
+    )
+    monkeypatch.setattr(
+        launcher_commands, "terminate_process_group", lambda *_a, **_k: None
+    )
+
+    class BrokenStdin:
+        closed = False
+
+        def write(self, _data: bytes) -> int:
+            raise OSError("broken write")
+
+        def close(self) -> None:
+            raise OSError("broken close")
+
+    class FakeAgg:
+        stdin = BrokenStdin()
+
+        def poll(self):
+            return None
+
+    with pytest.raises(ValueError, match="training failed"):
+        try:
+            raise ValueError("training failed")
+        finally:
+            launcher_commands._run_noncritical_launcher_step(
+                "failed to stop the TraceML aggregator",
+                lambda: launcher_commands._stop_aggregator(
+                    FakeAgg(), timeout_sec=5.0
+                ),
+            )
+    stderr = capsys.readouterr().err
+    assert "broken write" in stderr and "broken close" in stderr
+
+
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows-only EOF test")
 def test_windows_stop_aggregator_real_watchdog_exits_zero() -> None:
-    """End to end on Windows: closing stdin wakes the watchdog cleanly."""
+    """End to end on Windows: sentinel keeps stderr open and exits 0."""
     from traceml_ai.launcher import commands as launcher_commands
 
     child_code = (
@@ -540,10 +716,19 @@ def test_windows_stop_aggregator_real_watchdog_exits_zero() -> None:
         "h = msvcrt.get_osfhandle(sys.stdin.fileno())\n"
         "while True:\n"
         "    try:\n"
-        "        _winapi.PeekNamedPipe(h)\n"
+        "        res = _winapi.PeekNamedPipe(h)\n"
+        "        if res and res[0]:\n"
+        "            sys.stderr.write(\n"
+        "                '[TraceML] Shutdown requested by launcher; '\n"
+        "                'stopping aggregator.\\n'\n"
+        "            )\n"
+        "            sys.stderr.flush()\n"
+        "            sys.exit(0)\n"
         "    except BrokenPipeError:\n"
-        "        sys.exit(0)\n"
-        "    time.sleep(0.1)\n"
+        "        sys.stderr.write('unexpected EOF\\n')\n"
+        "        sys.stderr.flush()\n"
+        "        sys.exit(2)\n"
+        "    time.sleep(0.05)\n"
     )
     proc = subprocess.Popen(
         [sys.executable, "-c", child_code],
@@ -555,9 +740,14 @@ def test_windows_stop_aggregator_real_watchdog_exits_zero() -> None:
         t0 = time.monotonic()
         launcher_commands._stop_aggregator(proc, timeout_sec=305.0)
         elapsed = time.monotonic() - t0
+        err_out = proc.stderr.read().decode("utf-8", errors="replace")
         assert proc.returncode == 0
+        assert "Shutdown requested by launcher" in err_out
+        assert "Launcher exited" not in err_out
         assert elapsed < 5.0, f"expected fast exit, took {elapsed:.2f}s"
     finally:
+        if proc.stderr is not None:
+            proc.stderr.close()
         if proc.poll() is None:
             proc.kill()
             proc.wait(timeout=5)

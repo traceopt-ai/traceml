@@ -90,6 +90,40 @@ def test_windows_watch_polls_instead_of_reading(monkeypatch) -> None:
     assert results == []
 
 
+def test_windows_shutdown_sentinel_preserves_stderr_and_logs_request(
+    monkeypatch, capsys
+) -> None:
+    # A non-zero byte count means the live launcher wrote a shutdown sentinel.
+    results = [(0, 0), (9, 0)]
+
+    def peek(handle):
+        assert handle == 42
+        return results.pop(0)
+
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setitem(
+        sys.modules, "_winapi", SimpleNamespace(PeekNamedPipe=peek)
+    )
+    monkeypatch.setitem(
+        sys.modules, "msvcrt", SimpleNamespace(get_osfhandle=lambda _: 42)
+    )
+    monkeypatch.setattr(aggregator_main.time, "sleep", lambda _: None)
+
+    orig_stderr = sys.stderr
+    stop_event = threading.Event()
+    logger = Mock()
+    aggregator_main._install_launcher_watchdog(7, stop_event, logger)
+    assert stop_event.wait(5.0)
+    assert sys.stderr is orig_stderr
+    err = capsys.readouterr().err
+    assert "Shutdown requested by launcher" in err
+    assert "Launcher exited" not in err
+    logger.info.assert_called_once_with(
+        "[TraceML] Shutdown requested by launcher; stopping aggregator"
+    )
+    assert results == []
+
+
 @pytest.mark.parametrize(
     "marker, tty, expected",
     [("0", 0, None), ("1", 0, 7), ("1", 1, None), ("1", None, None)],

@@ -349,6 +349,22 @@ def _resolve_cli_missing_aggregator_policy(args: argparse.Namespace) -> str:
         raise SystemExit(f"[TraceML] ERROR: {exc}") from exc
 
 
+def _report_shutdown_warning(description: str, exc: BaseException) -> None:
+    """Log a non-fatal shutdown error without masking training failures."""
+    _log_launcher_exception(description, exc)
+    try:
+        print(
+            f"[TraceML] WARNING: {description}: {exc}",
+            file=sys.stderr,
+            flush=True,
+        )
+    except Exception:
+        pass
+
+
+_AGGREGATOR_SHUTDOWN_SENTINEL = b"shutdown\n"
+
+
 def _stop_aggregator(
     agg_proc: subprocess.Popen,
     timeout_sec: float,
@@ -359,29 +375,55 @@ def _stop_aggregator(
     finalizes and exits 0.  On Windows, ``taskkill /T`` without ``/F`` sends
     ``WM_CLOSE``, which a headless Python console process ignores, stalling for
     the full finalization timeout before force-killing with exit code 1.
-    Closing the aggregator's dedicated stdin pipe wakes its launcher watchdog
-    immediately so finalization runs and the process exits 0.
+    Writing a shutdown sentinel and closing the aggregator's dedicated stdin
+    pipe wakes its launcher watchdog immediately while preserving finalization
+    stderr output.
     """
     if agg_proc.poll() is not None:
         return
     if sys.platform == "win32":
         stdin = getattr(agg_proc, "stdin", None)
         if stdin is not None and getattr(stdin, "closed", True) is False:
+            signaled = False
+            if hasattr(stdin, "write"):
+                try:
+                    stdin.write(_AGGREGATOR_SHUTDOWN_SENTINEL)
+                    if hasattr(stdin, "flush"):
+                        stdin.flush()
+                    signaled = True
+                except Exception as exc:
+                    _report_shutdown_warning(
+                        "failed to send shutdown request to aggregator stdin",
+                        exc,
+                    )
             try:
                 stdin.close()
-            except Exception:
-                pass
-            try:
-                agg_proc.wait(timeout=timeout_sec)
-                return
-            except subprocess.TimeoutExpired:
-                force_terminate_process_group(
-                    agg_proc,
-                    timeout_sec=DEFAULT_SHUTDOWN_TIMEOUT_SEC,
+                signaled = True
+            except Exception as exc:
+                _report_shutdown_warning(
+                    "failed to close aggregator stdin pipe",
+                    exc,
                 )
-                return
-            except Exception:
-                pass
+            if signaled:
+                try:
+                    agg_proc.wait(timeout=timeout_sec)
+                    return
+                except subprocess.TimeoutExpired as exc:
+                    _report_shutdown_warning(
+                        f"aggregator did not exit within {timeout_sec:.1f}s "
+                        "after shutdown request; forcing termination",
+                        exc,
+                    )
+                    force_terminate_process_group(
+                        agg_proc,
+                        timeout_sec=DEFAULT_SHUTDOWN_TIMEOUT_SEC,
+                    )
+                    return
+                except Exception as exc:
+                    _report_shutdown_warning(
+                        "failed while waiting for aggregator shutdown",
+                        exc,
+                    )
     terminate_process_group(agg_proc, timeout_sec=timeout_sec)
 
 
