@@ -216,10 +216,11 @@ The dashboard opens on **Overview** with diagnostics, step timing, system
 cards and step memory for GPU runs. Switch to **Resources** for GPU, host
 and process details. The run header stays visible on both tabs.
 
-If the dashboard disconnects, keep the page open. You can still switch
-between Overview, Resources and each resource tab to see the last readings
-the browser received. You can also switch Trainer process charts and read the
-rank summary. Reloading the page, changing the GPU chart or selecting a
+If the dashboard disconnects, keep the page open. You can still open
+**Run details** (to read the script name and summary path), switch between
+Overview, Resources and each resource tab to see the last readings the browser
+received, switch Trainer process charts, and read the rank summary. Reloading
+the page, copying the summary path, changing the GPU chart or selecting a
 different rank requires a connection.
 
 Multi-node runs default to summary mode. Use telemetry mode to export
