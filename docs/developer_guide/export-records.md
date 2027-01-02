@@ -19,6 +19,7 @@ The record uses the same projection code as the SQLite row, so their projected f
 | `SystemGpuRecord` | `system_gpu` | `system_gpu_samples` |
 | `ProcessRecord` | `process` | `process_samples` |
 | `RuntimeEnvironmentRecord` | `runtime_environment` | `runtime_environment` |
+| `DataLoaderConfigRecord` | `dataloader_config` | `dataloader_config` |
 | `StdoutStderrRecord` | `stdout_stderr` | `stdout_stderr_samples` |
 
 Every record class carries `STREAM`, `SCHEMA_VERSION` (currently `1`) and `COLUMNS`, its field names in order.
@@ -54,7 +55,7 @@ Every table the projections write has a record, and a test keeps it that way.
 
 Most records start with these identity and time fields, in this order.
 `SystemRecord` and `SystemGpuRecord` have no `rank` field, because their rows have none.
-`RuntimeEnvironmentRecord` has `pid` between `hostname` and `timestamp_unix_ns`.
+`RuntimeEnvironmentRecord` and `DataLoaderConfigRecord` have `pid` between `hostname` and `timestamp_unix_ns`.
 `StdoutStderrRecord` has only `observed_timestamp_unix_ns`, `rank`, `timestamp_unix_ns` and `line`.
 
 | Field | Type | Unit | `None` means |
@@ -99,10 +100,10 @@ The default is `step_time`.
 | `step_memory` | `StepMemoryRecord` |
 | `process` | `ProcessRecord` |
 | `system` | `SystemRecord` and `SystemGpuRecord` |
-| `all` | every record, including `RuntimeEnvironmentRecord` and `StdoutStderrRecord` |
+| `all` | every record, including `RuntimeEnvironmentRecord`, `DataLoaderConfigRecord` and `StdoutStderrRecord` |
 
 The setting accepts only these five names, comma separated.
-`RuntimeEnvironmentRecord` and `StdoutStderrRecord` are reachable only through `all`.
+`RuntimeEnvironmentRecord`, `DataLoaderConfigRecord` and `StdoutStderrRecord` are reachable only through `all`.
 An unknown name, or a value that names no stream, raises `ValueError` when the aggregator starts with an exporter set.
 The message lists the supported names.
 `traceml run` and `traceml serve` check the value before launch and exit with the same message.
@@ -117,6 +118,7 @@ The fields vary by stream, and so does the key that identifies one row.
 | `system_gpu` | GPU in that host snapshot | `(global_rank, seq, gpu_idx)` |
 | `process` | process snapshot of a rank | `(global_rank, seq)` |
 | `runtime_environment` | rank process, at most once | `global_rank` |
+| `dataloader_config` | distinct training DataLoader configuration of a rank, at most 8 | `(global_rank, seq)` |
 | `stdout_stderr` | captured line of a rank | none; read the lines in file order |
 
 A snapshot stream increments `seq` once per sampler tick and sends one snapshot per tick, so `seq` identifies a snapshot within a rank.
@@ -297,6 +299,34 @@ It holds the rank's topology, `torch.distributed` state and detected training st
 | `training_strategy` | str | | not reported |
 | `strategy_source` | str | | not reported |
 | `strategy_confidence` | str | | not reported |
+
+### DataLoaderConfigRecord
+
+One record per distinct DataLoader configuration a rank trained with, sent once.
+`seq` numbers a rank's configurations from `0` in order of first use.
+`pin_memory` and `persistent_workers` are integer booleans, `1` or `0`.
+
+| Field | Type | Unit | `None` means |
+|---|---|---|---|
+| `observed_timestamp_unix_ns` | int | ns | see common fields |
+| `rank` | int | | see common fields |
+| `global_rank` | int | | see common fields |
+| `local_rank` | int | | see common fields |
+| `world_size` | int | | see common fields |
+| `local_world_size` | int | | see common fields |
+| `node_rank` | int | | see common fields |
+| `hostname` | str | | see common fields |
+| `pid` | int | | the rank sent no process id |
+| `timestamp_unix_ns` | int | ns | see common fields |
+| `seq` | int | | see common fields |
+| `step_at_capture` | int | | not reported; otherwise the first completed step that used the configuration |
+| `batch_size` | int | samples | unknown, or automatic batching is off |
+| `num_workers` | int | | unknown |
+| `pin_memory` | int | 0 or 1 | unknown |
+| `persistent_workers` | int | 0 or 1 | unknown |
+| `prefetch_factor` | int | batches per worker | unknown, or not set because there are no workers |
+| `sampler_type` | str | | unknown; otherwise the sampler's class name |
+| `batch_sampler_type` | str | | unknown, or automatic batching is off |
 
 ### StdoutStderrRecord
 

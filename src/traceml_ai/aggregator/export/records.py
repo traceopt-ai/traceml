@@ -37,6 +37,9 @@ from typing import (
     Tuple,
 )
 
+from traceml_ai.aggregator.sqlite_writers import (
+    dataloader_config as dataloader_config_writer,
+)
 from traceml_ai.aggregator.sqlite_writers import process as process_writer
 from traceml_ai.aggregator.sqlite_writers import (
     runtime_environment as runtime_environment_writer,
@@ -241,6 +244,31 @@ class RuntimeEnvironmentRecord(Record):
     strategy_confidence: Optional[str]
 
 
+@_record("dataloader_config", "dataloader_config")
+class DataLoaderConfigRecord(Record):
+    """One distinct training DataLoader configuration of one rank."""
+
+    observed_timestamp_unix_ns: int
+    rank: Optional[int]
+    global_rank: Optional[int]
+    local_rank: Optional[int]
+    world_size: Optional[int]
+    local_world_size: Optional[int]
+    node_rank: Optional[int]
+    hostname: Optional[str]
+    pid: Optional[int]
+    timestamp_unix_ns: Optional[int]
+    seq: Optional[int]
+    step_at_capture: Optional[int]
+    batch_size: Optional[int]
+    num_workers: Optional[int]
+    pin_memory: Optional[int]
+    persistent_workers: Optional[int]
+    prefetch_factor: Optional[int]
+    sampler_type: Optional[str]
+    batch_sampler_type: Optional[str]
+
+
 @_record("stdout_stderr", "stdout_stderr_samples")
 class StdoutStderrRecord(Record):
     """One captured stdout or stderr line."""
@@ -258,6 +286,7 @@ RECORD_TYPES = (
     SystemGpuRecord,
     ProcessRecord,
     RuntimeEnvironmentRecord,
+    DataLoaderConfigRecord,
     StdoutStderrRecord,
 )
 
@@ -267,6 +296,7 @@ _RECORD_BY_TABLE = {cls.TABLE: cls for cls in RECORD_TYPES}
 # projection list; every table they write has a record.
 _WRITERS = (
     runtime_environment_writer,
+    dataloader_config_writer,
     system_writer,
     process_writer,
     step_time_writer,
@@ -278,6 +308,7 @@ _WRITERS = (
 # not expose the tables they write; a test checks this against their DDL.
 _WRITER_STREAMS = {
     runtime_environment_writer: ("runtime_environment",),
+    dataloader_config_writer: ("dataloader_config",),
     system_writer: ("system", "system_gpu"),
     process_writer: ("process",),
     step_time_writer: ("step_time",),

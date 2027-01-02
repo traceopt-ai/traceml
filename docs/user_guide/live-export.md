@@ -150,7 +150,7 @@ It takes a comma-separated list of these names:
 | `step_memory` | `step_memory.jsonl` | step and device of each rank, with peak memory |
 | `process` | `process.jsonl` | snapshot of each training process, with its CPU, RAM and GPU memory |
 | `system` | `system.jsonl` and `system_gpu.jsonl` | host snapshot, and each GPU in that snapshot |
-| `all` | every file above, plus `runtime_environment.jsonl` and `stdout_stderr.jsonl` | record of every stream |
+| `all` | every file above, plus `runtime_environment.jsonl`, `dataloader_config.jsonl` and `stdout_stderr.jsonl` | record of every stream |
 
 To add step memory to the default, name both streams:
 
@@ -198,8 +198,9 @@ exporter: jsonl
 export_streams: all
 ```
 
-`all` adds two streams that no other name selects.
+`all` adds three streams that no other name selects.
 `runtime_environment.jsonl` holds each rank's topology, `torch.distributed` state and detected training strategy.
+`dataloader_config.jsonl` holds the settings of the DataLoaders each rank trained with, such as `batch_size` and `num_workers`.
 `stdout_stderr.jsonl` is the stream for captured stdout and stderr lines.
 Ranks of this release do not capture stdout or stderr, so that file holds only its closing line.
 

@@ -27,6 +27,7 @@ from traceml_ai.reporting.analysis_window import (
     build_analysis_window_payload,
     build_analysis_window_payload_from_connection,
 )
+from traceml_ai.reporting.dataloader_config import read_dataloader_config
 from traceml_ai.reporting.primary_diagnosis import build_primary_diagnosis
 from traceml_ai.reporting.run_context import load_run_manifest_projection
 from traceml_ai.reporting.schema import empty_section_payload
@@ -52,7 +53,8 @@ from traceml_ai.telemetry.retention import DEFAULT_HISTORY_RETENTION_S
 from traceml_ai.utils.atomic_io import write_json_atomic, write_text_atomic
 
 # Version 2.0 uses integer Unix-nanosecond analysis bounds. Version 2.1 adds
-# the optional ``step_time.distributions`` block and ``step_coverage`` entry.
+# the optional ``step_time.distributions`` block and the ``step_coverage`` and
+# ``dataloader_config`` entries.
 SCHEMA_VERSION = 2.1
 
 DEFAULT_PROFILE = "run"
@@ -357,6 +359,7 @@ class FinalReportGenerator:
         profile: str,
         write_html: bool,
         step_coverage: Optional[Dict[str, Any]] = None,
+        dataloader_config: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         """Assemble the unchanged public report from built sections."""
         system_summary = dict(
@@ -403,6 +406,8 @@ class FinalReportGenerator:
         }
         if step_coverage is not None:
             payload["step_coverage"] = step_coverage
+        if dataloader_config is not None:
+            payload["dataloader_config"] = dataloader_config
         payload["text"] = _build_final_summary_text(
             payload,
             profile=profile,
@@ -476,6 +481,10 @@ def build_summary_payload(
                 else None
             )
             measurements = read_recent(connection, analysis_window)
+            dataloader_config = read_dataloader_config(
+                connection,
+                through_step=through_step,
+            )
             analysis_window_payload = (
                 build_analysis_window_payload_from_connection(
                     connection,
@@ -515,6 +524,7 @@ def build_summary_payload(
         profile=profile,
         write_html=write_html,
         step_coverage=step_coverage,
+        dataloader_config=dataloader_config,
     )
 
 

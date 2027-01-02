@@ -9,6 +9,9 @@ from typing import Callable, Iterable, Optional
 from traceml_ai.core import Registry
 from traceml_ai.loggers.error_log import get_error_logger
 from traceml_ai.samplers.base_sampler import BaseSampler
+from traceml_ai.samplers.dataloader_config_sampler import (
+    DataLoaderConfigSampler,
+)
 from traceml_ai.samplers.process_sampler import ProcessSampler
 from traceml_ai.samplers.runtime_environment_sampler import (
     RuntimeEnvironmentSampler,
@@ -103,6 +106,12 @@ DEFAULT_SAMPLER_REGISTRY: Registry[SamplerSpec] = Registry(
         _spec(
             "runtime_environment",
             RuntimeEnvironmentSampler,
+            drain_on_recording_stop=True,
+        ),
+        _spec(
+            "dataloader_config",
+            DataLoaderConfigSampler,
+            profiles=("run",),
             drain_on_recording_stop=True,
         ),
         _spec("process", ProcessSampler),

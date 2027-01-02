@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterator, Mapping, Sequence
 
 from traceml_ai.aggregator.sqlite_writers import (
+    dataloader_config as dataloader_config_projection,
     process as process_projection,
     runtime_environment as runtime_environment_projection,
     step_memory as step_memory_projection,
@@ -28,6 +29,7 @@ def init_summary_schema(conn: sqlite3.Connection) -> None:
         step_time_projection.init_schema,
         step_memory_projection.init_schema,
         runtime_environment_projection.init_schema,
+        dataloader_config_projection.init_schema,
     ):
         initialize(conn)
 

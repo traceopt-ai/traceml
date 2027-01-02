@@ -7,6 +7,11 @@ which carry the full historical notes for versions predating this file.
 
 ## [Unreleased]
 
+- `final_summary.json` has a new `dataloader_config` block with the settings
+  each rank's training DataLoaders resolved to at runtime: batch size, workers,
+  pinned memory, persistent workers, prefetch factor and sampler classes. The
+  diagnosis and the printed report are unchanged. (#807)
+
 - Dashboard: a plain HTTP request (curl, health check, link preview) to the
   dashboard URL no longer freezes live updates on every open page. A page
   deleted before its websocket connects is now dropped from the update loop
