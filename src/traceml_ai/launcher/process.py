@@ -338,7 +338,7 @@ def force_terminate_process_group(
     timeout_sec: float = DEFAULT_SHUTDOWN_TIMEOUT_SEC,
 ) -> None:
     """Force-terminate a subprocess process group and reap the direct child."""
-    if proc is None or proc.poll() is not None:
+    if proc is None:
         return
 
     if _IS_WINDOWS:

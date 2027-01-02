@@ -231,6 +231,49 @@ def test_forced_termination_reaps_the_direct_child(monkeypatch) -> None:
     assert proc.returncode == -sigkill
 
 
+def test_forced_termination_kills_posix_group_even_if_leader_exited(
+    monkeypatch,
+) -> None:
+    """After wait times out, POSIX must still SIGKILL remaining group."""
+    monkeypatch.setattr(process_mod, "_IS_WINDOWS", False)
+    sigkill = getattr(signal, "SIGKILL", 9)
+    monkeypatch.setattr(process_mod.signal, "SIGKILL", sigkill, raising=False)
+    signals: list[int] = []
+    monkeypatch.setattr(
+        process_mod.os,
+        "killpg",
+        lambda _pid, signum: signals.append(signum),
+        raising=False,
+    )
+
+    class LeaderExitedOnTimeout:
+        pid = 4321
+        returncode = None
+        wait_calls = 0
+
+        def poll(self):
+            return self.returncode
+
+        def wait(self, timeout=None):
+            self.wait_calls += 1
+            if self.wait_calls == 1:
+                self.returncode = 0
+                raise subprocess.TimeoutExpired("cmd", timeout)
+            return self.returncode
+
+        def terminate(self):
+            raise AssertionError("killpg should handle termination")
+
+        def kill(self):
+            raise AssertionError("killpg should handle termination")
+
+    proc = LeaderExitedOnTimeout()
+    process_mod.terminate_process_group(proc, timeout_sec=0.01)
+
+    assert signals == [signal.SIGTERM, sigkill]
+    assert proc.wait_calls == 2
+
+
 def test_terminate_process_group_reaps_a_grandchild() -> None:
     """End to end: the grandchild must not survive teardown."""
     proc = subprocess.Popen(
