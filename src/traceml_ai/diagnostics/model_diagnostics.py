@@ -297,19 +297,26 @@ def _build_step_time_evidence(
     except Exception:
         pass
 
+    is_distributed = True
     try:
-        if step.worst_rank is not None:
-            evidence["worst"] = f"r{int(step.worst_rank)}"
+        is_distributed = int(window.coverage.world_size) > 1
     except Exception:
         pass
 
-    try:
-        skew = step.skew_pct
-        evidence["gap"] = (
-            "n/a" if skew is None else f"{float(skew) * 100.0:.1f}%"
-        )
-    except Exception:
-        pass
+    if is_distributed:
+        try:
+            if step.worst_rank is not None:
+                evidence["worst"] = f"r{int(step.worst_rank)}"
+        except Exception:
+            pass
+
+        try:
+            skew = step.skew_pct
+            evidence["gap"] = (
+                "n/a" if skew is None else f"{float(skew) * 100.0:.1f}%"
+            )
+        except Exception:
+            pass
 
     try:
         residual_share = window.residual_share

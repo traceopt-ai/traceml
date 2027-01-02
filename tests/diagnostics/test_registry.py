@@ -1,3 +1,4 @@
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
@@ -155,6 +156,128 @@ def test_model_step_time_diagnostics_receive_canonical_window():
     assert payload.items[0].source == "step_time"
     assert payload.items[0].status == "BALANCED"
     assert payload.items[0].evidence["window"] == "1"
+
+
+def test_model_step_time_evidence_omits_rank_comparison_for_single_rank():
+    per_rank_timing = {
+        0: {
+            "input_wait": 1.0,
+            "traced_step_time": 9.0,
+            "step_time": 10.0,
+        },
+    }
+    window = window_from_rank_averages(
+        per_rank_timing,
+        expected_ranks=(0,),
+        metrics=[_step_time_metric("step_time", 10.0)],
+    )
+
+    diagnosis = SimpleNamespace(
+        kind="BALANCED",
+        severity="info",
+        status="BALANCED",
+        reason="No timing issue.",
+        action="Keep monitoring.",
+        note=None,
+        confidence=0.75,
+        steps_used=1,
+        worst_rank=0,
+    )
+
+    payload = build_model_diagnostics_payload(
+        step_time_window=window,
+        step_time_diagnosis=diagnosis,
+        step_memory_metrics=(),
+    )
+
+    evidence = payload.items[0].evidence
+    assert "worst" not in evidence
+    assert "gap" not in evidence
+    assert evidence["window"] == "1"
+    assert "residual" in evidence
+
+
+def test_model_step_time_evidence_includes_rank_comparison_for_multi_rank():
+    per_rank_timing = {
+        0: {
+            "input_wait": 1.0,
+            "traced_step_time": 9.0,
+            "step_time": 10.0,
+        },
+        1: {
+            "input_wait": 2.0,
+            "traced_step_time": 9.0,
+            "step_time": 11.0,
+        },
+    }
+    window = window_from_rank_averages(
+        per_rank_timing,
+        expected_ranks=(0, 1),
+        metrics=[_step_time_metric("step_time", 10.0)],
+    )
+
+    diagnosis = SimpleNamespace(
+        kind="BALANCED",
+        severity="info",
+        status="BALANCED",
+        reason="No timing issue.",
+        action="Keep monitoring.",
+        note=None,
+        confidence=0.75,
+        steps_used=1,
+        worst_rank=1,
+    )
+
+    payload = build_model_diagnostics_payload(
+        step_time_window=window,
+        step_time_diagnosis=diagnosis,
+        step_memory_metrics=(),
+    )
+
+    evidence = payload.items[0].evidence
+    assert evidence["worst"] == "r0"
+    assert evidence["gap"] == "0.0%"
+
+
+def test_model_step_time_evidence_keeps_rank_entries_with_a_silent_rank():
+    per_rank_timing = {
+        0: {
+            "input_wait": 1.0,
+            "traced_step_time": 9.0,
+            "step_time": 10.0,
+        },
+    }
+    # Skew is unavailable while only one of the two ranks has timing.
+    step_time = replace(_step_time_metric("step_time", 10.0), skew_pct=None)
+    window = window_from_rank_averages(
+        per_rank_timing,
+        expected_ranks=(0, 1),
+        metrics=[step_time],
+    )
+    assert window.coverage.world_size == 2
+    assert window.coverage.ranks_present == 1
+
+    diagnosis = SimpleNamespace(
+        kind="INCOMPLETE_DATA",
+        severity="info",
+        status="INCOMPLETE DATA",
+        reason="Missing timing signals.",
+        action="Keep monitoring.",
+        note=None,
+        confidence=None,
+        steps_used=1,
+        worst_rank=None,
+    )
+
+    payload = build_model_diagnostics_payload(
+        step_time_window=window,
+        step_time_diagnosis=diagnosis,
+        step_memory_metrics=(),
+    )
+
+    evidence = payload.items[0].evidence
+    assert evidence["worst"] == "r0"
+    assert evidence["gap"] == "n/a"
 
 
 def test_model_step_time_diagnostics_use_selected_metrics():
