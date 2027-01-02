@@ -7,7 +7,8 @@ removed the delay from every epoch after the first.
 
 The size of the delay depends on how Python starts the workers. It was about 10
 seconds with `forkserver`, the default on Linux from Python 3.14, and about 0.05
-seconds with `fork`, the earlier default.
+seconds with `fork`, the earlier default. With `forkserver` it also depends on
+the script: see [When the delay appears](#when-the-delay-appears).
 
 This answers [issue #833](https://github.com/traceopt-ai/traceml/issues/833).
 
@@ -35,8 +36,8 @@ Later epochs are the median of epochs 2 to 5.
 ## Answers
 
 **How much time is spent starting workers?** About 10 to 11 seconds for four
-workers with `forkserver`. PyTorch starts them one after another, and each one
-imports PyTorch again. The training process waits for that.
+workers with `forkserver` in this script. PyTorch starts them one after another,
+and each one imports PyTorch again. The training process waits for that.
 
 **Does keeping workers alive reduce the delay between epochs?** Yes. Later
 epochs in run C took 19 seconds, against 30 in run B.
@@ -57,6 +58,23 @@ although run B took 46% longer in total:
 |---|---|---:|---:|---:|---:|
 | B | COMPUTE-BOUND | 129.6 / 137.3 ms | 1% | 63 / 68% | 153.7 / 155.2 s |
 | C | COMPUTE-BOUND | 126.6 / 127.8 ms | 1% | 96 / 95% | 106.2 / 106.0 s |
+
+## When the delay appears
+
+`benchmark.py` imports PyTorch inside a function, so `forkserver` cannot load it
+once and share it with every worker. A separate check with a plain `DataLoader`,
+two workers, no Lightning and no TraceML shows how much this matters:
+
+| PyTorch import | File paths in the dataset | Create iterator, later epochs | First fetch, later epochs |
+|---|---:|---:|---:|
+| Inside a function | 10,000 | 4.9 to 5.1 s | 0.01 s |
+| Top of the script | 10,000 | 0.03 to 0.04 s | 0.01 s |
+| Inside a function | 10 | 0.01 s | 2.4 to 2.5 s |
+
+The first two rows were run twice, the last one once. With a small dataset the
+wait moves to the first fetch, which TraceML does count. So the missed time is
+large when each worker has to import PyTorch and the dataset is not tiny. Plain
+`spawn` always makes workers import it again.
 
 ## Method
 
@@ -108,6 +126,8 @@ run D --num-workers 4 --start-method fork
 
 ## Limits
 
+- The 10 seconds applies to scripts that import PyTorch the way this one does.
+  The benchmark was not repeated with the import at the top.
 - One laptop GPU and one small dataset. The delay is fixed per epoch, so it
   matters less when epochs are longer.
 - Run D was done once.
