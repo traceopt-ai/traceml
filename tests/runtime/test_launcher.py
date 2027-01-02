@@ -3915,6 +3915,145 @@ def test_single_node_launch_config_keeps_local_defaults() -> None:
     assert cfg.aggregator.is_owner(node_rank=0)
 
 
+def _port_is_free(port: int) -> bool:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        try:
+            sock.bind(("127.0.0.1", port))
+        except OSError:
+            return False
+    return True
+
+
+def test_single_node_launch_without_master_port_picks_a_free_port() -> None:
+    args = argparse.Namespace(
+        nnodes=1,
+        nproc_per_node=1,
+        node_rank=0,
+        master_addr="127.0.0.1",
+        master_port=None,
+        aggregator_host=None,
+        aggregator_bind_host=None,
+        aggregator_port=29765,
+    )
+
+    cfg = DistributedLaunchConfig.from_args(args)
+    port = cfg.torchrun.master_port
+
+    assert port != 29500
+    assert _port_is_free(port)
+
+
+def test_single_node_launch_uses_explicit_master_port(monkeypatch) -> None:
+    monkeypatch.setattr(
+        "traceml_ai.launcher.launch_config.torch_available", lambda: True
+    )
+    args = argparse.Namespace(
+        nnodes=1,
+        nproc_per_node=1,
+        node_rank=0,
+        master_addr="127.0.0.1",
+        master_port=29511,
+        aggregator_host=None,
+        aggregator_bind_host=None,
+        aggregator_port=29765,
+    )
+
+    cfg = DistributedLaunchConfig.from_args(args)
+    cmd = cfg.torchrun.to_command()
+
+    assert cfg.torchrun.master_port == 29511
+    assert "--master_port=29511" in cmd
+
+
+def test_multi_node_launch_without_master_port_keeps_29500(
+    monkeypatch,
+) -> None:
+    monkeypatch.setattr(
+        "traceml_ai.launcher.launch_config.torch_available", lambda: True
+    )
+    args = argparse.Namespace(
+        nnodes=2,
+        nproc_per_node=1,
+        node_rank=0,
+        master_addr="10.0.0.10",
+        master_port=None,
+        aggregator_host=None,
+        aggregator_bind_host=None,
+        aggregator_port=29765,
+        run_name="multi_node_run",
+        session_id="multi_node_run",
+    )
+
+    cfg = DistributedLaunchConfig.from_args(args)
+    cmd = cfg.torchrun.to_command()
+
+    assert cfg.torchrun.master_port == 29500
+    assert "--master_port=29500" in cmd
+
+
+def test_build_parser_leaves_master_port_unset_by_default() -> None:
+    args = build_parser().parse_args(["run", "train.py"])
+
+    assert args.master_port is None
+
+
+def test_picked_master_port_is_the_same_in_command_env_and_manifest(
+    monkeypatch, tmp_path
+) -> None:
+    """Every config build picks a new port, so one build must feed all."""
+    script = tmp_path / "train.py"
+    script.write_text("print('train')\n", encoding="utf-8")
+    args = build_parser().parse_args(
+        [
+            "run",
+            str(script),
+            "--logs-dir",
+            str(tmp_path / "logs"),
+            "--on-missing-aggregator",
+            "warn",
+        ]
+    )
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(
+        "traceml_ai.launcher.launch_config.torch_available", lambda: True
+    )
+    monkeypatch.setattr(
+        "traceml_ai.launcher.launch_config._free_tcp_port",
+        Mock(side_effect=range(40001, 40100)),
+    )
+    launched = {}
+
+    def _start_training(*, train_cmd, env, cwd, capture_output):
+        launched.update(cmd=train_cmd, env=dict(env))
+        return Mock(**{"poll.return_value": 0})
+
+    output = ProcessOutputResult(
+        stdout_path=None, stderr_path=None, stderr_tail=b"", warning=None
+    )
+    write_manifest = Mock(return_value=tmp_path / "manifest.json")
+    for name, value in {
+        "setup_error_logger": Mock(),
+        "install_shutdown_handlers": Mock(),
+        "ensure_aggregator_port_free": Mock(side_effect=OSError("no spawn")),
+        "start_training_process": _start_training,
+        "_start_training_output": Mock(
+            return_value=Mock(**{"finish.return_value": output})
+        ),
+        "write_code_manifest": Mock(return_value=None),
+        "write_run_manifest": write_manifest,
+        "update_run_manifest": Mock(),
+    }.items():
+        monkeypatch.setattr(launcher_commands, name, value)
+
+    with pytest.raises(SystemExit):
+        launch_process(str(script), args)
+
+    port = write_manifest.call_args.kwargs["master_port"]
+    assert port > 40000
+    assert launched["env"]["TRACEML_MASTER_PORT"] == str(port)
+    assert f"--master_port={port}" in launched["cmd"]
+
+
 def test_run_identity_prefers_run_name() -> None:
     args = argparse.Namespace(run_name="trial_017", session_id="")
 

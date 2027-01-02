@@ -17,6 +17,7 @@ focused on orchestration and makes multi-node behavior easier to test.
 from __future__ import annotations
 
 import re
+import socket
 import sys
 from dataclasses import dataclass
 from typing import Any, Optional
@@ -61,6 +62,19 @@ def _port(value: Any, name: str) -> int:
     return parsed
 
 
+def _free_tcp_port() -> int:
+    """Return a TCP port that is free right now on this machine.
+
+    Used as the single-node torchrun rendezvous port when the user did not
+    pass ``--master-port``: a fixed 29500 makes a second ``traceml run`` on
+    the same machine fail with EADDRINUSE inside torch, which the user
+    cannot fix from the TraceML error message.
+    """
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("", 0))
+        return int(sock.getsockname()[1])
+
+
 @dataclass(frozen=True)
 class TorchrunLaunchConfig:
     """Distributed launch arguments passed to ``torchrun``."""
@@ -90,10 +104,14 @@ class TorchrunLaunchConfig:
         if not master_addr:
             raise ValueError("--master-addr cannot be empty")
 
-        master_port = _port(
-            getattr(args, "master_port", 29500),
-            "--master-port",
-        )
+        raw_master_port = getattr(args, "master_port", None)
+        if raw_master_port is None:
+            # Single-node runs pick a free rendezvous port so a second run on
+            # the same machine does not collide on EADDRINUSE inside torch;
+            # multi-node runs must agree on one port, so they keep 29500.
+            master_port = 29500 if nnodes > 1 else _free_tcp_port()
+        else:
+            master_port = _port(raw_master_port, "--master-port")
 
         return cls(
             nnodes=nnodes,

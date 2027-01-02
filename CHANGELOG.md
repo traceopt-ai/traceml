@@ -37,6 +37,13 @@ which carry the full historical notes for versions predating this file.
   used to be added to the next step, so these times can now be lower for
   scripts that trace only some updates. An `optimizer.step()` placed after the
   `trace_step` block is no longer timed, and Compute is then unavailable.
+
+- On a single node, `traceml run` and `traceml watch` now pick a free port for
+  torchrun when `--master-port` is not given, instead of always using 29500.
+  A second run on the same machine only needs its own `--aggregator-port`, and
+  its own `--dashboard-port` in dashboard mode. Multi-node runs keep 29500
+  (#834).
+
 - `traceml.wrap_h2d()` now times only transfers made inside `trace_step`.
   Transfers between steps, such as in an evaluation loop, used to pile up
   and count toward the next step, so `h2d_ms` can now be lower. A script
