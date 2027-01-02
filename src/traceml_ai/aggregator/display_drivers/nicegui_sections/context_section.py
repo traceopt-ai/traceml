@@ -346,7 +346,7 @@ def _build_run_details(
     # Keep open/closed state in the browser so the disclosure still opens
     # and closes after the run ends and the server disconnects.
     details_open = "window.traceMLNavigation.detailsOpen"
-    panel.props[":class"] = f"{{hidden: !{details_open}}}"
+    panel.props[":class"] = f"['tml-details', {{hidden: !{details_open}}}]"
     button.props[":aria-expanded"] = f"String(Boolean({details_open}))"
     button.props(f"aria-controls=c{panel.id}")
     button.on(

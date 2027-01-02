@@ -347,6 +347,8 @@ def test_run_details_toggle_runs_in_browser(
     panel = button.client.elements[panel_id]
     assert "tml-details" in panel.classes
     assert f"!{details_open}" in panel.props.get(":class", "")
+    # A bound :class replaces the static classes in the browser.
+    assert "'tml-details'" in panel.props.get(":class", "")
 
     # Clearing details via _render_header hides the button and closes via JS.
     calls: list[str] = []
