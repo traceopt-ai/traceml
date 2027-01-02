@@ -20,6 +20,10 @@ which carry the full historical notes for versions predating this file.
 - When all ranks stop reporting, the Trainer process dashboard now shows
   “No recent samples” and keeps the last readings visible.
 
+- Dashboard: **Run details** now opens and closes after the run ends. The
+  button used to need the server, so the summary path could not be read once
+  training had finished (#836).
+
 - `traceml compare` now also writes a Markdown report, `<base>.md`, next to the
   JSON and text files. It starts with the verdict and the CI policy result, if
   any, and shows the same section diagnoses and rows as the text report, for

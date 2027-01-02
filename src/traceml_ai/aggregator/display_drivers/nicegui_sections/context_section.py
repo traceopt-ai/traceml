@@ -343,13 +343,16 @@ def _build_run_details(
 
                 copy.on("click", _copy_path)
 
-    def set_expanded(expanded: bool) -> None:
-        panel.visible = expanded
-        button.props(f"aria-expanded={str(expanded).lower()}")
+    # Keep the disclosure usable after the dashboard server exits.
+    expanded = "window.traceMLNavigation.runDetails"
+    panel.props[":style"] = f"{expanded} ? null : {{display: 'none'}}"
+    button.props["aria-controls"] = getattr(panel, "html_id", f"c{panel.id}")
+    button.props[":aria-expanded"] = expanded
+    button.on("click", js_handler=f"() => {{ {expanded} = !{expanded} }}")
 
-    set_expanded(False)
-    button.props(f"aria-controls=c{panel.id}")
-    button.on("click", lambda: set_expanded(not panel.visible))
+    def set_expanded(value: bool) -> None:
+        button.client.run_javascript(f"{expanded} = {json.dumps(value)}")
+
     cards["set_expanded"] = set_expanded
     cards["has_details"] = bool(script or artifact or long_name)
     button.visible = cards["has_details"]
