@@ -74,20 +74,27 @@ def test_init_disabled_is_noop(initialization, monkeypatch):
     assert os.environ["TRACEML_DISABLED"] == "1"
 
 
-def test_init_disabled_via_env(initialization, monkeypatch):
-    import traceml_ai.runtime.lifecycle as lifecycle
-
-    monkeypatch.setenv("TRACEML_DISABLED", "1")
+@pytest.mark.parametrize("value", ["1", "true"])
+def test_init_disabled_via_env(initialization, monkeypatch, value):
+    monkeypatch.setenv("TRACEML_DISABLED", value)
     started = []
-    monkeypatch.setattr(lifecycle, "get_active_runtime_handle", lambda: None)
+    patched = []
     monkeypatch.setattr(
-        lifecycle, "start_runtime", lambda *a, **k: started.append(1)
+        initialization,
+        "_start_runtime_for_init",
+        lambda **kwargs: started.append(kwargs),
+    )
+    monkeypatch.setattr(
+        initialization,
+        "_apply_requested_patches",
+        lambda cfg: patched.append(cfg),
     )
 
     cfg = initialization.init()  # mode defaults to 'auto'; disabled env wins
 
     assert cfg.disabled is True
     assert started == []
+    assert patched == []
 
 
 def test_direct_runtime_settings_default_to_summary(

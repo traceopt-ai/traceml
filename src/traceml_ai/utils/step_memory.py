@@ -6,7 +6,6 @@ step. Device identity stays in the event. This path assumes one sequential
 training-step producer and one tracked device per process.
 """
 
-import os
 import time
 
 import torch
@@ -17,10 +16,11 @@ from traceml_ai.instrumentation.step_events import (
     record_step_memory_event,
 )
 from traceml_ai.runtime.state import should_record_trace_events
+from traceml_ai.utils.env import traceml_disabled
 
 
 def _traceml_disabled() -> bool:
-    return os.environ.get("TRACEML_DISABLED") == "1"
+    return traceml_disabled()
 
 
 class StepMemoryTracker:

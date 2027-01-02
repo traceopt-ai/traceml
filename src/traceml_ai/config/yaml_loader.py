@@ -31,6 +31,7 @@ from traceml_ai.telemetry.retention import (
     DEFAULT_HISTORY_RETENTION_S,
     parse_history_retention,
 )
+from traceml_ai.utils.env import env_is_true
 
 _log = logging.getLogger(__name__)
 
@@ -78,9 +79,6 @@ BUILT_IN_DEFAULTS: dict[str, Any] = {
     "export_streams": "step_time",
     "exporter_hostname": False,
 }
-
-# Env var strings treated as True for bool fields.
-_BOOL_ENV_TRUE = frozenset({"1", "true", "yes"})
 
 _POSITIVE_FLOAT_KEYS = frozenset({"interval", "finalize_timeout_sec"})
 
@@ -314,7 +312,7 @@ def _coerce_env(key: str, raw_env: str) -> Any:
                 f"[TraceML] env var {env_var}={raw_env!r}: {exc}"
             ) from None
     if expected_type is bool:
-        return raw_env.strip().lower() in _BOOL_ENV_TRUE
+        return env_is_true(raw_env)
     if expected_type is int:
         try:
             number = int(raw_env)

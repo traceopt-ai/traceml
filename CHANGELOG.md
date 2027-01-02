@@ -43,6 +43,11 @@ which carry the full historical notes for versions predating this file.
   that moves every batch before the step no longer reports `h2d_ms`; move
   the batch inside the step to time it.
 
+- `TRACEML_DISABLED` now also turns TraceML off for `true` and `yes`, in any
+  letter case and with spaces around the value, as the YAML config already
+  does. Only `1` did so before. A job that sets `TRACEML_DISABLED=true` was
+  traced until now and is not traced after this change (#837).
+
 - Host-to-device timing now records transfers that name the GPU by its
   ordinal, such as `batch.to(rank)` or `batch.to(device=0)`. These calls
   were not timed before, so `h2d_ms` can now be higher for such scripts.

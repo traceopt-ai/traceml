@@ -83,6 +83,7 @@ from traceml_ai.runtime.settings import (
     resolve_on_missing_aggregator,
 )
 from traceml_ai.sdk.protocol import load_json_or_none
+from traceml_ai.utils.env import traceml_disabled
 from traceml_ai.utils.msgpack_codec import Decoder as MsgpackDecoder
 from traceml_ai.utils.torch_support import torch_available
 
@@ -490,8 +491,8 @@ def _disable_traceml_requested(
     args: argparse.Namespace, environ: Mapping[str, str]
 ) -> bool:
     """Return True when the CLI or parent environment requests native launch."""
-    return bool(getattr(args, "disable_traceml", False)) or (
-        environ.get("TRACEML_DISABLED") == "1"
+    return bool(getattr(args, "disable_traceml", False)) or traceml_disabled(
+        environ
     )
 
 
@@ -517,7 +518,7 @@ def _launch_disabled_process(
     disabled_via = (
         "--disable-traceml"
         if bool(getattr(args, "disable_traceml", False))
-        else "TRACEML_DISABLED=1"
+        else f"TRACEML_DISABLED={os.environ['TRACEML_DISABLED'].strip()}"
     )
     print(
         f"[TraceML] TraceML is disabled via {disabled_via}. "
