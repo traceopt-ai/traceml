@@ -1,10 +1,9 @@
 """TraceML handler for MONAI's ``SupervisedTrainer``.
 
-MONAI's engines are Ignite engines. ``TraceMLHandler`` is a MONAI handler:
-pass it in ``train_handlers=[...]`` and it times each training step from the
-engine's own events. One TraceML step is one optimizer update, as with the
-Lightning callback, so under ``accumulation_steps`` a step spans several
-iterations.
+``traceml run`` attaches ``TraceMLHandler`` automatically. For manual setup,
+pass it in ``train_handlers=[...]``. The handler uses the engine's Ignite
+events to time each training step. One TraceML step is one optimizer
+update, so a step can span several iterations under gradient accumulation.
 """
 
 from __future__ import annotations
@@ -12,6 +11,7 @@ from __future__ import annotations
 import os
 import sys
 import time
+from contextlib import ExitStack, contextmanager
 from typing import Optional
 
 from traceml_ai.instrumentation.patches.h2d_auto_timer_patch import (
@@ -343,29 +343,45 @@ class TraceMLHandler:
                 "handler per trainer. This attach is ignored."
             )
             return
-        self._engine = engine
-        engine._traceml_handler = self
         original_run = engine.run
 
         def run(*args, **kwargs):
-            self._best_effort("run start", self._start_run, engine)
-            try:
+            with self._trace_run(engine):
                 return original_run(*args, **kwargs)
-            finally:
-                self._best_effort("run end", self._end_run, engine)
 
-        engine.run = run
-        engine.add_event_handler(Events.GET_BATCH_STARTED, self._fetch_start)
-        engine.add_event_handler(Events.GET_BATCH_COMPLETED, self._fetch_end)
-        engine.add_event_handler(
-            IterationEvents.LOSS_COMPLETED, self._loss_completed
-        )
-        engine.add_event_handler(
-            IterationEvents.BACKWARD_COMPLETED, self._backward_completed
-        )
-        engine.add_event_handler(
-            IterationEvents.MODEL_COMPLETED, self._model_completed
-        )
+        with ExitStack() as cleanup:
+            self._register_events(engine, cleanup)
+            engine.run = run
+            # An explicit handler belongs to the trainer for its lifetime.
+            cleanup.pop_all()
+
+    def _register_events(self, engine, cleanup: ExitStack) -> None:
+        """Roll back partial registration and remove only our own callbacks."""
+        for event, callback in (
+            (Events.GET_BATCH_STARTED, self._fetch_start),
+            (Events.GET_BATCH_COMPLETED, self._fetch_end),
+            (IterationEvents.LOSS_COMPLETED, self._loss_completed),
+            (IterationEvents.BACKWARD_COMPLETED, self._backward_completed),
+            (IterationEvents.MODEL_COMPLETED, self._model_completed),
+        ):
+            handle = engine.add_event_handler(event, callback)
+            cleanup.callback(self._best_effort, "detach", handle.remove)
+        engine._traceml_handler = self
+        self._engine = engine
+        cleanup.callback(self._best_effort, "detach", self._detach, engine)
+
+    def _detach(self, engine) -> None:
+        if getattr(engine, "_traceml_handler", None) is self:
+            del engine._traceml_handler
+        self._engine = None
+
+    @contextmanager
+    def _trace_run(self, engine):
+        self._best_effort("run start", self._start_run, engine)
+        try:
+            yield
+        finally:
+            self._best_effort("run end", self._end_run, engine)
 
     def _best_effort(self, where: str, fn, *args):
         try:

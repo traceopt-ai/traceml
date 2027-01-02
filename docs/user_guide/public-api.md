@@ -1,9 +1,9 @@
 # Public API
 
-For supported Hugging Face Trainer, Lightning, and RF-DETR training, start
-with `traceml run train.py`. The launcher attaches the integration; you do not
-need the Python setup calls below. See [Integrations](integrations.md) for
-supported paths and explicit setup in other frameworks.
+Use `traceml run train.py` for standard Hugging Face Trainer, Lightning,
+RF-DETR, or MONAI `SupervisedTrainer` scripts. The launcher attaches the
+integration automatically. See [Integrations](integrations.md) for supported
+paths and explicit setup in other frameworks.
 
 Use this reference for custom-loop instrumentation, summary export, and
 advanced launches. Import the stable core API from `traceml_ai`:
@@ -483,9 +483,11 @@ is reused. See the [RF-DETR guide](integrations/rfdetr.md) for supported modes.
 
 ### MONAI
 
-Call `init()` before building the trainer, then pass `TraceMLHandler()` in
-`train_handlers`. See the [MONAI guide](integrations/monai.md) for the seam
-each phase is measured from.
+Run a standard `SupervisedTrainer` script with `traceml run train.py` to
+attach `TraceMLHandler` automatically. TraceML reuses compatible manual setup.
+For direct launches, call `init()` before building the trainer and pass
+`TraceMLHandler()` in `train_handlers`. See the
+[MONAI guide](integrations/monai.md) for timing boundaries and limitations.
 
 ::: traceml_ai.integrations.monai.init
     options:

@@ -42,6 +42,7 @@ from traceml_ai.instrumentation.step_events import (  # noqa: E402
     drain_step_time_batches,
 )
 from traceml_ai.integrations import monai as traceml_monai  # noqa: E402
+from traceml_ai.runtime import monai_auto  # noqa: E402
 from traceml_ai.runtime.state import (  # noqa: E402
     configure_trace_recording,
     get_trace_session_state,
@@ -204,6 +205,137 @@ def _count(events, name):
 
 def _pending():
     return len(begin_step_capture().timing_events)
+
+
+@pytest.fixture
+def auto_attach():
+    original = SupervisedTrainer.run
+    hook = monai_auto.install()
+    try:
+        yield
+    finally:
+        monai_auto.uninstall(hook)
+    assert SupervisedTrainer.run is original
+
+
+@pytest.mark.parametrize("setup", ["auto", "init", "handler"])
+def test_auto_attach_trains_once_per_update_across_inference(
+    auto_attach, setup, capsys
+):
+    explicit = traceml_monai.init() if setup != "auto" else None
+    handlers = [traceml_monai.TraceMLHandler()] if setup == "handler" else []
+    trainer = _trainer(
+        handlers,
+        loader=ThreadDataLoader(Volumes(), batch_size=2),
+        accumulation_steps=3,
+    )
+    updates = []
+    trainer.optimizer.register_step_post_hook(
+        lambda *_: updates.append(trainer.state.iteration)
+    )
+    starts = []
+    trainer.add_event_handler(
+        Events.STARTED,
+        lambda _: starts.append(traceml_monai.get_init_config()),
+    )
+    for first_step in (1, 3):
+        trainer.run()
+        batches = drain_step_time_batches()
+        assert [b.step for b in batches] == [first_step, first_step + 1]
+        for phase in (STEP, FETCH, FORWARD, BACKWARD):
+            assert [_count(b.events, phase) for b in batches] == [3, 1]
+        assert [_count(b.events, OPTIMIZER) for b in batches] == [1, 1]
+        assert traceml_monai.get_init_config() is explicit
+        config = starts[-1]
+        assert config is not None and config.patch_h2d
+        assert not (
+            config.patch_dataloader
+            or config.patch_forward
+            or config.patch_backward
+        )
+        assert not traceml_monai._fetch_patch_installed()
+        assert getattr(trainer, "_traceml_handler", None) is (
+            handlers[0] if handlers else None
+        )
+        with torch.no_grad():
+            for batch in DataLoader(Volumes(), batch_size=2):
+                trainer.network(batch["image"])
+        assert _pending() == 0
+
+    assert len(starts) == 2
+    assert updates == [3, 4, 3, 4]
+    assert WARNING not in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_auto_attach_releases_init_for_lightning(
+    auto_attach, fails, monkeypatch
+):
+    from traceml_ai.integrations import lightning
+    from traceml_ai.runtime.arming import is_tracing_armed
+
+    # Other integration tests may have already patched Tensor.to.
+    original = h2d_auto_timer_patch._ORIG_TENSOR_TO
+    monkeypatch.setattr(torch.Tensor, "to", original)
+    monkeypatch.setattr(
+        torch.Tensor, "_traceml_h2d_patched", False, raising=False
+    )
+    trainer = _trainer([], network=FailsAt(3) if fails else None)
+    if fails:
+        with pytest.raises(RuntimeError, match="boom"):
+            trainer.run()
+    else:
+        trainer.run()
+
+    assert torch.Tensor.to is original
+    assert not is_tracing_armed()
+    assert lightning._auto_config_is_compatible(
+        traceml_monai.get_init_config()
+    )
+    assert lightning.init().patch_dataloader
+    assert torch.Tensor.to is h2d_auto_timer_patch._traceml_tensor_to
+
+
+def test_auto_attach_drops_failed_group_and_restores_trainer(auto_attach):
+    trainer = _trainer([], network=FailsAt(3), accumulation_steps=2)
+    prepare, inferer = trainer.prepare_batch, trainer.inferer
+    with pytest.raises(RuntimeError, match="boom"):
+        trainer.run()
+    assert sorted(_published()) == [1]
+    assert _pending() == 0
+    assert trainer.prepare_batch is prepare and trainer.inferer is inferer
+    assert not trainer.optimizer._optimizer_step_pre_hooks
+    assert not trainer.optimizer._optimizer_step_post_hooks
+    assert not trainer._event_handlers[Events.GET_BATCH_STARTED]
+
+    _trainer([]).run()
+    assert sorted(_published()) == [2, 3, 4, 5]
+
+
+def test_failed_auto_attach_leaves_training_intact(auto_attach, monkeypatch):
+    trainer = _trainer([])
+    add_handler = trainer.add_event_handler
+
+    def fail_second(event, callback):
+        if event == Events.GET_BATCH_COMPLETED:
+            raise RuntimeError("attachment failed")
+        return add_handler(event, callback)
+
+    monkeypatch.setattr(trainer, "add_event_handler", fail_second)
+    trainer.run()
+    assert trainer.state.iteration == 4
+    assert not trainer._event_handlers[Events.GET_BATCH_STARTED]
+    assert traceml_monai.get_init_config() is None
+    assert _published() == {}
+
+
+def test_auto_attach_skips_unsupported_and_respects_user_init(auto_attach):
+    _trainer([], cls=OverridesIteration).run()
+    assert traceml_monai.get_init_config() is None
+    config = traceml.init(mode="manual")
+    _trainer([]).run()
+    assert traceml_monai.get_init_config() is config
+    assert _published() == {}
 
 
 def _outside(events, windows):

@@ -173,8 +173,8 @@
     {
       "id": "monai",
       "stack": "MONAI",
-      "setup": "Handler setup",
-      "recommended_api": "traceml_ai.integrations.monai.init() + TraceMLHandler in train_handlers",
+      "setup": "Zero-code launch",
+      "recommended_api": "traceml run train.py (standard SupervisedTrainer) or init() + TraceMLHandler for manual setup",
       "guide": "user_guide/integrations/monai.md",
       "tested_dependency_range": "A dedicated CPU CI job pins monai==1.6.* with pytorch-ignite==0.5.*, and reruns the same tests at the declared floor pytorch-ignite==0.4.11. The one-T4 spleen notebook ran MONAI 1.6.0, Ignite 0.5.5 and torch 2.11.0+cu130. This is not a broad compatibility matrix.",
       "coverage": {

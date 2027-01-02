@@ -9,42 +9,17 @@ installed.
 pip install traceml-ai
 ```
 
-## Add the handler
-
-Initialize the MONAI integration before building your `SupervisedTrainer`,
-then add `TraceMLHandler()` to its `train_handlers`. Keep your existing
-handlers alongside it.
-
-```python
-from monai.engines import SupervisedTrainer
-from traceml_ai.integrations import monai as traceml_monai
-
-traceml_monai.init()
-
-trainer = SupervisedTrainer(
-    device=device,
-    max_epochs=5,
-    train_data_loader=loader,
-    network=network,
-    optimizer=optimizer,
-    loss_function=loss_function,
-    train_handlers=[traceml_monai.TraceMLHandler()],
-)
-trainer.run()
-```
-
-Use both the integration's `init()` and its handler. Do not also call generic
-`traceml.init()`: MONAI's handler measures batch fetching through engine events,
-so it requires the generic DataLoader timing patch to stay disabled.
-
 ## Run
 
 ```bash
 traceml run train.py
 ```
 
-The command starts TraceML's collector and runs your script. MONAI requires the
-handler setup above; it is not attached automatically by the launcher.
+Your standard `SupervisedTrainer` script needs no TraceML imports. The
+launcher attaches `TraceMLHandler` automatically when training starts and
+keeps your existing MONAI handlers. If you already use the
+[manual setup](#manual-setup), TraceML reuses it without adding a second
+handler.
 
 ## Read the result
 
@@ -91,11 +66,41 @@ shorter group.
 
 Batch fetching appears separately as **Input Wait**. The traced iteration runs
 from `prepare_batch()` through the handler's `MODEL_COMPLETED` callback.
-Evaluation is not traced by this handler. For `ThreadDataLoader`, Input Wait
-measures how long the training thread waits, not how long the background
-thread spends preparing data.
+TraceML uses Ignite's fetch events and leaves the generic PyTorch DataLoader
+timing patch off. With `ThreadDataLoader`, Input Wait measures how long the
+training thread waits for a batch. Validation, inference, and batch fetching
+after training stay outside the training measurements.
 
 ## Advanced options
+
+### Manual setup
+
+For direct `python` or `torchrun` launches, start an aggregator with
+[`traceml serve`](../public-api.md#direct-launch-with-traceml-serve) first.
+Initialize the MONAI integration before building your `SupervisedTrainer`,
+then add `TraceMLHandler()` alongside your existing `train_handlers`.
+
+```python
+from monai.engines import SupervisedTrainer
+from traceml_ai.integrations import monai as traceml_monai
+
+traceml_monai.init()
+
+trainer = SupervisedTrainer(
+    device=device,
+    max_epochs=5,
+    train_data_loader=loader,
+    network=network,
+    optimizer=optimizer,
+    loss_function=loss_function,
+    train_handlers=[traceml_monai.TraceMLHandler()],
+)
+trainer.run()
+```
+
+Use only `traceml_monai.init()` to initialize TraceML. Calling generic
+`traceml.init()` with its defaults enables the DataLoader timing patch,
+which would count each fetch twice.
 
 ### Complete examples
 
@@ -161,10 +166,11 @@ the update inside the kernel, so the event is recorded.
 - **Supported engine.** The handler supports `SupervisedTrainer` with MONAI's
   standard `_iteration`, including subclasses that inherit it. GAN trainers,
   evaluators, `iteration_update=` replacements, and overridden iterations
-  receive a warning and are not traced.
-- **Initialization and duplicates.** Generic initialization with the DataLoader
-  patch enabled causes the handler to skip tracing with a warning. A duplicate
-  handler on the same trainer is also refused to avoid double counting.
+  are outside this integration's scope.
+- **Initialization and duplicates.** Automatic attachment leaves your existing
+  TraceML configuration in place. It skips tracing with a warning if that
+  configuration differs from the MONAI integration's H2D-only setup. A second
+  handler on the same trainer is refused to avoid double counting.
 - **Unknown-length accumulation.** Unfinished groups are discarded when MONAI
   clears their gradients or when the run ends. See the accumulation note below.
 
@@ -175,9 +181,10 @@ the update inside the kernel, so the event is recorded.
   the object is not MONAI's `Inferer` for an `isinstance` check, `repr` shows
   the proxy, and it does not deepcopy. The original is restored at every run
   exit, including after an exception.
-- **Cleanup.** `engine.run` stays wrapped, and the engine keeps a marker naming its handler,
-  for the life of the engine. Only `prepare_batch` and `inferer` are put back at
-  a run exit.
+- **Cleanup.** When training ends or raises an exception, TraceML removes
+  its optimizer hooks, restores `prepare_batch` and `inferer`, and discards
+  any unfinished group. Automatically attached handlers are removed after
+  each run. Manually attached handlers stay on the trainer for its next run.
 - **Optimizer scope.** Optimizer time is `optimizer.step()` only. A step-interval scheduler, such as
   `LrScheduleHandler(epoch_level=False)`, runs on `ITERATION_COMPLETED`, so it
   is in neither the optimizer phase nor the step.
