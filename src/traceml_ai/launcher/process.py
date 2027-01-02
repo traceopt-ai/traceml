@@ -343,6 +343,7 @@ def terminate_process_group(
     if proc is None or proc.poll() is not None:
         return
 
+    eof_timed_out = False
     if _IS_WINDOWS and graceful_stdin and proc.stdin is not None:
         # Windows termination does not deliver a catchable SIGTERM. The
         # aggregator watches this pipe and finalizes when its writer closes.
@@ -350,16 +351,19 @@ def terminate_process_group(
             proc.stdin.close()
             proc.wait(timeout=timeout_sec)
             return
-        except (OSError, subprocess.TimeoutExpired):
+        except subprocess.TimeoutExpired:
+            # The graceful wait has already consumed its timeout.
+            eof_timed_out = True
+        except OSError:
             pass
 
-    if _IS_WINDOWS:
+    if not eof_timed_out and _IS_WINDOWS:
         if not _taskkill_tree(proc.pid, force=False):
             try:
                 proc.terminate()
             except Exception:
                 pass
-    else:
+    elif not eof_timed_out:
         try:
             os.killpg(proc.pid, signal.SIGTERM)
         except Exception:
@@ -368,11 +372,12 @@ def terminate_process_group(
             except Exception:
                 pass
 
-    try:
-        proc.wait(timeout=timeout_sec)
-        return
-    except Exception:
-        pass
+    if not eof_timed_out:
+        try:
+            proc.wait(timeout=timeout_sec)
+            return
+        except Exception:
+            pass
 
     if _IS_WINDOWS:
         if not _taskkill_tree(proc.pid, force=True):

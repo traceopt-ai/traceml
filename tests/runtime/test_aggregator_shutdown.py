@@ -42,4 +42,28 @@ def test_windows_aggregator_falls_back_when_eof_does_not_stop_it(monkeypatch):
     process.terminate_process_group(child, timeout_sec=1, graceful_stdin=True)
 
     child.stdin.close.assert_called_once()
-    kill.assert_called_once_with(123, force=False)
+    kill.assert_called_once_with(123, force=True)
+    assert child.wait.call_count == 2
+
+
+def test_watchdog_stderr_preserves_diagnostics_until_pipe_breaks():
+    from io import StringIO
+    from traceml_ai.aggregator.aggregator_main import _PipeSafeStderr
+
+    class Reader(StringIO):
+        broken = False
+
+        def write(self, text):
+            if self.broken:
+                raise BrokenPipeError()
+            return super().write(text)
+
+    reader = Reader()
+    stream = _PipeSafeStderr(reader)
+    stream.write("finalizing")
+    stream.flush()
+    assert reader.getvalue() == "finalizing"
+    reader.broken = True
+    stream.write("after close")
+    assert stream.stream is not reader
+    stream.stream.close()
