@@ -336,18 +336,34 @@ def _taskkill_tree(pid: int, *, force: bool) -> bool:
 def terminate_process_group(
     proc: Optional[subprocess.Popen],
     timeout_sec: float = DEFAULT_SHUTDOWN_TIMEOUT_SEC,
+    *,
+    graceful_stdin: bool = False,
 ) -> None:
     """Best-effort termination for a subprocess process group."""
     if proc is None or proc.poll() is not None:
         return
 
-    if _IS_WINDOWS:
+    eof_timed_out = False
+    if _IS_WINDOWS and graceful_stdin and proc.stdin is not None:
+        # Windows termination does not deliver a catchable SIGTERM. The
+        # aggregator watches this pipe and finalizes when its writer closes.
+        try:
+            proc.stdin.close()
+            proc.wait(timeout=timeout_sec)
+            return
+        except subprocess.TimeoutExpired:
+            # The graceful wait has already consumed its timeout.
+            eof_timed_out = True
+        except OSError:
+            pass
+
+    if not eof_timed_out and _IS_WINDOWS:
         if not _taskkill_tree(proc.pid, force=False):
             try:
                 proc.terminate()
             except Exception:
                 pass
-    else:
+    elif not eof_timed_out:
         try:
             os.killpg(proc.pid, signal.SIGTERM)
         except Exception:
@@ -356,11 +372,12 @@ def terminate_process_group(
             except Exception:
                 pass
 
-    try:
-        proc.wait(timeout=timeout_sec)
-        return
-    except Exception:
-        pass
+    if not eof_timed_out:
+        try:
+            proc.wait(timeout=timeout_sec)
+            return
+        except Exception:
+            pass
 
     if _IS_WINDOWS:
         if not _taskkill_tree(proc.pid, force=True):

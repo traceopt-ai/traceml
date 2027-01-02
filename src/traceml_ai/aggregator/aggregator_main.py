@@ -185,6 +185,38 @@ def _wait_for_launcher_eof(fd: int) -> None:
         time.sleep(0.5)
 
 
+class _PipeSafeStderr:
+    """Keep diagnostics available until the launcher's stderr reader disappears."""
+
+    def __init__(self, stream: Any) -> None:
+        self.stream = stream
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self.stream, name)
+
+    def _discard(self) -> None:
+        old = self.stream
+        self.stream = open(os.devnull, "w", encoding="utf-8")
+        # Prevent buffered writes to the original fd from failing at interpreter exit.
+        try:
+            os.dup2(self.stream.fileno(), old.fileno())
+        except (OSError, ValueError, AttributeError):
+            pass
+
+    def write(self, text: str) -> int:
+        try:
+            return self.stream.write(text)
+        except BrokenPipeError:
+            self._discard()
+            return self.stream.write(text)
+
+    def flush(self) -> None:
+        try:
+            self.stream.flush()
+        except BrokenPipeError:
+            self._discard()
+
+
 def _install_launcher_watchdog(
     fd: int,
     stop_event: threading.Event,
@@ -215,19 +247,15 @@ def _install_launcher_watchdog(
         try:
             logger.info("[TraceML] Launcher exited; stopping aggregator")
             print(
-                "[TraceML] Launcher exited; stopping aggregator.",
+                "[TraceML] Launcher pipe closed; stopping aggregator.",
                 file=sys.stderr,
                 flush=True,
             )
         except Exception:
             pass
-        # The launcher was the only reader of this process's stderr pipe,
-        # so every later write there would raise BrokenPipeError and end
-        # the shutdown with a traceback instead of exit code 0.
-        try:
-            sys.stderr = open(os.devnull, "w", encoding="utf-8")
-        except OSError:
-            pass
+        # EOF can also be an intentional stop while the launcher still drains stderr.
+        # Preserve diagnostics until a write actually encounters a closed pipe.
+        sys.stderr = _PipeSafeStderr(sys.stderr)
         stop_event.set()
 
     threading.Thread(
