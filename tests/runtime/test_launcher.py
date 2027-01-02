@@ -986,19 +986,20 @@ def _aggregator_env(
     return observed
 
 
-@pytest.mark.parametrize(
-    "flags, parent, expected",
-    [([], None, "0"), ([], "1", "1"), (["--collective-timing"], "0", "1")],
-)
-def test_collective_timing_launch_env(
-    monkeypatch, tmp_path, flags, parent, expected
-):
-    key = "TRACEML_COLLECTIVE_TIMING"
-    if parent is None:
-        monkeypatch.delenv(key, raising=False)
-    else:
-        monkeypatch.setenv(key, parent)
-    assert _aggregator_env(monkeypatch, tmp_path, *flags)[key] == expected
+def test_collective_timing_is_not_a_launcher_option():
+    with pytest.raises(SystemExit):
+        build_parser().parse_args(["run", "train.py", "--collective-timing"])
+
+
+def test_collective_timing_yaml_key_is_ignored(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("TRACEML_COLLECTIVE_TIMING", raising=False)
+    (tmp_path / "traceml.yaml").write_text("collective_timing: true\n")
+    with pytest.warns(
+        UserWarning, match="unknown config key 'collective_timing'"
+    ):
+        env = _aggregator_env(monkeypatch, tmp_path)
+    assert "TRACEML_COLLECTIVE_TIMING" not in env
 
 
 def test_run_passes_exporter_flags_to_the_aggregator_env(

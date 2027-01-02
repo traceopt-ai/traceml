@@ -45,10 +45,14 @@ from traceml_ai.aggregator.sqlite_writers import (
     stdout_stderr as stdout_stderr_writer,
 )
 from traceml_ai.aggregator.sqlite_writers import (
+    step_communication as communication_writer,
+)
+from traceml_ai.aggregator.sqlite_writers import (
     step_memory as step_memory_writer,
 )
 from traceml_ai.aggregator.sqlite_writers import step_time as step_time_writer
 from traceml_ai.aggregator.sqlite_writers import system as system_writer
+from traceml_ai.runtime.state import _COLLECTIVE_TIMING_ENABLED
 from traceml_ai.telemetry.envelope import normalize_telemetry_envelope
 
 SCHEMA_VERSION = 1
@@ -251,6 +255,26 @@ class StdoutStderrRecord(Record):
     line: str
 
 
+@_record("step_communication", "step_communication_samples")
+class StepCommunicationRecord(Record):
+    """Cumulative communication work for the launch step, not elapsed time."""
+
+    observed_timestamp_unix_ns: int
+    rank: Optional[int]
+    global_rank: Optional[int]
+    local_rank: Optional[int]
+    world_size: Optional[int]
+    local_world_size: Optional[int]
+    node_rank: Optional[int]
+    hostname: Optional[str]
+    timestamp_unix_ns: Optional[int]
+    seq: Optional[int]
+    step: int
+    communication_work_ms: Optional[float]
+    collective_count: int
+    untimed_count: int
+
+
 RECORD_TYPES = (
     StepTimeRecord,
     StepMemoryRecord,
@@ -261,7 +285,6 @@ RECORD_TYPES = (
     StdoutStderrRecord,
 )
 
-_RECORD_BY_TABLE = {cls.TABLE: cls for cls in RECORD_TYPES}
 
 # The same projection writers, in the same order, as the SQLite writer's
 # projection list; every table they write has a record.
@@ -286,6 +309,13 @@ _WRITER_STREAMS = {
 }
 
 
+# Internal builds opt in before the aggregator imports its registries.
+if _COLLECTIVE_TIMING_ENABLED:
+    RECORD_TYPES += (StepCommunicationRecord,)
+    _WRITERS += (communication_writer,)
+    _WRITER_STREAMS[communication_writer] = (StepCommunicationRecord.STREAM,)
+
+_RECORD_BY_TABLE = {cls.TABLE: cls for cls in RECORD_TYPES}
 _ALL_STREAMS = frozenset(cls.STREAM for cls in RECORD_TYPES)
 
 

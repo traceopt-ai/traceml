@@ -14,6 +14,9 @@ from enum import Enum
 from threading import RLock
 from typing import Callable, Optional
 
+# Internal tests opt in before registry imports in every rank and aggregator.
+_COLLECTIVE_TIMING_ENABLED = False
+
 
 class TraceMLRecordingStatus(Enum):
     """Lifecycle state for TraceML telemetry recording."""
