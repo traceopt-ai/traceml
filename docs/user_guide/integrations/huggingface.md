@@ -57,6 +57,11 @@ One reported step covers one optimizer update attempt. With
 TraceML adds their timings and records peak CUDA memory across the group.
 The final group can contain fewer microbatches.
 
+Try the [TRL and LoRA gradient accumulation notebook](https://colab.research.google.com/github/traceopt-ai/traceml/blob/main/notebooks/huggingface_trl_lora_gradient_accumulation.ipynb)
+to compare four microbatches of one example with two microbatches of two.
+It uses `traceml run` with `SFTTrainer` and compares training time, step
+timings and peak CUDA memory at the same effective batch size.
+
 Batch fetching appears separately as **Input Wait**; GPU transfer and compute
 contribute to traced training time. Evaluation and prediction are excluded.
 
