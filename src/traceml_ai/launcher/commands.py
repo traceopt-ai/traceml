@@ -1428,6 +1428,7 @@ def launch_process(script_path: str, args: argparse.Namespace) -> None:
                             float(env["TRACEML_FINALIZE_TIMEOUT_SEC"])
                             + DEFAULT_SHUTDOWN_TIMEOUT_SEC
                         ),
+                        graceful_stdin=True,
                     ),
                 )
                 aggregator_exit_code = agg_proc.returncode
