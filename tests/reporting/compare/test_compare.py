@@ -176,6 +176,17 @@ def _step_memory_section(
     }
 
 
+def _no_gpu_section() -> dict:
+    return {
+        "diagnosis": {
+            "status": "NO GPU",
+            "reason": "No GPU telemetry.",
+            "action": "n/a",
+        },
+        "metadata": {"mode": "no_data"},
+    }
+
+
 def _payload_with_sections(
     *,
     include_step_time: bool = True,
@@ -801,6 +812,51 @@ def test_compare_fully_comparable_stable_runs_can_still_be_equivalent() -> (
     )
 
 
+@pytest.mark.parametrize(
+    ("candidate_ms", "expected"),
+    [(600.0, "REGRESSION"), (300.0, "EQUIVALENT"), (150.0, "IMPROVEMENT")],
+)
+def test_cpu_only_verdict_uses_step_time(candidate_ms, expected) -> None:
+    lhs = _payload_with_sections(step_memory=_no_gpu_section())
+    rhs = _payload_with_sections(
+        step_time=_step_time_section(total_step_ms=candidate_ms),
+        step_memory=_no_gpu_section(),
+    )
+
+    verdict = _build_compare(lhs, rhs)["verdict"]
+
+    assert verdict["status"] == expected
+    assert verdict["comparability"]["overall"]["state"] == "comparable"
+    assert verdict["comparability"]["step_memory"]["state"] == "missing_both"
+
+
+def test_compare_cpu_only_requires_step_time_on_both_sides() -> None:
+    lhs = _payload_with_sections(step_memory=_no_gpu_section())
+    rhs = _payload_with_sections(
+        include_step_time=False, step_memory=_no_gpu_section()
+    )
+
+    verdict = _build_compare(lhs, rhs)["verdict"]
+
+    assert verdict["status"] == "INCONCLUSIVE"
+    assert verdict["comparability"]["overall"]["state"] == "insufficient"
+
+
+@pytest.mark.parametrize(
+    "rhs_memory",
+    [_step_memory_section(), {"diagnosis": {"status": "NO DATA"}}],
+)
+def test_cpu_only_verdict_requires_no_gpu_on_both_sides(rhs_memory) -> None:
+    lhs = _payload_with_sections(step_memory=_no_gpu_section())
+    rhs = _payload_with_sections(
+        step_time=_step_time_section(total_step_ms=600.0),
+        step_memory=rhs_memory,
+    )
+
+    for a, b in ((lhs, rhs), (rhs, lhs)):
+        assert _build_compare(a, b)["verdict"]["status"] == "INCONCLUSIVE"
+
+
 def test_compare_one_comparable_domain_and_one_missing_domain_is_not_equivalent() -> (
     None
 ):
@@ -918,14 +974,7 @@ def test_compare_text_keeps_a_long_diagnosis_readable_and_metric_columns() -> (
 
 
 def test_compare_text_skips_the_table_when_a_section_has_no_rows() -> None:
-    no_gpu = {
-        "diagnosis": {
-            "status": "NO GPU",
-            "reason": "No GPU telemetry.",
-            "action": "n/a",
-        },
-        "metadata": {"mode": "no_data"},
-    }
+    no_gpu = _no_gpu_section()
     lhs = _payload_with_sections(step_memory=no_gpu)
     rhs = _payload_with_sections(step_memory=no_gpu)
     compare_payload = _build_compare(lhs, rhs)
