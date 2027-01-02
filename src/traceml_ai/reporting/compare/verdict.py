@@ -19,6 +19,9 @@ from traceml_ai.reporting.compare.policy import (
     step_time_status_rank,
 )
 
+# The diagnosis a run gets when it had no GPU: there is no peak memory to report.
+NO_GPU_DIAGNOSIS = "NO GPU"
+
 
 class VerdictPriority:
     """Sequential order for choosing the primary compare finding."""
@@ -86,9 +89,21 @@ def _primary_availability(context: CompareVerdictContext) -> str:
     )
     if step and memory:
         return "comparable"
+    # Two runs on machines without a GPU have no peak memory to compare, and step
+    # time is then the whole comparison. One run with a GPU still needs both.
+    if step and _both_runs_without_a_gpu(context):
+        return "comparable"
     if step or memory:
         return "partial"
     return "insufficient"
+
+
+def _both_runs_without_a_gpu(context: CompareVerdictContext) -> bool:
+    step_memory = context.section("step_memory")
+    return (
+        _status(step_memory, "lhs") == NO_GPU_DIAGNOSIS
+        and _status(step_memory, "rhs") == NO_GPU_DIAGNOSIS
+    )
 
 
 def _metric_state(metric: Dict[str, Any]) -> str:
