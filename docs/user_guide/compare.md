@@ -73,7 +73,10 @@ names, but their values are GiB calculated as bytes divided by `1024³`.
 DataLoader Fetch (CPU) is supplemental evidence; it is not added to Input Wait
 or Step Time.
 
-Missing measurements appear as unavailable rather than zero. Read the report's
+Missing measurements appear as unavailable rather than zero. When both runs
+report `NO GPU` for step memory and both have Step Time, the verdict uses Step
+Time alone; if only one run has GPU memory data or Step Time is missing, the
+verdict remains `INCONCLUSIVE`. Read the report's
 notes when evidence is partial or the timing clocks differ. For the meaning of
 individual measurements, see [Reading the Output](reading-output.md).
 

@@ -950,6 +950,71 @@ def test_compare_text_skips_the_table_when_a_section_has_no_rows() -> None:
     assert not any(line.startswith("Metric") for line in block)
 
 
+def _no_gpu_step_memory() -> dict:
+    return {
+        "diagnosis": {
+            "status": "NO GPU",
+            "reason": "No GPU telemetry.",
+            "action": "n/a",
+        },
+        "metadata": {"mode": "no_data"},
+    }
+
+
+def test_compare_verdict_cpu_only_runs_use_step_time() -> None:
+    no_gpu = _no_gpu_step_memory()
+    slower_lhs = _payload_with_sections(
+        step_time=_step_time_section(total_step_ms=200.0),
+        step_memory=no_gpu,
+    )
+    slower_rhs = _payload_with_sections(
+        step_time=_step_time_section(total_step_ms=500.0),
+        step_memory=no_gpu,
+    )
+    regression = _build_compare(slower_lhs, slower_rhs)["verdict"]
+    assert regression["status"] == "REGRESSION"
+    assert "CPU Step Time increased by 150.0%." == regression["why"]
+
+    improvement = _build_compare(slower_rhs, slower_lhs)["verdict"]
+    assert improvement["status"] == "IMPROVEMENT"
+    assert "CPU Step Time decreased by 60.0%." == improvement["why"]
+
+    equivalent = _build_compare(slower_lhs, slower_lhs)["verdict"]
+    assert equivalent["status"] == "EQUIVALENT"
+
+
+def test_compare_verdict_stays_inconclusive_when_only_one_run_is_no_gpu() -> (
+    None
+):
+    lhs = _payload_with_sections(
+        step_time=_step_time_section(total_step_ms=200.0),
+        step_memory=_no_gpu_step_memory(),
+    )
+    rhs = _payload_with_sections(
+        step_time=_step_time_section(total_step_ms=500.0),
+        step_memory=_step_memory_section(),
+    )
+    verdict = _build_compare(lhs, rhs)["verdict"]
+    assert verdict["status"] == "INCONCLUSIVE"
+
+
+def test_compare_verdict_stays_inconclusive_when_cpu_step_time_missing() -> (
+    None
+):
+    no_gpu = _no_gpu_step_memory()
+    missing_step = {"diagnosis": {"status": "NO DATA"}, "global": {}}
+    lhs = _payload_with_sections(
+        step_time=missing_step,
+        step_memory=no_gpu,
+    )
+    rhs = _payload_with_sections(
+        step_time=_step_time_section(total_step_ms=500.0),
+        step_memory=no_gpu,
+    )
+    verdict = _build_compare(lhs, rhs)["verdict"]
+    assert verdict["status"] == "INCONCLUSIVE"
+
+
 def test_compare_gb_row_values_scale_under_one_gib_to_mib() -> None:
     lhs = _payload_with_sections()
     rhs = _payload_with_sections()
