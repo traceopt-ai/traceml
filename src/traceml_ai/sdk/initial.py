@@ -8,6 +8,7 @@ from typing import Any, Literal, Optional
 
 from traceml_ai.runtime.arming import _set_tracing_armed, is_tracing_armed
 from traceml_ai.runtime.settings import resolve_on_missing_aggregator
+from traceml_ai.utils.env_flags import traceml_disabled
 
 TraceMLInitMode = Literal["auto", "manual", "selective"]
 
@@ -587,14 +588,10 @@ def init(
       This keeps instrumentation behavior deterministic and easy to reason
       about in production environments.
     """
-    import os
-
     global _INIT_CONFIG
 
     is_disabled = (
-        bool(disabled)
-        if disabled is not None
-        else os.environ.get("TRACEML_DISABLED", "0") == "1"
+        bool(disabled) if disabled is not None else traceml_disabled()
     )
 
     if is_disabled:

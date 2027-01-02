@@ -2283,8 +2283,9 @@ def test_disabled_launch_runs_script_directly_and_skips_traceml_setup(
     )
 
 
+@pytest.mark.parametrize("disabled_value", ["1", "true", "TRUE", "yes"])
 def test_disabled_launch_via_env_runs_script_directly_and_names_env_var(
-    monkeypatch, tmp_path, capsys
+    disabled_value, monkeypatch, tmp_path, capsys
 ) -> None:
     script = tmp_path / "train.py"
     script.write_text("print('native')\n", encoding="utf-8")
@@ -2305,7 +2306,7 @@ def test_disabled_launch_via_env_runs_script_directly_and_names_env_var(
         ]
     )
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("TRACEML_DISABLED", "1")
+    monkeypatch.setenv("TRACEML_DISABLED", disabled_value)
     monkeypatch.setenv("TRACEML_AGGREGATOR_PORT", "9999")
     observed = {}
 
@@ -2362,7 +2363,8 @@ def test_disabled_launch_via_env_runs_script_directly_and_names_env_var(
     assert not (tmp_path / "logs").exists()
     captured = capsys.readouterr()
     assert captured.out.splitlines() == [
-        "[TraceML] TraceML is disabled via TRACEML_DISABLED=1. Running natively."
+        "[TraceML] TraceML is disabled via "
+        f"TRACEML_DISABLED={disabled_value}. Running natively."
     ]
     assert captured.err.splitlines()[-1] == (
         "[TraceML] Training completed successfully (exit code 0)."

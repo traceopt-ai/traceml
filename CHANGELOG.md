@@ -7,6 +7,12 @@ which carry the full historical notes for versions predating this file.
 
 ## [Unreleased]
 
+- `TRACEML_DISABLED` turned TraceML off only for the exact value `1`; `true` and
+  `yes`, in any letter case, were ignored without a word, although the other
+  boolean `TRACEML_*` variables accept them. Every check now reads the variable
+  through one helper, so those spellings turn TraceML off too, and the message
+  names the value it read.
+
 - Dashboard: a plain HTTP request (curl, health check, link preview) to the
   dashboard URL no longer freezes live updates on every open page. A page
   deleted before its websocket connects is now dropped from the update loop
