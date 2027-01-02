@@ -203,13 +203,7 @@ def test_numpy_is_not_capped_below_version_2() -> None:
 
 
 def test_nicegui_is_only_required_by_the_dashboard_extra() -> None:
-    """Keep the base install small while preserving the issue #270 floor.
-
-    The display driver calls ui.context, which nicegui added in 1.4.23.
-    Without a floor, an unrelated constraint elsewhere in the user's
-    environment (an old fastapi pin, for example) walks nicegui back to
-    a version that imports fine and raises AttributeError at runtime.
-    """
+    """Keep NiceGUI optional and require the first version that renders the dashboard."""
     runtime_names = {
         _requirement_name(requirement)
         for requirement in _runtime_dependencies()
@@ -224,10 +218,9 @@ def test_nicegui_is_only_required_by_the_dashboard_extra() -> None:
 
         specifier = _version_specifier(requirement).replace(" ", "")
 
-        assert ">=1.4.23" in specifier or ">1.4.22" in specifier, (
+        assert re.search(r">=3\.0\.0(?:,|$)", specifier), (
             f"nicegui is declared as {requirement!r} without a floor "
-            "covering ui.context (added in 1.4.23). Resolvers may select "
-            "an older nicegui that breaks the dashboard at runtime."
+            "covering ui.html(sanitize=...) and app.on_delete (NiceGUI 3.0.0)."
         )
         return
 
