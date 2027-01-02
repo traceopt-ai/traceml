@@ -218,8 +218,11 @@ def _add_launch_args(
     parser.add_argument(
         "--master-port",
         type=int,
-        default=29500,
-        help="torchrun master_port value.",
+        default=None,
+        help=(
+            "torchrun master_port value. Defaults to a free port for "
+            "single-node runs and 29500 when --nnodes > 1."
+        ),
     )
     parser.add_argument(
         "--aggregator-host",

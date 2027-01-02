@@ -3915,6 +3915,73 @@ def test_single_node_launch_config_keeps_local_defaults() -> None:
     assert cfg.aggregator.is_owner(node_rank=0)
 
 
+def test_single_node_launch_config_picks_free_master_port_when_unset() -> None:
+    import socket
+
+    parsed = build_parser().parse_args(["run", "train.py"])
+    assert parsed.master_port is None
+
+    args = argparse.Namespace(
+        nnodes=1,
+        nproc_per_node=1,
+        node_rank=0,
+        master_addr="127.0.0.1",
+        master_port=None,
+        aggregator_host=None,
+        aggregator_bind_host=None,
+        aggregator_port=29765,
+    )
+    blocker = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        try:
+            blocker.bind(("", 29500))
+        except OSError:
+            pass
+        cfg = DistributedLaunchConfig.from_args(args)
+        assert cfg.torchrun.master_port != 29500
+        assert 1 <= cfg.torchrun.master_port <= 65535
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+            probe.bind(("", cfg.torchrun.master_port))
+    finally:
+        blocker.close()
+
+
+def test_single_node_launch_config_keeps_explicit_master_port() -> None:
+    args = argparse.Namespace(
+        nnodes=1,
+        nproc_per_node=1,
+        node_rank=0,
+        master_addr="127.0.0.1",
+        master_port=29511,
+        aggregator_host=None,
+        aggregator_bind_host=None,
+        aggregator_port=29765,
+    )
+
+    cfg = DistributedLaunchConfig.from_args(args)
+
+    assert cfg.torchrun.master_port == 29511
+    assert "--master_port=29511" in cfg.torchrun.to_command()
+
+
+def test_multi_node_launch_config_defaults_master_port_to_29500() -> None:
+    args = argparse.Namespace(
+        nnodes=2,
+        nproc_per_node=1,
+        node_rank=0,
+        master_addr="10.0.0.10",
+        master_port=None,
+        aggregator_host=None,
+        aggregator_bind_host=None,
+        aggregator_port=29765,
+    )
+
+    cfg = DistributedLaunchConfig.from_args(args)
+
+    assert cfg.torchrun.master_port == 29500
+    assert "--master_port=29500" in cfg.torchrun.to_command()
+
+
 def test_run_identity_prefers_run_name() -> None:
     args = argparse.Namespace(run_name="trial_017", session_id="")
 

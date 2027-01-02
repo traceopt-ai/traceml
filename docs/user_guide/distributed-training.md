@@ -102,7 +102,7 @@ environment. See [Running on Slurm](slurm.md) for the existing job template.
 
 | Setting | Default | When to change it |
 | --- | --- | --- |
-| `--master-port` | `29500` | Use another port for torchrun rendezvous. |
+| `--master-port` | Free port (single node), `29500` (`--nnodes > 1`) | Use another port for torchrun rendezvous. |
 | `--aggregator-port` | `29765` | Use another port for TraceML telemetry. |
 | `--aggregator-host` | The master address on multi-node runs | Workers reach node 0 through a different network address. |
 | `--aggregator-bind-host` | `0.0.0.0` on multi-node runs | Bind the aggregator to a specific interface on node 0. |
