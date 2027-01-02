@@ -294,6 +294,7 @@ def test_importing_the_module_does_not_import_wandb():
         "import traceml_ai.aggregator.export.wandb_exporter as m; "
         "import traceml_ai.aggregator.trace_aggregator; "
         "import traceml_ai.launcher.cli; "
+        "import traceml_ai.launcher.commands; "
         "m.WandbExporter('x', run_name='r', expected_world_size=1, "
         "startup_timeout_sec=None, finish_timeout_sec=1.0); "
         "print('ok')"

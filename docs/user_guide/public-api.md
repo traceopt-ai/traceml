@@ -195,6 +195,7 @@ traceml run train.py --mode=dashboard # live browser view
 traceml run train.py --mode telemetry --exporter jsonl # export without local analysis
 traceml watch train.py                # system/process visibility
 traceml serve                         # standalone aggregator for direct launches
+traceml --version                     # installed version, for bug reports
 ```
 
 Dashboard mode requires `pip install "traceml-ai[dashboard]"`.

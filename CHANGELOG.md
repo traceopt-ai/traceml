@@ -12,7 +12,9 @@ which carry the full historical notes for versions predating this file.
   deleted before its websocket connects is now dropped from the update loop
   (#822).
 
-- `traceml --version` prints the installed version and exits 0, without importing PyTorch.
+- `traceml --version` prints the installed version and exits 0, without
+  importing PyTorch (#840).
+
 - Dashboard: a page that reconnects after a short connection drop now keeps
   updating. It used to stay frozen until a reload, with “Live” still in the
   header (#830).

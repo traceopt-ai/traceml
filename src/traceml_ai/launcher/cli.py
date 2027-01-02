@@ -518,8 +518,8 @@ def main() -> None:
     parser = build_parser()
     args = parser.parse_args()
 
-    # Imported here, after `--version` has printed and exited, so that reading the
-    # version works on an install without PyTorch: the command modules import it.
+    # Imported after parsing so that `--version` and `--help` answer without
+    # loading PyTorch, which the command modules import when it is installed.
     from traceml_ai.launcher.commands import (
         run_compare,
         run_inspect,

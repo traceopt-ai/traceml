@@ -128,7 +128,8 @@ def test_version_prints_the_installed_version():
 
 
 def test_version_needs_no_pytorch(tmp_path: Path):
-    # Every other command needs PyTorch, but asking which version is installed must not.
+    # Answering `--version` must not even try to import torch. This error has
+    # no module name, so the torch-free fallback in the SDK does not catch it.
     (tmp_path / "sitecustomize.py").write_text(
         "import sys\n"
         "\n"
@@ -162,3 +163,4 @@ def test_version_needs_no_pytorch(tmp_path: Path):
         env=env,
     )
     assert blocked.returncode != 0
+    assert "torch is blocked for this test" in blocked.stderr
