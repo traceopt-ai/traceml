@@ -340,3 +340,181 @@ def test_aggregator_exits_when_its_launcher_is_killed(tmp_path) -> None:
         launcher.kill()
         if aggregator_pid is not None and _pid_alive(aggregator_pid):
             os.kill(aggregator_pid, 9)
+
+
+def test_windows_stop_aggregator_closes_stdin_before_teardown(
+    monkeypatch,
+) -> None:
+    """Windows graceful shutdown closes stdin and skips taskkill."""
+    from traceml_ai.launcher import commands as launcher_commands
+
+    monkeypatch.setattr(launcher_commands.sys, "platform", "win32")
+    monkeypatch.setattr(
+        launcher_commands,
+        "terminate_process_group",
+        lambda *_a, **_k: (_ for _ in ()).throw(
+            AssertionError("must not call terminate_process_group")
+        ),
+    )
+    monkeypatch.setattr(
+        launcher_commands,
+        "force_terminate_process_group",
+        lambda *_a, **_k: (_ for _ in ()).throw(
+            AssertionError("must not force-terminate after clean exit")
+        ),
+    )
+
+    events: list[str] = []
+
+    class FakeStdin:
+        closed = False
+
+        def close(self) -> None:
+            self.closed = True
+            events.append("stdin_closed")
+
+    class FakeAgg:
+        stdin = FakeStdin()
+        returncode = None
+
+        def poll(self):
+            return self.returncode
+
+        def wait(self, timeout=None):
+            assert self.stdin.closed is True
+            events.append(f"wait:{timeout}")
+            self.returncode = 0
+            return 0
+
+    proc = FakeAgg()
+    launcher_commands._stop_aggregator(proc, timeout_sec=305.0)
+    assert events == ["stdin_closed", "wait:305.0"]
+    assert proc.returncode == 0
+
+
+def test_windows_stop_aggregator_force_kills_after_timeout(
+    monkeypatch,
+) -> None:
+    """If stdin EOF times out, force-stop without a second long wait."""
+    from traceml_ai.launcher import commands as launcher_commands
+
+    monkeypatch.setattr(launcher_commands.sys, "platform", "win32")
+    monkeypatch.setattr(
+        launcher_commands,
+        "terminate_process_group",
+        lambda *_a, **_k: (_ for _ in ()).throw(
+            AssertionError("must not retry graceful terminate after timeout")
+        ),
+    )
+    forced: list[tuple[object, float]] = []
+    monkeypatch.setattr(
+        launcher_commands,
+        "force_terminate_process_group",
+        lambda target, timeout_sec: forced.append((target, timeout_sec)),
+    )
+
+    class FakeStdin:
+        closed = False
+
+        def close(self) -> None:
+            self.closed = True
+
+    class HungAgg:
+        stdin = FakeStdin()
+
+        def poll(self):
+            return None
+
+        def wait(self, timeout=None):
+            raise subprocess.TimeoutExpired("agg", timeout)
+
+    proc = HungAgg()
+    launcher_commands._stop_aggregator(proc, timeout_sec=305.0)
+    assert forced == [(proc, launcher_commands.DEFAULT_SHUTDOWN_TIMEOUT_SEC)]
+
+
+def test_posix_stop_aggregator_delegates_to_terminate_process_group(
+    monkeypatch,
+) -> None:
+    """POSIX shutdown behavior stays unchanged (SIGTERM via process group)."""
+    from traceml_ai.launcher import commands as launcher_commands
+
+    monkeypatch.setattr(launcher_commands.sys, "platform", "linux")
+    calls: list[tuple[object, float]] = []
+    monkeypatch.setattr(
+        launcher_commands,
+        "terminate_process_group",
+        lambda target, timeout_sec: calls.append((target, timeout_sec)),
+    )
+
+    class FakeStdin:
+        closed = False
+
+        def close(self) -> None:
+            raise AssertionError("must not close stdin on POSIX")
+
+    class FakeAgg:
+        stdin = FakeStdin()
+
+        def poll(self):
+            return None
+
+    proc = FakeAgg()
+    launcher_commands._stop_aggregator(proc, timeout_sec=305.0)
+    assert calls == [(proc, 305.0)]
+
+
+def test_windows_stop_aggregator_handles_missing_stdin(monkeypatch) -> None:
+    """Aggregators without an open stdin pipe fall back cleanly."""
+    from traceml_ai.launcher import commands as launcher_commands
+
+    monkeypatch.setattr(launcher_commands.sys, "platform", "win32")
+    calls: list[tuple[object, float]] = []
+    monkeypatch.setattr(
+        launcher_commands,
+        "terminate_process_group",
+        lambda target, timeout_sec: calls.append((target, timeout_sec)),
+    )
+
+    class NoStdinAgg:
+        stdin = None
+
+        def poll(self):
+            return None
+
+    proc = NoStdinAgg()
+    launcher_commands._stop_aggregator(proc, timeout_sec=3.0)
+    assert calls == [(proc, 3.0)]
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows-only EOF test")
+def test_windows_stop_aggregator_real_watchdog_exits_zero() -> None:
+    """End to end on Windows: closing stdin wakes the watchdog cleanly."""
+    from traceml_ai.launcher import commands as launcher_commands
+
+    child_code = (
+        "import _winapi, msvcrt, sys, time\n"
+        "h = msvcrt.get_osfhandle(sys.stdin.fileno())\n"
+        "while True:\n"
+        "    try:\n"
+        "        _winapi.PeekNamedPipe(h)\n"
+        "    except BrokenPipeError:\n"
+        "        sys.exit(0)\n"
+        "    time.sleep(0.1)\n"
+    )
+    proc = subprocess.Popen(
+        [sys.executable, "-c", child_code],
+        stdin=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        **process_mod.process_group_kwargs(),
+    )
+    try:
+        t0 = time.monotonic()
+        launcher_commands._stop_aggregator(proc, timeout_sec=305.0)
+        elapsed = time.monotonic() - t0
+        assert proc.returncode == 0
+        assert elapsed < 5.0, f"expected fast exit, took {elapsed:.2f}s"
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait(timeout=5)
