@@ -458,3 +458,109 @@ guard:
             },
         },
     }
+
+
+DATALOADER_SCRIPT = """\
+import torch
+from torch import nn
+from torch.utils.data import DataLoader, TensorDataset
+
+import traceml_ai as traceml
+
+
+def main():
+    traceml.init()
+    model = nn.Linear(8, 2)
+    optimizer = torch.optim.SGD(model.parameters(), lr=0.01)
+    data = TensorDataset(torch.randn(64, 8), torch.randint(0, 2, (64,)))
+    train_loader = DataLoader(data, batch_size=4, shuffle=True)
+    val_loader = DataLoader(data, batch_size=32)
+    no_grad_loader = DataLoader(data, batch_size=16)
+
+    def evaluate():
+        # Gradients stay enabled, so only the missing step marks validation.
+        for x, _ in val_loader:
+            model(x)
+        with torch.no_grad():
+            for x, _ in no_grad_loader:
+                model(x)
+
+    evaluate()
+    for _ in range(3):
+        for x, y in train_loader:
+            with traceml.trace_step(model):
+                optimizer.zero_grad()
+                nn.functional.cross_entropy(model(x), y).backward()
+                optimizer.step()
+        evaluate()
+
+
+if __name__ == "__main__":
+    main()
+"""
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="End-to-end torchrun smoke run not yet verified on Windows.",
+)
+def test_dataloader_config_reports_only_the_training_loader(tmp_path):
+    script_path = tmp_path / "train_and_validate.py"
+    script_path.write_text(DATALOADER_SCRIPT, encoding="utf-8")
+    logs_dir = tmp_path / "logs"
+    env = os.environ.copy()
+    env["PYTHONPATH"] = os.pathsep.join(
+        part for part in (str(SRC_DIR), env.get("PYTHONPATH", "")) if part
+    )
+
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "from traceml_ai.launcher.cli import main; main()",
+            "run",
+            str(script_path),
+            "--mode",
+            "summary",
+            "--run-name",
+            RUN_NAME,
+            "--logs-dir",
+            str(logs_dir),
+            "--aggregator-port",
+            str(_free_tcp_port()),
+            "--finalize-timeout-sec",
+            str(FINALIZE_TIMEOUT_SEC),
+        ],
+        cwd=str(tmp_path),
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=SUBPROCESS_TIMEOUT_SEC,
+    )
+    assert (
+        result.returncode == 0
+    ), f"STDOUT:\n{result.stdout}\nSTDERR:\n{result.stderr}"
+
+    payload = json.loads(
+        (logs_dir / RUN_NAME / "final_summary.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    assert payload["dataloader_config"] == {
+        "status": "captured",
+        "ranks": {
+            "0": [
+                {
+                    "loader_index": 0,
+                    "step_at_capture": 1,
+                    "batch_size": 4,
+                    "num_workers": 0,
+                    "pin_memory": False,
+                    "persistent_workers": False,
+                    "prefetch_factor": None,
+                    "sampler_type": "RandomSampler",
+                    "batch_sampler_type": "BatchSampler",
+                }
+            ]
+        },
+    }

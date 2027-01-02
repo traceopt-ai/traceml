@@ -89,8 +89,9 @@ def test_all_selects_every_stream():
     streams = parse_export_streams("all")
 
     assert streams == tuple(cls.STREAM for cls in RECORD_TYPES)
-    assert len(streams) == 7
+    assert len(streams) == 8
     assert "runtime_environment" in streams
+    assert "dataloader_config" in streams
     assert "stdout_stderr" in streams
 
 

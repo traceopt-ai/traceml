@@ -217,6 +217,7 @@ def test_final_summary_fixture_schema_contains_all_sections(tmp_path) -> None:
         "process",
         "step_time",
         "step_memory",
+        "dataloader_config",
         "text",
     }
     assert set(payload["meta"]) == {

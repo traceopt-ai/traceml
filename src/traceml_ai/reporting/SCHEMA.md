@@ -92,7 +92,8 @@ Sections:
   "process": {},
   "step_time": {},
   "step_memory": {},
-  "text": ""
+  "text": "",
+  "dataloader_config": {}
 }
 ```
 
@@ -133,6 +134,43 @@ before the requested one, or `null` when it has none.
 When the ranks share no completed step up to the requested one, the report
 includes no samples: the included steps and the bounds of `analysis_window` are
 `null`, and `ranks` still says how far each rank got.
+
+`dataloader_config` holds the resolved settings of the DataLoaders each rank
+trained with, keyed by global rank:
+
+```json
+"dataloader_config": {
+  "status": "captured",
+  "ranks": {
+    "0": [
+      {
+        "loader_index": 0,
+        "step_at_capture": 1,
+        "batch_size": 64,
+        "num_workers": 0,
+        "pin_memory": false,
+        "persistent_workers": false,
+        "prefetch_factor": null,
+        "sampler_type": "RandomSampler",
+        "batch_sampler_type": "BatchSampler"
+      }
+    ]
+  }
+}
+```
+
+`status` is `captured`, `not_observed` when no completed step used a batch
+from an automatically timed PyTorch DataLoader, or `unavailable` when the data
+could not be read. A rank lists each distinct configuration once, in order of
+first use, and at most 8. `step_at_capture` is the first completed step that
+used it. `null` means unknown or not applicable, never a default. The block
+covers the whole run, not only the analysis window; a summary requested
+through one step leaves out configurations first used later.
+
+Fetches that Input Wait ignores are left out, such as validation under
+`torch.no_grad()`. So is a loader that runs out before a step uses its
+batches. In a plain loop, a validation loader that is read with gradients
+enabled and abandoned early cannot be told apart, and is listed too.
 
 Each section reports its sample count and source-sample timestamp bounds. The
 same analysis bounds also appear in every section's `metadata`. All of these

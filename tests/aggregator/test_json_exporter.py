@@ -57,6 +57,7 @@ def test_one_file_per_stream(tmp_path) -> None:
     exporter.close()
 
     assert sorted(p.name for p in tmp_path.iterdir()) == [
+        "dataloader_config.jsonl",
         "process.jsonl",
         "runtime_environment.jsonl",
         "stdout_stderr.jsonl",

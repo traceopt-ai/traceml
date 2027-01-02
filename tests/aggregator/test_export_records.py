@@ -21,6 +21,7 @@ from traceml_ai.aggregator.export import records as export_records
 from traceml_ai.aggregator.export.json_exporter import JsonExporter
 from traceml_ai.aggregator.export.records import (
     RECORD_TYPES,
+    DataLoaderConfigRecord,
     ProcessRecord,
     RuntimeEnvironmentRecord,
     StdoutStderrRecord,
@@ -32,6 +33,7 @@ from traceml_ai.aggregator.export.records import (
 )
 from traceml_ai.aggregator.export.worker import ExportWorker
 from traceml_ai.aggregator.sqlite_writers import (
+    dataloader_config,
     process,
     runtime_environment,
     stdout_stderr,
@@ -157,6 +159,25 @@ CASES = [
         1,
     ),
     (
+        DataLoaderConfigRecord,
+        dataloader_config,
+        "DataLoaderConfigSampler",
+        "DataLoaderConfigTable",
+        {
+            "seq": 0,
+            "timestamp_unix_ns": TS,
+            "step_at_capture": 1,
+            "batch_size": 64,
+            "num_workers": 2,
+            "pin_memory": True,
+            "persistent_workers": False,
+            "prefetch_factor": 2,
+            "sampler_type": "RandomSampler",
+            "batch_sampler_type": "BatchSampler",
+        },
+        1,
+    ),
+    (
         StdoutStderrRecord,
         stdout_stderr,
         "Stdout/Stderr",
@@ -264,6 +285,24 @@ V1_KEYS = {
         "training_strategy",
         "strategy_source",
         "strategy_confidence",
+    ),
+    "dataloader_config": (
+        "stream",
+        "schema_version",
+        "observed_timestamp_unix_ns",
+        "rank",
+        *IDENTITY_KEYS,
+        "pid",
+        "timestamp_unix_ns",
+        "seq",
+        "step_at_capture",
+        "batch_size",
+        "num_workers",
+        "pin_memory",
+        "persistent_workers",
+        "prefetch_factor",
+        "sampler_type",
+        "batch_sampler_type",
     ),
     "stdout_stderr": (
         "stream",
@@ -503,6 +542,14 @@ INT_BOOLS = [
         "distributed_initialized",
         "distributed_initialized",
         {"seq": 1, "timestamp_unix_ns": TS},
+    ),
+    (
+        DataLoaderConfigRecord,
+        "DataLoaderConfigSampler",
+        "DataLoaderConfigTable",
+        "pin_memory",
+        "pin_memory",
+        {"seq": 0, "timestamp_unix_ns": TS},
     ),
 ]
 

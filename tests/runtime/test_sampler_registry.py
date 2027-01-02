@@ -114,6 +114,7 @@ def test_run_cli_selects_step_samplers() -> None:
     assert _selected_keys(profile="run", mode="cli") == (
         "system",
         "runtime_environment",
+        "dataloader_config",
         "process",
         "step_time",
         "step_memory",
@@ -140,6 +141,7 @@ def test_nonzero_local_rank_skips_system_only_when_distributed() -> None:
         assert ("system" in selected) is system_enabled
         assert tuple(key for key in selected if key != "system") == (
             "runtime_environment",
+            "dataloader_config",
             "process",
             "step_time",
             "step_memory",
@@ -154,6 +156,7 @@ def test_local_rank_zero_keeps_node_leader_system_sampler() -> None:
     ) == (
         "system",
         "runtime_environment",
+        "dataloader_config",
         "process",
         "step_time",
         "step_memory",
@@ -255,6 +258,7 @@ def test_queue_backed_samplers_are_marked_for_final_recording_drain() -> None:
 
     assert specs["system"].drain_on_recording_stop is False
     assert specs["runtime_environment"].drain_on_recording_stop is True
+    assert specs["dataloader_config"].drain_on_recording_stop is True
     assert specs["process"].drain_on_recording_stop is False
     assert specs["step_time"].drain_on_recording_stop is True
     assert specs["step_memory"].drain_on_recording_stop is True

@@ -15,10 +15,13 @@ import time
 from dataclasses import dataclass, field
 from enum import Enum
 from queue import Empty, Full, Queue
-from typing import TYPE_CHECKING, Optional, TypeVar
+from typing import TYPE_CHECKING, Any, Optional, TypeVar
 
 import torch
 
+from traceml_ai.runtime.dataloader_config_state import (
+    publish_dataloader_config,
+)
 from traceml_ai.runtime.state import (
     request_step_queue_drain,
     should_record_trace_events,
@@ -118,6 +121,8 @@ class StepCapture:
     timing_events: list[TimeEvent] = field(default_factory=list)
     memory_event: Optional[StepMemoryEvent] = None
     communication: StepCommunicationBatch | None = None
+    # Settings of the DataLoaders that fed this step, keyed by iterator id.
+    dataloader_configs: dict[int, dict[str, Any]] = field(default_factory=dict)
     _closed: bool = field(default=False, init=False, repr=False)
 
     def record_timing(self, event: TimeEvent) -> None:
@@ -160,6 +165,9 @@ class StepCapture:
                 else time.time_ns()
             )
             publish_step_communication_batch(communication)
+
+        for config in self.dataloader_configs.values():
+            publish_dataloader_config(config, step)
         return True
 
     def _abort(self) -> bool:

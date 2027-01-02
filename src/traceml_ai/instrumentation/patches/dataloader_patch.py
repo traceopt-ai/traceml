@@ -4,8 +4,11 @@ from collections.abc import Callable
 import torch
 from torch.utils.data import DataLoader
 
+from traceml_ai.instrumentation.step_events import begin_step_capture
 from traceml_ai.runtime.arming import is_tracing_armed
-from traceml_ai.utils.timing import timed_region
+from traceml_ai.runtime.dataloader_config_state import read_dataloader_config
+from traceml_ai.runtime.state import should_record_trace_events
+from traceml_ai.utils.timing import in_active_step_region, timed_region
 
 _ORIG_DATALOADER_ITER = DataLoader.__iter__
 
@@ -129,8 +132,10 @@ class _TimedDataLoaderIterator:
     again would see the end of the epoch instead of the next batch.
     """
 
-    def __init__(self, iterator):
+    def __init__(self, iterator, loader):
         self._iterator = iterator
+        self._loader = loader
+        self._config = None
         self._armed = is_tracing_armed()
 
     def __iter__(self):
@@ -148,11 +153,42 @@ class _TimedDataLoaderIterator:
             scope="step",
             record_gpu_events=True,
         ):
-            return next(self._iterator)
+            try:
+                batch = next(self._iterator)
+            except StopIteration:
+                self._forget_config()
+                raise
+        self._record_config()
+        return batch
+
+    def _record_config(self):
+        """Attach the loader's settings to the step that gets this batch."""
+        try:
+            if not should_record_trace_events():
+                return
+            if self._config is None:
+                self._config = read_dataloader_config(self._loader)
+            begin_step_capture().dataloader_configs[id(self)] = self._config
+        except Exception:
+            # Telemetry must never cost the user a fetched batch.
+            pass
+
+    def _forget_config(self):
+        """Drop a loader that ran out before any step used its batches.
+
+        In a plain loop that is a validation pass between training steps. A
+        framework's timing scope already says which fetches are training, and
+        a loader consumed inside a step belongs to that step.
+        """
+        if (
+            getattr(_DL_TLS, "_traceml_dl_enabled", None) is None
+            and not in_active_step_region()
+        ):
+            begin_step_capture().dataloader_configs.pop(id(self), None)
 
 
 def _traceml_dataloader_iter(self):
-    return _TimedDataLoaderIterator(_ORIG_DATALOADER_ITER(self))
+    return _TimedDataLoaderIterator(_ORIG_DATALOADER_ITER(self), self)
 
 
 def is_traceml_dataloader_iterator(obj) -> bool:

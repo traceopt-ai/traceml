@@ -14,6 +14,7 @@ from traceml_ai.aggregator.export.json_exporter import JsonExporter
 from traceml_ai.aggregator.export.records import (
     RECORD_TYPES,
     SCHEMA_VERSION,
+    DataLoaderConfigRecord,
     ProcessRecord,
     Record,
     RecordBatch,
@@ -104,6 +105,7 @@ __all__ = [
     "EXPORT_STREAM_NAMES",
     "RECORD_TYPES",
     "SCHEMA_VERSION",
+    "DataLoaderConfigRecord",
     "ExportStats",
     "ExportWorker",
     "ExporterStartupError",
