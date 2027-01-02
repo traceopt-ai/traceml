@@ -52,6 +52,7 @@ from traceml_ai.launcher.process import (
     ProcessOutputResult,
     TrainingOutcome,
     ensure_aggregator_port_free,
+    force_terminate_process_group,
     install_shutdown_handlers,
     start_aggregator_process,
     start_training_process,
@@ -346,6 +347,84 @@ def _resolve_cli_missing_aggregator_policy(args: argparse.Namespace) -> str:
         )
     except ValueError as exc:
         raise SystemExit(f"[TraceML] ERROR: {exc}") from exc
+
+
+def _report_shutdown_warning(description: str, exc: BaseException) -> None:
+    """Log a non-fatal shutdown error without masking training failures."""
+    _log_launcher_exception(description, exc)
+    try:
+        print(
+            f"[TraceML] WARNING: {description}: {exc}",
+            file=sys.stderr,
+            flush=True,
+        )
+    except Exception:
+        pass
+
+
+_AGGREGATOR_SHUTDOWN_SENTINEL = b"shutdown\n"
+
+
+def _stop_aggregator(
+    agg_proc: subprocess.Popen,
+    timeout_sec: float,
+) -> None:
+    """Request graceful aggregator shutdown and fall back to tree teardown.
+
+    On POSIX, ``terminate_process_group`` sends ``SIGTERM`` so the aggregator
+    finalizes and exits 0.  On Windows, ``taskkill /T`` without ``/F`` sends
+    ``WM_CLOSE``, which a headless Python console process ignores, stalling for
+    the full finalization timeout before force-killing with exit code 1.
+    Writing a shutdown sentinel and closing the aggregator's dedicated stdin
+    pipe wakes its launcher watchdog immediately while preserving finalization
+    stderr output.
+    """
+    if agg_proc.poll() is not None:
+        return
+    if sys.platform == "win32":
+        stdin = getattr(agg_proc, "stdin", None)
+        if stdin is not None and getattr(stdin, "closed", True) is False:
+            signaled = False
+            if hasattr(stdin, "write"):
+                try:
+                    stdin.write(_AGGREGATOR_SHUTDOWN_SENTINEL)
+                    if hasattr(stdin, "flush"):
+                        stdin.flush()
+                    signaled = True
+                except Exception as exc:
+                    _report_shutdown_warning(
+                        "failed to send shutdown request to aggregator stdin",
+                        exc,
+                    )
+            try:
+                stdin.close()
+                signaled = True
+            except Exception as exc:
+                _report_shutdown_warning(
+                    "failed to close aggregator stdin pipe",
+                    exc,
+                )
+            if signaled:
+                try:
+                    agg_proc.wait(timeout=timeout_sec)
+                    return
+                except subprocess.TimeoutExpired as exc:
+                    _report_shutdown_warning(
+                        f"aggregator did not exit within {timeout_sec:.1f}s "
+                        "after shutdown request; forcing termination",
+                        exc,
+                    )
+                    force_terminate_process_group(
+                        agg_proc,
+                        timeout_sec=DEFAULT_SHUTDOWN_TIMEOUT_SEC,
+                    )
+                    return
+                except Exception as exc:
+                    _report_shutdown_warning(
+                        "failed while waiting for aggregator shutdown",
+                        exc,
+                    )
+    terminate_process_group(agg_proc, timeout_sec=timeout_sec)
 
 
 def _derive_final_telemetry(
@@ -1226,7 +1305,7 @@ def launch_process(script_path: str, args: argparse.Namespace) -> None:
             agg_proc.poll() if agg_proc is not None else None
         )
         if agg_proc is not None:
-            terminate_process_group(agg_proc, timeout_sec=3.0)
+            _stop_aggregator(agg_proc, timeout_sec=3.0)
             aggregator_exit_code = agg_proc.returncode
             agg_proc = None
         finish_aggregator_output()
@@ -1422,7 +1501,7 @@ def launch_process(script_path: str, args: argparse.Namespace) -> None:
                 )
                 _run_noncritical_launcher_step(
                     "failed to stop the TraceML aggregator",
-                    lambda: terminate_process_group(
+                    lambda: _stop_aggregator(
                         agg_proc,
                         timeout_sec=(
                             float(env["TRACEML_FINALIZE_TIMEOUT_SEC"])

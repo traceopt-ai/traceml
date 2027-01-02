@@ -333,6 +333,37 @@ def _taskkill_tree(pid: int, *, force: bool) -> bool:
     return completed.returncode in (0, 128)
 
 
+def force_terminate_process_group(
+    proc: Optional[subprocess.Popen],
+    timeout_sec: float = DEFAULT_SHUTDOWN_TIMEOUT_SEC,
+) -> None:
+    """Force-terminate a subprocess process group and reap the direct child."""
+    if proc is None:
+        return
+
+    if _IS_WINDOWS:
+        if not _taskkill_tree(proc.pid, force=True):
+            try:
+                proc.kill()
+            except Exception:
+                pass
+    else:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except Exception:
+            try:
+                proc.kill()
+            except Exception:
+                pass
+
+    # Reap the direct child after forced termination so callers can rely on
+    # ``returncode`` instead of mistaking an unreaped process for a clean exit.
+    try:
+        proc.wait(timeout=min(timeout_sec, DEFAULT_SHUTDOWN_TIMEOUT_SEC))
+    except Exception:
+        pass
+
+
 def terminate_process_group(
     proc: Optional[subprocess.Popen],
     timeout_sec: float = DEFAULT_SHUTDOWN_TIMEOUT_SEC,
@@ -362,27 +393,7 @@ def terminate_process_group(
     except Exception:
         pass
 
-    if _IS_WINDOWS:
-        if not _taskkill_tree(proc.pid, force=True):
-            try:
-                proc.kill()
-            except Exception:
-                pass
-    else:
-        try:
-            os.killpg(proc.pid, signal.SIGKILL)
-        except Exception:
-            try:
-                proc.kill()
-            except Exception:
-                pass
-
-    # Reap the direct child after forced termination so callers can rely on
-    # ``returncode`` instead of mistaking an unreaped process for a clean exit.
-    try:
-        proc.wait(timeout=min(timeout_sec, DEFAULT_SHUTDOWN_TIMEOUT_SEC))
-    except Exception:
-        pass
+    force_terminate_process_group(proc, timeout_sec=timeout_sec)
 
 
 class AggregatorPortInUseError(RuntimeError):

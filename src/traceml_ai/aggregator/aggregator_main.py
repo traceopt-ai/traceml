@@ -166,22 +166,29 @@ def _restore_signal_handlers(previous: Optional[dict[int, Any]]) -> None:
             pass
 
 
-def _wait_for_launcher_eof(fd: int) -> None:
-    """Return once the launcher's end of the pipe behind ``fd`` is closed."""
+def _wait_for_launcher_eof(fd: int) -> bool:
+    """Wait until the launcher signals shutdown or closes ``fd``.
+
+    Returns ``True`` when the launcher explicitly wrote a shutdown sentinel on
+    Windows (meaning the launcher is still alive and draining stderr), and
+    ``False`` when the pipe closed (launcher exited).
+    """
     if sys.platform != "win32":
         while os.read(fd, 4096):
             pass
-        return
+        return False
     # On Windows a read left pending on this pipe blocks the main thread
     # while it loads an extension module, so the aggregator never starts.
-    # Poll without reading: PeekNamedPipe raises BrokenPipeError once the
-    # launcher's end is closed.
+    # Poll without reading: a non-zero byte count means the launcher wrote a
+    # shutdown request; BrokenPipeError means the launcher's end is closed.
     import _winapi
     import msvcrt
 
     handle = msvcrt.get_osfhandle(fd)
     while True:
-        _winapi.PeekNamedPipe(handle)
+        result = _winapi.PeekNamedPipe(handle)
+        if result and result[0]:
+            return True
         time.sleep(0.5)
 
 
@@ -206,28 +213,46 @@ def _install_launcher_watchdog(
     """
 
     def _watch() -> None:
+        shutdown_requested = False
         try:
-            _wait_for_launcher_eof(fd)
+            shutdown_requested = bool(_wait_for_launcher_eof(fd))
         except Exception:
             pass
         if stop_event.is_set():
             return
-        try:
-            logger.info("[TraceML] Launcher exited; stopping aggregator")
-            print(
-                "[TraceML] Launcher exited; stopping aggregator.",
-                file=sys.stderr,
-                flush=True,
-            )
-        except Exception:
-            pass
-        # The launcher was the only reader of this process's stderr pipe,
-        # so every later write there would raise BrokenPipeError and end
-        # the shutdown with a traceback instead of exit code 0.
-        try:
-            sys.stderr = open(os.devnull, "w", encoding="utf-8")
-        except OSError:
-            pass
+        if shutdown_requested:
+            # Launcher is still alive and draining stderr; keep stderr open
+            # so finalization warnings and tracebacks remain visible.
+            try:
+                logger.info(
+                    "[TraceML] Shutdown requested by launcher; "
+                    "stopping aggregator"
+                )
+                print(
+                    "[TraceML] Shutdown requested by launcher; "
+                    "stopping aggregator.",
+                    file=sys.stderr,
+                    flush=True,
+                )
+            except Exception:
+                pass
+        else:
+            try:
+                logger.info("[TraceML] Launcher exited; stopping aggregator")
+                print(
+                    "[TraceML] Launcher exited; stopping aggregator.",
+                    file=sys.stderr,
+                    flush=True,
+                )
+            except Exception:
+                pass
+            # The launcher was the only reader of this process's stderr pipe,
+            # so every later write there would raise BrokenPipeError and end
+            # the shutdown with a traceback instead of exit code 0.
+            try:
+                sys.stderr = open(os.devnull, "w", encoding="utf-8")
+            except OSError:
+                pass
         stop_event.set()
 
     threading.Thread(
