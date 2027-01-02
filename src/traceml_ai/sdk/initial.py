@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from dataclasses import dataclass
 from threading import Lock
 from typing import Any, Literal, Optional
@@ -687,6 +688,41 @@ def init(
             return noop_config
         _INIT_CONFIG = requested
         return requested
+
+
+@contextmanager
+def _scoped_h2d_init():
+    """Borrow H2D timing for one training run under the launcher's runtime."""
+    global _INIT_CONFIG
+    import torch
+
+    from traceml_ai.instrumentation.patches import h2d_auto_timer_patch as h2d
+
+    original_to = torch.Tensor.to
+    armed = is_tracing_armed()
+    # Let the launcher's attachment boundary handle setup failures instead
+    # of leaving a disabled init config for the rest of the user script.
+    config = init(
+        mode="selective",
+        patch_h2d=True,
+        _source="launcher",
+        on_missing_aggregator="raise",
+    )
+    try:
+        yield config
+    finally:
+        with _INIT_LOCK:
+            if _INIT_CONFIG is config and config.source == "launcher":
+                _INIT_CONFIG = None
+                _set_tracing_armed(armed)
+                # A later selective init could re-arm a leftover wrapper
+                # even if it didn't request H2D timing.
+                if (
+                    torch.Tensor.to is h2d._traceml_tensor_to
+                    and torch.Tensor.to is not original_to
+                ):
+                    torch.Tensor.to = original_to
+                    del torch.Tensor._traceml_h2d_patched
 
 
 def start(

@@ -218,14 +218,12 @@ def auto_attach():
     assert SupervisedTrainer.run is original
 
 
-@pytest.mark.parametrize("manual", [False, True])
+@pytest.mark.parametrize("setup", ["auto", "init", "handler"])
 def test_auto_attach_trains_once_per_update_across_inference(
-    auto_attach, manual, capsys
+    auto_attach, setup, capsys
 ):
-    handlers = []
-    if manual:
-        traceml_monai.init()
-        handlers.append(traceml_monai.TraceMLHandler())
+    explicit = traceml_monai.init() if setup != "auto" else None
+    handlers = [traceml_monai.TraceMLHandler()] if setup == "handler" else []
     trainer = _trainer(
         handlers,
         loader=ThreadDataLoader(Volumes(), batch_size=2),
@@ -236,7 +234,10 @@ def test_auto_attach_trains_once_per_update_across_inference(
         lambda *_: updates.append(trainer.state.iteration)
     )
     starts = []
-    trainer.add_event_handler(Events.STARTED, lambda _: starts.append(1))
+    trainer.add_event_handler(
+        Events.STARTED,
+        lambda _: starts.append(traceml_monai.get_init_config()),
+    )
     for first_step in (1, 3):
         trainer.run()
         batches = drain_step_time_batches()
@@ -244,7 +245,8 @@ def test_auto_attach_trains_once_per_update_across_inference(
         for phase in (STEP, FETCH, FORWARD, BACKWARD):
             assert [_count(b.events, phase) for b in batches] == [3, 1]
         assert [_count(b.events, OPTIMIZER) for b in batches] == [1, 1]
-        config = traceml_monai.get_init_config()
+        assert traceml_monai.get_init_config() is explicit
+        config = starts[-1]
         assert config is not None and config.patch_h2d
         assert not (
             config.patch_dataloader
@@ -253,16 +255,45 @@ def test_auto_attach_trains_once_per_update_across_inference(
         )
         assert not traceml_monai._fetch_patch_installed()
         assert getattr(trainer, "_traceml_handler", None) is (
-            handlers[0] if manual else None
+            handlers[0] if handlers else None
         )
         with torch.no_grad():
             for batch in DataLoader(Volumes(), batch_size=2):
                 trainer.network(batch["image"])
         assert _pending() == 0
 
-    assert starts == [1, 1]
+    assert len(starts) == 2
     assert updates == [3, 4, 3, 4]
     assert WARNING not in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_auto_attach_releases_init_for_lightning(
+    auto_attach, fails, monkeypatch
+):
+    from traceml_ai.integrations import lightning
+    from traceml_ai.runtime.arming import is_tracing_armed
+
+    # Other integration tests may have already patched Tensor.to.
+    original = h2d_auto_timer_patch._ORIG_TENSOR_TO
+    monkeypatch.setattr(torch.Tensor, "to", original)
+    monkeypatch.setattr(
+        torch.Tensor, "_traceml_h2d_patched", False, raising=False
+    )
+    trainer = _trainer([], network=FailsAt(3) if fails else None)
+    if fails:
+        with pytest.raises(RuntimeError, match="boom"):
+            trainer.run()
+    else:
+        trainer.run()
+
+    assert torch.Tensor.to is original
+    assert not is_tracing_armed()
+    assert lightning._auto_config_is_compatible(
+        traceml_monai.get_init_config()
+    )
+    assert lightning.init().patch_dataloader
+    assert torch.Tensor.to is h2d_auto_timer_patch._traceml_tensor_to
 
 
 def test_auto_attach_drops_failed_group_and_restores_trainer(auto_attach):

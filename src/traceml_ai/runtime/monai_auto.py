@@ -26,7 +26,7 @@ def _prepare_run(engine, cleanup: ExitStack) -> None:
         return
 
     from traceml_ai.integrations import monai
-    from traceml_ai.sdk.initial import get_init_config
+    from traceml_ai.sdk.initial import _scoped_h2d_init, get_init_config
 
     if (
         monai._traceml_disabled()
@@ -56,9 +56,11 @@ def _prepare_run(engine, cleanup: ExitStack) -> None:
     # Register before arming process-wide H2D timing. A failed attach should
     # leave neither a partial set of Ignite callbacks nor an init config.
     handler._register_events(engine, cleanup)
-    if config is None and monai.init().disabled:
-        cleanup.close()
-        return
+    if config is None:
+        config = cleanup.enter_context(_scoped_h2d_init())
+        if config.disabled:
+            cleanup.close()
+            return
     cleanup.enter_context(handler._trace_run(engine))
 
 
