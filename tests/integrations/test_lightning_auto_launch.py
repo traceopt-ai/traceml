@@ -226,6 +226,17 @@ def test_lightning_launcher_two_rank_auto_attachment(tmp_path):
         for rank in ("0", "1"):
             assert step_time["groups"]["rows"][rank]["metrics"][metric] > 0
 
+    # The strategy is read from the DDP wrapper, not the LightningModule.
+    with sqlite3.connect(session_root / "aggregator" / "telemetry") as conn:
+        environment = conn.execute(
+            "SELECT global_rank, training_strategy, strategy_source "
+            "FROM runtime_environment ORDER BY global_rank"
+        ).fetchall()
+    assert environment == [
+        (0, "ddp", "runtime_model"),
+        (1, "ddp", "runtime_model"),
+    ]
+
     manifest = json.loads((session_root / "manifest.json").read_text())
     assert manifest["status"] == "completed"
     assert manifest["telemetry_status"] == "complete"
